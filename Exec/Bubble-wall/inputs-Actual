@@ -1,0 +1,399 @@
+mrex.v = 0
+
+# geometry
+geometry.prob_lo     = -32.0 -32.0 0.0
+geometry.prob_hi     =  32.0  32.0  48.0
+geometry.is_periodic =  0    0    0
+
+amr.n_cell          = 64 64 48
+amr.max_level       = 10       # maximum level number allowed -- 
+                              # number of levels = max_level + 1
+
+amr.ref_ratio       = 2 # refinement ratio between levels
+
+amr.blocking_factor_x = 16
+amr.blocking_factor_y = 16
+amr.blocking_factor_z = 16
+
+amr.max_grid_size   = 32
+
+amr.n_error_buf = 5
+
+regrid_int = 4
+
+################## Tag Layers around the interface ##################
+
+N_TAG_LAYERS = 6
+
+######################## vorticity based tagging ####################
+
+tag_vort = false
+
+# If magnitude of vorticity in a cell is greater than specified value then mark that cell for tagging.
+# Specify the threshold values for each level (tagging happens on levels 0 to finest_level-1).
+# Vorticity based tagging will occur only on those levels for which values are specified here. 
+# If number of values are more than number of levels present in simulation, those values will be discarded.
+# level 0 : 0.5,  level 1: 1.0, level 2 : 1.5, other values are not used as max_level here is 3
+
+vorterr = 0.5 1.0 1.5 2.0 2.5 3.0
+
+################## tag multiple rectangular regions ##################
+
+tag_region = true
+tag_region_init = true   # if true tag only during initialisation else tag everytime
+tag_region_name = bub    # can add more than one region names
+bub.lo = -4.0  -4.0  0.0     # for each name give diagonally opposite corner points
+bub.hi = 4.0  4.0    8.0
+
+######################################################################
+
+# this should be stencil_ + 1
+Nghost = 5
+
+StopAtSteady = false
+FinalTime = 50.0
+MaxIter = -1
+PlotInt = 800
+PlotInt_I = 400
+Restart = true
+ChkInt = 50
+Mu = 2e-2
+dt = 5e-7
+
+WriteDataInt = 1
+WriteLogInt  = 1
+WriteLog = true
+
+cfl_adv = 0.2
+cfl_diff = 0.1
+#cfl_diff = 0.05
+#cfl_diff = 0.025
+
+#write_cc = true
+
+RKOrder = 2
+stencil = 3
+PORDER = 3
+
+Projection = false
+movingInterface = true
+SIGMA = 1.45e-3
+do_curvature_regularization = false
+#SIGMA = 0.0
+M = 50
+
+################## Level Set related parameters ################
+
+#  Tagging is based on 'N_TAG_LAYERS' (tag tube removed)
+
+#  The LAYERS > L_GAMMA
+
+LAYERS = 6
+L_BETA = 3
+L_GAMMA = 5
+
+LS_Reinit.maxIter = 10
+LS_Reinit.use_FMM = false
+HOUC = false
+
+###############################################################
+
+# linear/div-free interpolation between amr levels
+use_linear_mapper = false
+
+# use least square for P_Int computation? 
+PInt_LS = 0
+
+##### BCs on ZLO face should be of wall not on XLO face, corrected 24/06/2023 #######
+
+lobc_u = Neumann Neumann Dirichlet
+hibc_u = Neumann Neumann Neumann
+
+lobc_v = Neumann Neumann Dirichlet
+hibc_v = Neumann Neumann Neumann
+
+lobc_w = Neumann Neumann Dirichlet
+hibc_w = Neumann Neumann Neumann
+
+lobc_p = Dirichlet Dirichlet Neumann
+hibc_p = Dirichlet Dirichlet Dirichlet
+
+LinearSolver.abs_tol = 0.0
+LinearSolver.rel_tol = 1e-12
+#LinearSolver.rel_tol = 1e-12
+LinearSolver.max_iter = 30
+LinearSolver.print_system = 0
+LinearSolver.hypre_inputs_check = true
+
+# optimum params for GMRES-AMG runs
+hypre.solver = GMRES
+hypre.bamg_coarsening = 8     # PMIS
+hypre.bamg_interp     = 18    # extended+e interpolation in matrix-matrix form
+hypre.bamg_smoother   = 6     # hybrid symmetric Gauss-Seidel or SSOR
+
+# AMG setup reuse (plan item 2.4, see docs/solver_tuning_plan.md): keep the BoomerAMG hierarchy across
+# Poisson solves until the next regrid (at most amg_reuse_max solves); implies hypre.fixed_numbering = 1.
+# Verified: <= 8.4e-12 (40 steps, np 1) and <= 1.6e-11 (200 steps, np 4) relative to the original.
+# Code default since 2026-10-06 (these lines are kept for clarity). Set to 0 for the original behaviour.
+hypre.amg_reuse = 1
+hypre.amg_reuse_max = 8
+
+# optimum params for AMG runs
+#hypre.solver = AMG
+#hypre.bamg_coarsening = 8     # PMIS
+#hypre.bamg_interp     = 17    # extended+i interpolation in matrix-matrix form
+#hypre.bamg_smoother   = 16     # Chebyshev
+# write output files in single precision
+fab.format = NATIVE_32
+
+# max files written in plt00.. directory
+N_out_files = 4
+
+
+# modal analysis info
+do_sph_modal_analysis = false    
+N_modes = 10                  # number of modes (l in the Y_l^m)
+write_modes_i = 10            # calculation after every 'write_modes_i' iterations
+
+#Interface info
+
+N_interfaces = 1
+IF_types = Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble Bubble
+IF_names = bubble1 bubble2 bubble3 bubble4 bubble5 bubble6 bubble7 bubble8 bubble9 bubble10 bubble11 bubble12 bubble13 bubble14 bubble15 bubble16 bubble17 bubble18 bubble19 bubble20 bubble21 bubble22 bubble23 bubble24 bubble25
+
+# Bubble Interface
+
+bubble1.cp = 0.0 0.0 2.0
+bubble1.radius = 1.0
+bubble1.P_interface0 = 10.0
+bubble1.is_fluid_in = false
+bubble1.p_bc = Dirichlet
+bubble1.u_bc = Dirichlet
+bubble1.v_bc = Dirichlet
+bubble1.w_bc = Dirichlet
+
+bubble2.cp = 0.0 0.0 7.5
+bubble2.radius = 0.55
+bubble2.P_interface0 = 10.0
+bubble2.is_fluid_in = false
+bubble2.p_bc = Dirichlet
+bubble2.u_bc = Dirichlet
+bubble2.v_bc = Dirichlet
+bubble2.w_bc = Dirichlet
+
+bubble3.cp = 0.0 0.0 11.0
+bubble3.radius = 0.95
+bubble3.P_interface0 = 10.0
+bubble3.is_fluid_in = false
+bubble3.p_bc = Dirichlet
+bubble3.u_bc = Dirichlet
+bubble3.v_bc = Dirichlet
+bubble3.w_bc = Dirichlet
+
+# 4 bubbles at a given wall distance
+
+bubble4.cp = 3.6955 0.0 4.531
+bubble4.radius = 0.5
+bubble4.P_interface0 = 10.0
+bubble4.is_fluid_in = false
+bubble4.p_bc = Dirichlet
+bubble4.u_bc = Dirichlet
+bubble4.v_bc = Dirichlet
+bubble4.w_bc = Dirichlet
+
+bubble5.cp = 0.0 3.6955 4.531
+bubble5.radius = 0.52
+bubble5.P_interface0 = 10.0
+bubble5.is_fluid_in = false
+bubble5.p_bc = Dirichlet
+bubble5.u_bc = Dirichlet
+bubble5.v_bc = Dirichlet
+bubble5.w_bc = Dirichlet
+
+bubble6.cp = 0.0 -3.6955 4.531
+bubble6.radius = 0.55
+bubble6.P_interface0 = 10.0
+bubble6.is_fluid_in = false
+bubble6.p_bc = Dirichlet
+bubble6.u_bc = Dirichlet
+bubble6.v_bc = Dirichlet
+bubble6.w_bc = Dirichlet
+
+bubble7.cp = -3.6955 0.0 4.531
+bubble7.radius = 0.45
+bubble7.P_interface0 = 10.0
+bubble7.is_fluid_in = false
+bubble7.p_bc = Dirichlet
+bubble7.u_bc = Dirichlet
+bubble7.v_bc = Dirichlet
+bubble7.w_bc = Dirichlet
+
+#  3 bubbles at a fixed stand off
+
+bubble8.cp = 4.0 0.0 9.928
+bubble8.radius = 0.5
+bubble8.P_interface0 = 10.0
+bubble8.is_fluid_in = false
+bubble8.p_bc = Dirichlet
+bubble8.u_bc = Dirichlet
+bubble8.v_bc = Dirichlet
+bubble8.w_bc = Dirichlet
+
+
+bubble9.cp = -2.0 3.464 9.928
+bubble9.radius = 0.52
+bubble9.P_interface0 = 10.0
+bubble9.is_fluid_in = false
+bubble9.p_bc = Dirichlet
+bubble9.u_bc = Dirichlet
+bubble9.v_bc = Dirichlet
+bubble9.w_bc = Dirichlet
+
+
+bubble10.cp = -2.0 -3.464 9.928
+bubble10.radius = 0.48
+bubble10.P_interface0 = 10.0
+bubble10.is_fluid_in = false
+bubble10.p_bc = Dirichlet
+bubble10.u_bc = Dirichlet
+bubble10.v_bc = Dirichlet
+bubble10.w_bc = Dirichlet
+
+#  6 bubbles at a fixed stand off
+
+bubble11.cp = 6.928 0.0 7.0
+bubble11.radius = 0.48
+bubble11.P_interface0 = 10.0
+bubble11.is_fluid_in = false
+bubble11.p_bc = Dirichlet
+bubble11.u_bc = Dirichlet
+bubble11.v_bc = Dirichlet
+bubble11.w_bc = Dirichlet
+
+bubble12.cp = 3.464 6.0 7.0
+bubble12.radius = 0.48
+bubble12.P_interface0 = 10.0
+bubble12.is_fluid_in = false
+bubble12.p_bc = Dirichlet
+bubble12.u_bc = Dirichlet
+bubble12.v_bc = Dirichlet
+bubble12.w_bc = Dirichlet
+
+bubble13.cp = -3.464 6.0 7.0
+bubble13.radius = 0.48
+bubble13.P_interface0 = 10.0
+bubble13.is_fluid_in = false
+bubble13.p_bc = Dirichlet
+bubble13.u_bc = Dirichlet
+bubble13.v_bc = Dirichlet
+bubble13.w_bc = Dirichlet
+
+bubble14.cp = -6.928 0.0 7.0
+bubble14.radius = 0.48
+bubble14.P_interface0 = 10.0
+bubble14.is_fluid_in = false
+bubble14.p_bc = Dirichlet
+bubble14.u_bc = Dirichlet
+bubble14.v_bc = Dirichlet
+bubble14.w_bc = Dirichlet
+
+bubble15.cp = -3.464 -6.0 7.0
+bubble15.radius = 0.48
+bubble15.P_interface0 = 10.0
+bubble15.is_fluid_in = false
+bubble15.p_bc = Dirichlet
+bubble15.u_bc = Dirichlet
+bubble15.v_bc = Dirichlet
+bubble15.w_bc = Dirichlet
+
+bubble16.cp = 3.464 -6.0 7.0
+bubble16.radius = 0.48
+bubble16.P_interface0 = 10.0
+bubble16.is_fluid_in = false
+bubble16.p_bc = Dirichlet
+bubble16.u_bc = Dirichlet
+bubble16.v_bc = Dirichlet
+bubble16.w_bc = Dirichlet
+
+#  9 bubbles at a fixed stand off
+
+bubble17.cp = 8.0 0.0 3.0
+bubble17.radius = 0.48
+bubble17.P_interface0 = 10.0
+bubble17.is_fluid_in = false
+bubble17.p_bc = Dirichlet
+bubble17.u_bc = Dirichlet
+bubble17.v_bc = Dirichlet
+bubble17.w_bc = Dirichlet
+
+bubble18.cp = 6.128 5.142 3.0
+bubble18.radius = 0.48
+bubble18.P_interface0 = 10.0
+bubble18.is_fluid_in = false
+bubble18.p_bc = Dirichlet
+bubble18.u_bc = Dirichlet
+bubble18.v_bc = Dirichlet
+bubble18.w_bc = Dirichlet
+
+bubble19.cp = 1.389 7.878 3.0
+bubble19.radius = 0.48
+bubble19.P_interface0 = 10.0
+bubble19.is_fluid_in = false
+bubble19.p_bc = Dirichlet
+bubble19.u_bc = Dirichlet
+bubble19.v_bc = Dirichlet
+bubble19.w_bc = Dirichlet
+
+bubble20.cp = -4.0 6.928 3.0
+bubble20.radius = 0.48
+bubble20.P_interface0 = 10.0
+bubble20.is_fluid_in = false
+bubble20.p_bc = Dirichlet
+bubble20.u_bc = Dirichlet
+bubble20.v_bc = Dirichlet
+bubble20.w_bc = Dirichlet
+
+bubble21.cp = -7.518 2.736 3.0
+bubble21.radius = 0.48
+bubble21.P_interface0 = 10.0
+bubble21.is_fluid_in = false
+bubble21.p_bc = Dirichlet
+bubble21.u_bc = Dirichlet
+bubble21.v_bc = Dirichlet
+bubble21.w_bc = Dirichlet
+
+bubble22.cp = -7.518 -2.736 3.0
+bubble22.radius = 0.48
+bubble22.P_interface0 = 10.0
+bubble22.is_fluid_in = false
+bubble22.p_bc = Dirichlet
+bubble22.u_bc = Dirichlet
+bubble22.v_bc = Dirichlet
+bubble22.w_bc = Dirichlet
+
+bubble23.cp = -4.0 -6.928 3.0
+bubble23.radius = 0.48
+bubble23.P_interface0 = 10.0
+bubble23.is_fluid_in = false
+bubble23.p_bc = Dirichlet
+bubble23.u_bc = Dirichlet
+bubble23.v_bc = Dirichlet
+bubble23.w_bc = Dirichlet
+
+bubble24.cp = 1.389 -7.878 3.0
+bubble24.radius = 0.48
+bubble24.P_interface0 = 10.0
+bubble24.is_fluid_in = false
+bubble24.p_bc = Dirichlet
+bubble24.u_bc = Dirichlet
+bubble24.v_bc = Dirichlet
+bubble24.w_bc = Dirichlet
+
+bubble25.cp = 6.128 -5.142 3.0
+bubble25.radius = 0.48
+bubble25.P_interface0 = 10.0
+bubble25.is_fluid_in = false
+bubble25.p_bc = Dirichlet
+bubble25.u_bc = Dirichlet
+bubble25.v_bc = Dirichlet
+bubble25.w_bc = Dirichlet
