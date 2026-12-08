@@ -1,0 +1,267 @@
+#ifndef _ghostVelocity_H_
+#define _ghostVelocity_H_
+
+
+/************************************************************************
+
+Author: Mahesh K Sawardekar
+Date: Mon Jun 16 23:30:31 2025
+
+
+************************************************************************/
+
+#include <algorithm>
+#include <Eigen/Dense>
+
+#include <AMReX_BoxArray.H>
+#include <AMReX_Array4.H>
+#include <InterceptData.H>
+
+namespace mycode
+{
+
+class ghostVelocity
+{
+// public members
+public:
+
+// default constructor:
+	ghostVelocity();
+
+// destructor:
+	~ghostVelocity();
+
+/**************************** functions *********************************/
+
+	void setInterfaceData
+	(
+		InterceptData &idt,
+		amrex::Array4<int const> const &pmask,
+		amrex::Array4<amrex::Real> const &U,
+		const amrex::BoxArray &grid,
+		const amrex::Real *dx,
+		const amrex::Real *prob_lo,
+		const amrex::Box &vbx = amrex::Box(),	/// optional: a box of grid (cheap containment test first)
+		const amrex::Array4<int const> *cover = nullptr	/// optional: 1 where grid covers the cell (replaces the containment test)
+	);
+
+	void setOuterLayerData
+	(
+		int layer,
+		const amrex::IntVect& cell,
+		amrex::Array4<int const> const &pmask,
+		amrex::Array4<amrex::Real> const &U,
+		const amrex::Real *dx,
+		const amrex::Real *prob_lo,
+		std::vector<amrex::IntVect> *pts = nullptr   //! optional: record the stencil cells used (in order)
+	);
+
+	//! A4 outer-layer fit cache (see docs/design_outer_fit_cache.md)
+	int porder() const { return PORDER; }
+	//! 3rd-order outer-layer fit as fillOuterLayerVelocity (PORDER == 3), also returning the weights
+	//! wts[(a*3 + comp)*N + i] of output a (u, v, w at the cell) on velocity component comp at stencil cell i
+	//! A6 cut-cell fit cache (ghost.cut_fit_cache; weights stored in InterceptData::vel_fit_w)
+	void setCutFitCache(int on, int verify) { cut_fit_cache_ = on; cut_fit_verify_ = verify; }
+	//! right-hand side bw of the cached 3rd-order shear-free fit of idt, built as shearFree_Vel_Third_Order builds it
+	//! (ghost.cut_fit_remote: sent to the helper rank that holds the weights)
+	void cachedFitRhs(InterceptData &idt, amrex::Array4<int const> const &pmask, amrex::Array4<amrex::Real> const &U,
+	                  const amrex::BoxArray &grid, const amrex::Real *dx, const amrex::Real *prob_lo, const amrex::Box &vbx,
+	                  const amrex::Array4<int const> *cover, Eigen::VectorXd &bw);
+	long cut_fit_cached_ = 0, cut_fit_computed_ = 0;   //! counters (reset by the caller)
+	double cut_fit_verify_max_ = 0.0;                 //! verify mode: max |cached - direct| of the outputs
+	void fillOuterLayerVelocityWithWeights(amrex::IntVect &cell, amrex::Array4<amrex::Real> const &U, std::vector<double> &wts);
+	//! apply cached weights: U(cell, a) = sum_i sum_comp wts[(a*3+comp)*N+i] * U(pts[i], comp)
+	static void applyCachedFit(const amrex::IntVect &cell, amrex::Array4<amrex::Real> const &U,
+	                           const std::vector<amrex::IntVect> &pts, const std::vector<double> &wts);
+
+	void fillGhostVelocity
+	(
+		InterceptData &idt,
+		amrex::Array4<int const> const& pmask,
+		amrex::Array4<amrex::Real> const& U,
+		const amrex::BoxArray& grid,
+		const amrex::Real* dx,
+		const amrex::Real* prob_lo,
+		const amrex::Real &Mu,
+		const amrex::Box &vbx = amrex::Box(),	/// optional: a box of grid (cheap containment test first)
+		const amrex::Array4<int const> *cover = nullptr	/// optional: 1 where grid covers the cell (see setInterfaceData)
+	);
+
+	void fillOuterLayerVelocity
+	(
+		int layer,
+		amrex::IntVect& cell,
+		amrex::Array4<amrex::Real> const& U
+	);
+
+	int nConstraints() { return  nConstraints_; }
+	int nInternal() { return  nInternal_; }
+	int nTotal() { return  nTotal_; }
+
+	Eigen::MatrixXd &AC() { return AC_; }
+	Eigen::VectorXd &b() { return b_; }
+	Eigen::VectorXd &d() { return d_; }
+
+	Eigen::VectorXd &get_x() { return x_; }
+	Eigen::VectorXd &get_y() { return y_; }
+	Eigen::VectorXd &get_z() { return z_; }
+	Eigen::VectorXd &get_wi() { return wi_; }
+	Eigen::VectorXd &get_U() { return U_; }
+	Eigen::VectorXd &get_V() { return V_; }
+	Eigen::VectorXd &get_W() { return W_; }
+
+	/************************************************************************/
+
+	// private members
+	private :
+	/**************************** functions *********************************/
+
+	void resetSystem();
+
+	//! the extent of AC_ handed out since the last resetSystem() is recorded, so that
+	//! resetSystem() only zeroes that part (everything outside it is still zero)
+	Eigen::Block<Eigen::MatrixXd> getAC_block(int startRow, int startCol, int nRows, int nCols)
+	{
+		usedRows_ = std::max(usedRows_, startRow + nRows);
+		usedCols_ = std::max(usedCols_, startCol + nCols);
+		return AC_.block(startRow, startCol, nRows, nCols);
+	}
+
+	Eigen::Block<Eigen::MatrixXd> getAC_block(int nRows, int nCols)
+	{
+		usedRows_ = std::max(usedRows_, nRows);
+		usedCols_ = std::max(usedCols_, nCols);
+		return AC_.topLeftCorner(nRows, nCols);
+	}
+
+	Eigen::VectorBlock<Eigen::VectorXd> getb_block(int startRow, int nRows)
+	{
+		return b_.segment(startRow, nRows);
+	}
+
+	Eigen::VectorBlock<Eigen::VectorXd> getb_block(int nRows)
+	{
+		return b_.head(nRows);
+	}
+
+	Eigen::VectorBlock<Eigen::VectorXd> getd_block(int startRow, int nRows)
+	{
+		return d_.segment(startRow, nRows);
+	}
+
+	Eigen::VectorBlock<Eigen::VectorXd> getd_block(int nRows)
+	{
+		return d_.head(nRows);
+	}
+
+	void computeLSQWeights(double& weights_, double dist_);
+
+	void LSQParameters
+	(
+		int ni,
+		const amrex::IntVect& cell1,
+		const amrex::IntVect& cell,
+		amrex::Array4<amrex::Real const> const &U, /// cc vel with 2 comp
+		const amrex::Real *prob_lo,
+		const amrex::Real *dx
+	);
+
+	void computeWeightedAvg
+	(
+		InterceptData &idt,
+		amrex::Array4<amrex::Real> const& U
+	);
+
+	void shearFree_Vel_Fourth_Order
+	(
+		bool &sing,
+		InterceptData &idata,
+		amrex::Array4<amrex::Real> const &U,
+		const amrex::Real &MU_0,
+		const amrex::Real *deltax
+	);
+
+	void shearFree_Vel_Third_Order
+	(
+		bool &sing,
+		InterceptData &idata,
+		amrex::Array4<amrex::Real> const &U,
+		const amrex::Real &MU_0,
+		const amrex::Real *deltax
+	);
+
+	void shearFreeThirdOutputs
+	(
+		InterceptData &idata,
+		amrex::Array4<amrex::Real> const &U,
+		const Eigen::VectorXd &Sol,
+		const amrex::Real &MU_0,
+		const amrex::Real *deltax
+	);
+
+	void shearFree_Vel_Second_Order
+	(
+		bool &sing,
+		InterceptData &idata,
+		amrex::Array4<amrex::Real> const &U,
+		const amrex::Real &MU_0,
+		const amrex::Real *deltax
+	);
+
+	void LS_Fourth_Order
+	(
+		bool &sing,
+		const amrex::IntVect& cell,
+		amrex::Array4<amrex::Real> const &U
+	);
+
+	void LS_Third_Order
+	(
+		bool &sing,
+		const amrex::IntVect& cell,
+		amrex::Array4<amrex::Real> const &U,
+		std::vector<double> *wts = nullptr   //! optional: also compute the solution weights (A4)
+	);
+
+	void LS_Second_Order
+	(
+		bool &sing,
+		const amrex::IntVect& cell,
+		amrex::Array4<amrex::Real> const &U
+	);
+
+	/************************************************************************/
+
+	/****************************   data    *********************************/
+
+		const double exp_ = 0.0;
+
+		int PORDER;
+		int stencilSize_;
+		int LAYERS;
+
+		int nConstraints_;
+		int nInternal_;
+		int nTotal_;
+
+		Eigen::VectorXd x_, y_, z_, wi_, U_, V_, W_;
+
+		Eigen::MatrixXd AC_;
+
+		int usedRows_ = 0, usedCols_ = 0; //! extent of AC_ used since the last resetSystem()
+
+		//! reduced 3rd-order velocity system (lsqReduce.H) and its switch (ghost.reduce_uv)
+		Eigen::MatrixXd AR_;
+		Eigen::VectorXd bR_;
+		Eigen::HouseholderQR<Eigen::MatrixXd> qrV_;   //! QR of V of the last reduced fit (A4 weights)
+		int reduce_uv_ = 1;
+		int cut_fit_cache_ = 0, cut_fit_verify_ = 0;
+		Eigen::VectorXd b_, d_;
+
+	/************************************************************************/
+
+}; /*End class ghostVelocity */
+
+} /*End namespace mycode */
+
+#endif

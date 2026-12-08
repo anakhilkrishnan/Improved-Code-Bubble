@@ -1,0 +1,526 @@
+#ifndef _incFSI_H_
+#define _incFSI_H_
+
+
+/************************************************************************
+
+Author: Mahesh K Sawardekar
+Date: Mon Dec 21 16:40:52 2020
+
+
+************************************************************************/
+
+#include <amrexMesh.H>
+#include <AMReX_MultiFab.H>
+#include <AMReX_LO_BCTYPES.H>
+#include <functional>
+
+#include <Interface.H>
+#include <Cylinder.H>
+// #include <Ellipse.H>
+#include <Foil.H>
+#include <Bubble.H>
+#include <InterceptData.H>
+#include <defs.H>
+#include <Viscosity.H>
+
+#include <PhysicalBCFill.H>
+
+#include <AMReX_AmrCore.H>
+
+#include <GlobalVariables.H>
+
+#include <ghostPressure.H>
+#include <ghostVelocity.H>
+
+namespace mycode
+{
+
+class incFSI : public amrex::AmrCore
+{
+
+public:
+	incFSI();
+
+	~incFSI();
+
+	/**************************** functions *********************************/
+	//! AMR related functions
+    //! the virtual functions from AmrCore
+    // Make a new level using provided BoxArray and DistributionMapping and
+    // fill with interpolated coarse level data.
+    // overrides the pure virtual function in AmrCore
+    virtual void MakeNewLevelFromCoarse (int lev, amrex::Real time, const amrex::BoxArray& ba,
+                                         const amrex::DistributionMapping& dm) override;
+
+    // Remake an existing level using provided BoxArray and DistributionMapping and
+    // fill with existing fine and coarse data.
+    // overrides the pure virtual function in AmrCore
+    virtual void RemakeLevel (int lev, amrex::Real time, const amrex::BoxArray& ba,
+                              const amrex::DistributionMapping& dm) override;
+
+    // Delete level data
+    // overrides the pure virtual function in AmrCore
+    virtual void ClearLevel (int lev) override;
+
+    // Distribution of the boxes of a new/changed level over the ranks (AmrMesh hook).
+    // With lb.weighted = 1 the finest level is balanced by an estimated cost per box
+    // (cells + lb.band_weight x cells near the interface); otherwise AMReX's default.
+    virtual amrex::DistributionMapping MakeDistributionMap (int lev, amrex::BoxArray const& ba) override;
+
+    // Make a new level from scratch using provided BoxArray and DistributionMapping.
+    // Only used during initialization.
+    // overrides the pure virtual function in AmrCore
+    virtual void MakeNewLevelFromScratch (int lev, amrex::Real time, const amrex::BoxArray& ba,
+                                          const amrex::DistributionMapping& dm) override;
+
+    // tag all cells for refinement
+    // overrides the pure virtual function in AmrCore
+    virtual void ErrorEst (int lev, amrex::TagBoxArray& tags, amrex::Real time, int ngrow) override;
+
+	void Initialize();
+
+	void Program();
+
+	/// set Boundary functions
+	void SetXVelBoundaryFunction(BoundaryFunc f);
+	void SetXVelBoundaryFunction(int side, BoundaryFunc f);
+
+	void SetYVelBoundaryFunction(BoundaryFunc f);
+	void SetYVelBoundaryFunction(int side, BoundaryFunc f);
+
+	void SetZVelBoundaryFunction(BoundaryFunc f);
+	void SetZVelBoundaryFunction(int side, BoundaryFunc f);
+
+	void SetPressureBoundaryFunction(BoundaryFunc f);
+	void SetPressureBoundaryFunction(int side, BoundaryFunc f);
+
+	void setInitXVel(FieldFunc f) { u_init = f; }
+	void setInitYVel(FieldFunc f) { v_init = f; }
+	void setInitZVel(FieldFunc f) { w_init = f; }
+	void setInitPressure(FieldFunc f) { P_init = f; }
+
+	/************************************************************************/
+
+private:
+	/**************************** functions *********************************/
+
+	void AllocateMemory(int lev, const amrex::BoxArray& ba, const amrex::DistributionMapping& dm);
+
+	void SetInitialFlowField(int lev);
+
+	void GhostCellIdentification(int lev);
+
+	void XVelBoundaryConditions(int lev, amrex::Real time, amrex::MultiFab& mf);
+
+	void YVelBoundaryConditions(int lev, amrex::Real time, amrex::MultiFab& mf);
+
+	void ZVelBoundaryConditions(int lev, amrex::Real time, amrex::MultiFab& mf);
+
+	void PressureBoundaryConditions(int lev, amrex::Real time, amrex::MultiFab& mf);
+
+	//! ngrow < 0: exchange all ghost cells of U (original); else only ngrow ghost cells
+	void CollocatedVelBoundaryConditions(int lev, int ngrow = -1);
+
+	void AMGPressurePoisson();
+
+	void Scheme();
+
+	void CopyNewToOld();
+
+	void ComputeIntermediateVelocity(int lev);
+
+	void ComputeCollocatedVelocityField(int lev);
+
+	void ComputeStaggeredVelocityField(int lev);
+
+	void ComputeFinalVelocityField(int lev);
+
+	void ComputeCutFaceVel(int lev);
+
+	void CopyFRKVariables();
+
+	void RK2Avg();
+	void RK2Avg_Psi(amrex::MultiFab&, const amrex::MultiFab&);
+	void CopyFRKPsi(amrex::MultiFab &, const amrex::MultiFab &);
+
+	bool IsSteady();
+
+	void ComputeDt();
+
+	amrex::Box get_valid_face_box(int lev, const amrex::Box& bx_i, int dir);
+
+	void setBCs(BCArray &bcarr, const char *s);
+	void setIntBCs(std::vector<amrex::LinOpBCType>& intbc, const char *s);
+
+	bool Ok();
+
+	//! for vorticity based tagging
+	void ComputeVorticity(int lev);
+
+	//! vol integral of KE of the fluid domain
+	amrex::Real ComputeVolIntegralKE();
+
+	void FillPatchAroundBox();
+	void FillPatchAroundBox_vel();
+	void FillPatchAroundBox_Pressure();
+
+	//! added for cleaner and readable scheme
+	void MoveInterface(int RKStage);
+	void AvgDownVelocity();
+
+	///////////////////// interface related functions ////////////////////////
+
+    void MakeInterface ( int lev,  const amrex::BoxArray& ba, const amrex::DistributionMapping& dm );
+    void RemakeInterface ( int lev, amrex::Real time, const amrex::BoxArray& ba, const amrex::DistributionMapping& dm );
+    void MakeNewLevelFromCoarse_interface (int lev, amrex::Real time, const amrex::BoxArray& ba, const amrex::DistributionMapping& dm);
+    void AllocateMemoryInterface(int lev, const amrex::BoxArray& ba, const amrex::DistributionMapping& dm);
+	void createInterface(std::vector<std::unique_ptr<Interface>> &, const amrexMesh &);
+
+	void PMaskBC(int lev);
+
+	void ComputeVolume(bool);
+
+	void SetInterfacePressureVel(int lev);
+
+	void FillInGhost(int lev);
+	// void FillInGhostCLS(int lev);
+
+	void FillInVelocityComponents(int lev);
+	// void FillInVelocityComponents_Outer(int lev);
+
+	void ComputeForces(int RKStage);
+
+	void ComputeForcesAndFourier(int RKStage);
+
+	//! for axisymmetric fourier
+	void SortInterface();
+
+	// void ComputeBubbleDetails(double &Sigma_n, double &Sigma_t);
+	void ComputeBubbleDetails();
+
+	void ComputeMasks(int lev);
+	void ComputeNodalMask(int lev, amrex::iMultiFab &ndmask_);
+
+	// void CycleAverage();
+
+	////////////////////////// Input-Output //////////////////////////////////
+
+	void Derive();
+
+	void WriteFile_cc();
+	void WriteFile();
+
+	void WriteInterface();
+
+	void ErrorInterface();
+
+	void WriteWallAxis();
+
+	void WriteDataFile();
+
+	void ErrorFile();
+
+	//! Restart
+	void WriteCheckpointFile(const std::string &file);
+
+	void ReadCheckpointFile();
+
+	void ChkFile(const std::string &dir);
+
+	/// only for debugging purpose
+	// void writeMultiFab(const std::string &filename, const amrex::MultiFab &, const amrex::Vector<std::string> &);
+
+	/// for proper output
+	void setInterfaceZero(int lev, amrex::MultiFab &);
+
+	void checkWriteLog();
+
+	//! spherical harmonic modal analysis
+	void SpHModalAnalysis();
+
+	//////////////////////////////////////////////////////////////////////////
+
+	/************************************************************************/
+
+	/****************************   data    *********************************/
+
+	/// run parameters
+	amrex::Real dt, Time, FinalTime;
+	amrex::Real dt_diff, dt_adv;
+	int Iter, PlotInt, PlotInt_I, MaxIter;
+	bool Projection;
+
+	bool StopAtSteady = false;
+	bool Steady = false;
+	amrex::Real SteadyDeviation;
+	amrex::Real SteadyTol = 1e-5;
+	amrex::Real MaxU;
+
+	int RKOrder = 2;
+
+	///
+	int Nghost;
+
+	bool write_cc = false;
+
+	int last_plt, last_chk;
+
+	amrex::Real cfl_adv = 0.2, cfl_diff = 0.1;
+
+	amrex::Real t_new, t_old;
+
+	/// after how many steps to do regrid
+    int regrid_int = 2;
+    bool tag_vort = true;
+    bool tag_region = false;
+    bool tag_region_init = false;
+    bool tag_interface = false;
+	int N_TAG_LAYERS = -1;
+	int N_tag_regions;
+	amrex::Vector<std::string> tag_region_name;
+    amrex::Vector<amrex::Real> tag_region_lo, tag_region_hi;
+    amrex::Vector<amrex::BoxList> boxlist;
+
+	/// field variables
+	amrex::Vector<amrex::MultiFab> u, v, w, U, Pressure, RHS;
+	amrex::Vector<amrex::MultiFab> uold, vold, wold, Pstar;
+	amrex::Vector<amrex::MultiFab> Umag, UmagOld;
+	amrex::Vector<amrex::MultiFab> Vorticity, MagVort;
+
+	amrex::Vector<amrex::MultiFab> FRK_u, FRK_v, FRK_w, FRK_P;
+	amrex::Vector<amrex::Vector<amrex::MultiFab>> FRK_Psi; // only if Advect level set
+
+	/// properties
+	amrex::Real Mu;
+	// Viscosity visc_; // variable viscosity
+	amrex::Real Polytropic_Index = 1.4;
+	amrex::Real SIGMA = 1.450000000000e-01;
+	amrex::Real lambda = 1.0;
+
+	/// BCs
+	/// on low faces (left and bottom)
+	BCArray lobc_u;
+	BCArray lobc_v;
+	BCArray lobc_w;
+	BCArray lobc_p;
+
+	/// on hi faces (right and top)
+	BCArray hibc_u;
+	BCArray hibc_v;
+	BCArray hibc_w;
+	BCArray hibc_p;
+
+	/// interface boundary conditions
+	std::vector<amrex::LinOpBCType> p_int_bc;
+	std::vector<amrex::LinOpBCType> u_int_bc;
+	std::vector<amrex::LinOpBCType> v_int_bc;
+	std::vector<amrex::LinOpBCType> w_int_bc;
+
+	/// Boundary condition function
+	amrex::Array<BoundaryFunc, 2*AMREX_SPACEDIM> u_bcf;
+	amrex::Array<BoundaryFunc, 2*AMREX_SPACEDIM> v_bcf;
+	amrex::Array<BoundaryFunc, 2*AMREX_SPACEDIM> w_bcf;
+	amrex::Array<BoundaryFunc, 2*AMREX_SPACEDIM> p_bcf;
+
+	/// initial conditions
+	FieldFunc u_init, v_init, w_init, P_init;
+
+	/// poisson info
+	int poisson_iter, system_size;
+	amrex::Real poisson_tol;
+
+	char *s, *s1;
+
+	//! for using face_div_free mapper we need this
+	PhysicalBCFill physbc_fill_u;
+	PhysicalBCFill physbc_fill_v;
+	PhysicalBCFill physbc_fill_w;
+	
+	bool use_linear_mapper = false;
+
+	///////////////////////// interface related data /////////////////////////
+
+	//! collection of interfaces
+    int N_IF = 0;
+    amrex::Vector<std::string> IF_names;
+    amrex::Vector<std::string> IF_types;
+	amrex::Vector<std::vector<std::unique_ptr<Interface>>> interfaces;
+	bool movingInterface = true;
+
+	/// masks
+	amrex::Vector<amrex::iMultiFab> PMask, UMask, VMask, WMask, PMaskTemp;
+	amrex::Vector<amrex::LayoutData< std::vector<std::vector<amrex::IntVect> > > > Index_Additional_Layers_LD;
+
+	//! A4 outer-layer fit cache (ghost.outer_fit_cache; docs/design_outer_fit_cache.md)
+	struct OuterFitEntry
+	{
+		std::vector<amrex::IntVect> pts; //! stencil cells in collection order
+		std::vector<double> w;           //! 9N weights (see ghostVelocity::applyCachedFit)
+		bool valid = false;
+		bool remote = false;             //! ghost.outer_fit_remote: the weights stay on the helper rank
+	};
+	std::vector<std::vector<std::vector<OuterFitEntry>>> outer_fit_cache_; //! [local box][layer][cell]
+	amrex::Vector<long> geom_epoch_;   //! incremented by GhostCellIdentification(lev)
+	long outer_fit_cache_epoch_ = -1;
+	int outer_fit_cache_lev_ = -1;
+	//! ghost.outer_fit_distribute = 1: compute the A4 weights of a new geometry on all ranks (balanced),
+	//! not only on the box owners (docs/design_fit_distribute.md). Returns the number of fits distributed.
+	long distributeOuterFitWeights(int lev, bool verify, bool remote = false);
+	//! ghost.outer_fit_remote = 1 (with the distribution): the helpers keep the outer-layer weights and evaluate the fits
+	//! layer by layer; per layer the owner sends the velocities of the distinct stencil cells (docs/design_outer_fit_remote.md)
+	struct OuterRemoteTask { std::vector<double> w; std::vector<int> idx; };
+	std::vector<std::vector<std::vector<OuterRemoteTask>>> or_tasks_;   //! helper: [layer][source rank] tasks in arrival order
+	std::vector<std::vector<int>> or_nval_;                             //! helper: [layer][source rank] distinct stencil cells
+	std::vector<std::vector<std::vector<std::pair<int, amrex::IntVect>>>> or_send_; //! owner: [layer][helper] (local box, stencil cell)
+	std::vector<std::vector<std::vector<std::pair<int, amrex::IntVect>>>> or_recv_; //! owner: [layer][helper] (local box, layer cell)
+	long or_epoch_ = -1;
+	int or_lev_ = -1;
+	void remoteEvalOuterLayer(int lev, int layer);
+	long fit_dist_last_ = 0, fit_dist_max_ = 0;   //! fits of the last distribution: total, max per helper rank
+	double fit_dist_verify_ = 0.0;                //! verify mode: max |w_distributed - w_owner|
+	//! ghost.cut_fit_distribute = 1: compute the A5/A6 cut-cell weights of a new geometry on all ranks
+	//! (docs/design_cut_fit_distribute.md). Returns the number of cut cells distributed.
+	long distributeCutFitWeights(int lev, bool verify);
+	//! ghost.cut_fit_remote = 1: helpers keep the cut-cell weights (docs/design_cut_fit_remote.md); per pass the owners send the
+	//! right-hand sides of their remote fits (which = 0: velocity, 1: pressure) and receive the solution coefficients
+	void remoteEvalCutFits(int lev, int which);
+	struct CutRemoteEntry { std::vector<double> vw, pw; int nv = 0, np = 0; };
+	std::vector<std::vector<CutRemoteEntry>> cut_remote_store_;   //! helper side: [source rank][slot]
+	std::vector<int> cut_remote_next_;                            //! owner side: next slot per helper rank
+	long cut_remote_epoch_ = -1;
+	int cut_remote_lev_ = -1;
+	//! 1 where grids[lev] covers the cell, on PMask[lev]'s layout including its ghost cells; rebuilt when the grids or the
+	//! layout change. Replaces BoxArray::contains in the cut-cell stencil search (ghost.grid_cover, default 1; bit-identical).
+	//! Returns nullptr when switched off.
+	const amrex::iMultiFab *gridCover(int lev);
+	amrex::Vector<std::unique_ptr<amrex::iMultiFab>> grid_cover_;
+	amrex::Vector<amrex::BoxArray> grid_cover_ba_;
+	//amrex::LayoutData< std::array<std::vector<amrex::IntVect>, 12> > Index_Additional_Layers_LD;
+	int LAYERS = 15;
+
+	//! cost-weighted load balancing of the finest level (see MakeDistributionMap)
+	int lb_weighted = 0;          // lb.weighted
+	amrex::Real lb_band_weight = 40.0; // lb.band_weight: cost of a near-interface cell / regular cell
+	int lb_band_cells = -1;       // lb.band_cells: band half-width in fine cells (default LAYERS + stencil + 1)
+	std::string lb_method = "sfc"; // lb.method: sfc | knapsack
+	int lb_verbose = 0;           // lb.verbose: log the estimated efficiencies
+	int lb_memory_order = 1;      // lb.memory_order: 1 = AMReX default (rank order by memory in use), 0 = curve order (reproducible)
+	//amrex::iMultiFab Indicator;
+
+	bool PInt_LS = true;
+
+	bool CUBIC_SOLVE = true;
+	int stencil_ = 4;
+	int PORDER = 4;
+
+	//!Restart
+	bool Restart = false;
+	std::string chk_file;
+	int chk_int;
+
+	//! Number of processes allowed to perform I/O simultaneously
+	//! these many no of files will be created in 1 plt000.. directory
+	int N_out_files = 4;
+
+	//! flag to compute Fourier qty
+	bool computeFourier = false;
+	int M = 100;
+	// std::vector<std::vector<amrex::Real>> XSol, YSol, PSol, RSol;
+	// double *XSol, *YSol, *PSol, *FxpSol, *FxvSol, *FypSol, *FyvSol, *MzpSol, *MzvSol;
+	// double *X_Av, *Y_Av, *P_Av, *Fxp_Av, *Fxv_Av, *Fyp_Av, *Fyv_Av, *Mzp_Av, *Mzv_Av;
+	int Total_Samples = 0;
+
+	//! define a struct of required data so that the sorting can be efficient
+	// struct cut_face_data
+	// {
+	// 	amrex::Real x_loc,
+	// 				y_loc,
+	// 				nx_loc,
+	// 				ny_loc,
+	// 				p_loc,
+	// 				kappa_loc,
+	// 				shear_loc,
+	// 				norm_stress_loc,
+	// 				gamma_dot_loc,
+	// 				len_loc;
+	// };
+
+	// std::vector<std::vector<cut_face_data>> cfdata_global_perInt;
+
+	//! Pressure value on interface
+	std::vector<amrex::Real> P_interface0, P_interface;
+
+	//! Error interface
+	amrex::Real Max_P_Comp, Max_Vel_Comp;
+
+	//! Error check with Rayleigh-Plasset
+	bool ErrorCheck = false;
+	amrex::Real PB_0, PB, R_o0, R_i0, p_inf, R_i, R_o;
+	amrex::Real P_Max_Error, P_L2_Error, U_Max_Error, U_L2_Error, V_Max_Error, V_L2_Error, W_Max_Error, W_L2_Error;
+
+	//! time varying pressure condition on drop
+	//! default values zeros => const pressure
+	amrex::Real drop_P0_dp = 0.0, drop_P0_freq = 0.0;
+
+	//! option to regularize the curvature
+	bool do_curvature_regularization = false;
+
+	//! spherical modal analysis
+	bool do_sph_modal_analysis = false;   // do modal analysis?
+	int sph_l;                            // number of modes
+	int write_modes_i = 10;               // write modes to file after every 'write_modes_i' iterations
+
+	//! qty at wall
+	// struct wall_qty
+	// {
+	// 	amrex::Real s_n, s_t, Vor_Wall, Visc_Wall;
+	// };
+
+	// amrex::LayoutData<std::vector<wall_qty>> WallQty_;
+
+	// struct BubbleDetailQty
+	// {
+	// 	amrex::Real Rad_mean, 
+	// 	            MAX_Rad, 
+	// 				MIN_Rad, 
+	// 				Rad_dev, 
+	// 				Xc, Xu, Xd, 
+	// 				Vu, Vd, 
+	// 				Curvature_u, 
+	// 				Curvature_d;
+	// };
+
+	struct BubbleDetailQty
+	{
+		amrex::Real Rad_mean, 
+		            MAX_Rad, 
+					MIN_Rad, 
+					Rad_dev, 
+					Xc, Yc, Zc;
+
+	};
+	std::vector<BubbleDetailQty> BubbleDetails_;
+
+
+	////////////////////////// for cycle average /////////////////////////////
+
+	bool do_cycle_avg = false;
+	amrex::Real dt_curr, dt_next;
+	// amrex::Real Time_init, Time_final, Time_period;
+
+	// amrex::Real Av_FPx, Av_FPy, Av_FVx, Av_FVy, Av_MomPz, Av_MomVz;
+	// amrex::Real Av_Power_FxP, Av_Power_FyP, Av_Power_FxV, Av_Power_FyV;
+	// amrex::Real Av_Power_MzP, Av_Power_MzV;
+	// amrex::Real Av_dxdt, Av_dydt, Av_Dissipation;
+
+	/************************************************************************/
+
+	ghostPressure ghost_P;
+	ghostVelocity ghost_U;
+
+}; /*End class incFSI */
+
+} /*End namespace mycode */
+
+#endif
