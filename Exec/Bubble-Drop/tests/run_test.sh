@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Run one regression/profiling case into its own directory.
+#
+#   usage:  tests/run_test.sh <inputs-file> <nprocs> <run-name>
+#   e.g.    tests/run_test.sh tests/inputs.drop-small 1 small-np1-a
+#
+# Run it from Exec/Bubble-Drop (where run.exe is built). Results go to
+# runs/<run-name>/. Optional environment variables:
+#   EXE=/path/to/run.exe      executable (default: ./run.exe)
+#   MPIRUN=mpirun             launcher (default: mpirun)
+#   NPFLAG=-np                flag placed before <nprocs> (default: -np);
+#                             for SLURM use  MPIRUN=srun NPFLAG=-n
+
+set -uo pipefail
+
+if [ $# -ne 3 ]; then
+    sed -n '2,13p' "$0"
+    exit 2
+fi
+
+inputs=$1
+np=$2
+name=$3
+exe=${EXE:-$PWD/run.exe}
+mpirun_cmd=${MPIRUN:-mpirun}
+npflag=${NPFLAG--np}
+
+[ -x "$exe" ]    || { echo "run.exe not found at $exe (build it, or set EXE=...)"; exit 2; }
+[ -f "$inputs" ] || { echo "inputs file not found: $inputs"; exit 2; }
+
+dir=runs/$name
+[ -e "$dir" ] && { echo "$dir already exists: pick another run name or remove it"; exit 2; }
+
+exe=$(cd "$(dirname "$exe")" && pwd)/$(basename "$exe")
+mkdir -p "$dir/Output"
+cp "$inputs" "$dir/inputs"
+cd "$dir" || exit 2
+
+# what was run, so profiles from different patch levels can be told apart
+srcdir=$(dirname "$exe")
+{
+    echo "date:    $(date)"
+    echo "host:    $(hostname)"
+    echo "nprocs:  $np"
+    echo "inputs:  $inputs"
+    echo "exe:     $exe"
+    echo "commit:  $(git -C "$srcdir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    echo "local changes: $(git -C "$srcdir" status --porcelain -- ../../Src . 2>/dev/null | wc -l) files"
+} > run_info.txt
+
+export OMP_NUM_THREADS=1
+
+start=$(date +%s)
+$mpirun_cmd $npflag "$np" "$exe" inputs > stdout.txt 2>&1
+status=$?
+end=$(date +%s)
+
+echo "exit:    $status" >> run_info.txt
+echo "wall:    $((end - start)) s" >> run_info.txt
+
+echo "run $name finished with exit code $status in $((end - start)) s"
+[ -f profile.txt ] || echo "note: no profile.txt (was AMReX built with TINY_PROFILE?)"
+exit $status

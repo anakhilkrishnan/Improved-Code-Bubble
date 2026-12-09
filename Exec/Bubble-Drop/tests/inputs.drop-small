@@ -1,0 +1,235 @@
+# ===================================================================
+# TEST CASE: drop-small (local machine)
+# Derived from Exec/Bubble-Drop/inputs (production). Physics, solver,
+# level-set and AMR settings are unchanged. Only these differ:
+#   amr.n_cell   512^3 -> 64^3     (same domain, coarser grid)
+#   MaxIter      -1    -> 8         (regrids at steps 4, 8)
+#   PlotInt, ChkInt -> 8        (plotfile and checkpoint at the last step;
+#                                     the end-of-run fallback reads last_plt/last_chk,
+#                                     which are never initialized, so we don't rely on it)
+#   PlotInt_I    200   -> 100000    (interface files only via the final plotfile)
+#   fab.format   NATIVE_32 -> NATIVE   (double-precision plotfiles)
+#   added: lb.memory_order = 0         (same box-to-rank map on every run)
+#   added: tiny_profiler.output_file   (profile written to profile.txt)
+# Intended for: np = 1 and np = 8 on the Threadripper. Rough time: unmeasured; my estimate is 10-20 min at np = 1, a few minutes at np = 8.
+# Outputs used for comparison:
+#   Input/   checkpoint at the last step (double precision, always)
+#   InputR/  checkpoint at step 5
+#   Output/plt<time>  plotfile at the last step
+# ===================================================================
+
+amrex.v = 0
+
+# geometry
+geometry.prob_lo     = -8.0 -8.0 -8.0
+geometry.prob_hi     =  8.0  8.0  8.0
+geometry.is_periodic =  0    0    0
+
+amr.n_cell          = 64 64 64
+amr.max_level       = 1       # maximum level number allowed -- 
+                              # number of levels = max_level + 1
+
+amr.ref_ratio       = 2       # refinement ratio between levels
+
+amr.blocking_factor_x = 32
+amr.blocking_factor_y = 32
+amr.blocking_factor_z = 32
+
+amr.max_grid_size   = 32
+
+amr.n_error_buf = 5
+
+regrid_int = 4 #### set to -1 for disabling this
+
+################## Tag Layers around the interface ##################
+
+#N_TAG_LAYERS = 12
+N_TAG_LAYERS = 6
+
+######################## vorticity based tagging ####################
+
+tag_vort = true
+
+# If magnitude of vorticity in a cell is greater than specified value then mark that cell for tagging.
+# Specify the threshold values for each level (tagging happens on levels 0 to finest_level-1).
+# Vorticity based tagging will occur only on those levels for which values are specified here. 
+# If number of values are more than number of levels present in simulation, those values will be discarded.
+# level 0 : 0.5,  level 1: 1.0, level 2 : 1.5, other values are not used as max_level here is 3
+
+vorterr = 0.5 1.0 1.5 2.0 2.5 3.0
+
+################## tag multiple rectangular regions ##################
+
+tag_region = true
+tag_region_init = true   # if true tag only during initialisation else tag everytime
+#tag_region_max_level = 3
+tag_region_name = bub    # can add more than one region names
+
+bub.lo = -5.0  -5.0 -5.0      # for each name give diagonally opposite corner points
+bub.hi =  5.0   5.0  5.0
+
+######################################################################
+
+# this should be stencil_ + 1
+Nghost = 5
+
+StopAtSteady = false
+FinalTime = 50.0
+MaxIter = 8
+PlotInt = 8
+PlotInt_I = 100000
+Restart = false
+ChkInt = 8
+Mu = 8.333e-3
+#Mu = 0.2
+dt = 5e-7
+
+WriteDataInt = 1
+WriteLogInt  = 1
+WriteLog = true
+
+cfl_adv = 0.2
+cfl_diff = 0.1
+
+
+RKOrder = 2
+stencil = 3
+PORDER = 3
+
+Projection = false
+movingInterface = true
+#SIGMA = 0.145
+SIGMA = 6.04167e-3
+M = 50
+
+ErrorCheck = true
+
+################# spherical harmonic modal analysis ################
+#
+do_sph_modal_analysis = true
+N_modes = 10                  # number of modes (l in the Y_l^m)
+write_modes_i = 1            # calculation after every 'write_modes_i' iterations
+#
+################## Level Set related parameters ################
+#
+#  Tagging is based on 'N_TAG_LAYERS' (tag tube removed)
+
+#  The LAYERS > L_GAMMA
+
+#LAYERS = 12
+#L_BETA = 6
+#L_GAMMA = 11
+
+LAYERS = 6
+L_BETA = 3
+L_GAMMA = 5
+
+
+LS_Reinit.maxIter = 20
+LS_Reinit.use_FMM = false
+HOUC = false
+
+###############################################################
+
+# linear/div-free interpolation between amr levels
+use_linear_mapper = false
+
+# use least square for P_Int computation? 
+PInt_LS = 0
+
+lobc_u = Neumann Neumann Neumann
+hibc_u = Neumann Neumann Neumann
+
+lobc_v = Neumann Neumann Neumann
+hibc_v = Neumann Neumann Neumann
+
+lobc_w = Neumann Neumann Neumann
+hibc_w = Neumann Neumann Neumann
+
+lobc_p = Dirichlet Dirichlet Dirichlet
+hibc_p = Dirichlet Dirichlet Dirichlet
+
+LinearSolver.abs_tol = 0.0
+LinearSolver.rel_tol = 1e-12
+LinearSolver.max_iter = 30
+LinearSolver.print_system = 0
+LinearSolver.hypre_inputs_check = true
+
+# optimum params for GMRES-AMG runs
+hypre.solver = GMRES
+hypre.bamg_coarsening = 8     # PMIS
+hypre.bamg_interp     = 18    # extended+e interpolation in matrix-matrix form
+hypre.bamg_smoother   = 6     # hybrid symmetric Gauss-Seidel or SSOR
+
+# AMG setup reuse (plan item 2.4, see docs/solver_tuning_plan.md): keep the BoomerAMG hierarchy across
+# Poisson solves until the next regrid (at most amg_reuse_max solves); implies hypre.fixed_numbering = 1.
+# Verified: <= 8.4e-12 (40 steps, np 1) and <= 1.6e-11 (200 steps, np 4) relative to the original.
+# Code default since 2026-10-06 (these lines are kept for clarity). Set to 0 for the original behaviour.
+#hypre.amg_reuse = 1
+#hypre.amg_reuse_max = 8
+
+# optimum params for AMG runs
+#hypre.solver = AMG
+#hypre.bamg_coarsening = 8     # PMIS
+#hypre.bamg_interp     = 17    # extended+i interpolation in matrix-matrix form
+#hypre.bamg_smoother   = 16     # Chebyshev
+
+# write output files in single precision
+fab.format = NATIVE
+
+# max files written in plt00.. directory
+N_out_files = 4
+
+#Interface info
+N_interfaces = 2
+IF_types = Bubble Bubble
+IF_names = bubble drop
+
+# Bubble Interface
+bubble.cp = 0.0 0.0 0.0
+bubble.radius = 1.0
+#bubble.P_interface0 = 1.0
+bubble.P_interface0 = 1.01208334
+#bubble.P_interface0 = 1.29
+bubble.is_fluid_in = false
+bubble.p_bc = Dirichlet
+bubble.u_bc = Dirichlet
+bubble.v_bc = Dirichlet
+bubble.w_bc = Dirichlet
+
+drop.cp = 0.0 0.0 0.0 
+drop.radius = 7.0
+#drop.P_interface0 = 1.0
+drop.P_interface0 = 0.99827380857
+#drop.P_interface0 = 0.95857142857 
+drop.is_fluid_in = true
+drop.p_bc = Dirichlet
+drop.u_bc = Dirichlet
+drop.v_bc = Dirichlet
+drop.w_bc = Dirichlet
+drop.P0_dp = 0.7
+drop.P0_freq = 0.24
+
+bubble.perturb = false
+bubble.perturb_amp = 0.1
+bubble.use_spherical_harmonics = true
+
+#  setting up coefficients C_lm corresponding to spherical harmonic Y_lm
+  bubble.sph_lmax = 2               # max l
+#
+#  # direcly specify required co-efficients (if not specified any => no perturbation)
+#  # following e.g. drop.C_20 => l = 2 and m = 0
+  bubble.C_20 = 1.0  0.0            # C_lm is complex, here C_20 = 1.0 + 0.0i
+#
+#  # top specify any other mode e.g. l = 1 m = 1, C_11 = 1.0 + 2.0i
+  # bubble.C_11 = 1.0 2.0
+#
+#
+#  # if not using spherical harmonics (i.e. bubble.use_spherical_harmonics = false), but using direction cosines
+#  #bubble.perturb_freq = 4 4 4
+#
+
+
+# ---- test-only settings ----
+lb.memory_order = 0
+tiny_profiler.output_file = profile.txt
