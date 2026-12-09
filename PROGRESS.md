@@ -1,0 +1,67 @@
+# Progress
+
+The list of items to tackle, grouped by round. When an item is done it is ticked and struck through, with the `CHANGES.md` entry that did it. New items go at the end of their group. Items from the Round 0 study keep their numbers (`R1-1` … `R3-15`), so they match the study's ratings table.
+
+Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the same rank count, unless an item says otherwise and you have agreed to it.
+
+## Setup
+
+- [x] ~~Round 0 study: ratings of every subroutine and the top 15 avenues~~ (project doc `first-pass-optimization-study.md`)
+- [x] ~~Round 0.5: portability conventions C1–C18 and performance overrides P1–P4~~ (project doc `round-0.5-portability-conventions.md`)
+- [x] ~~Regression and profiling test cases~~ (0001, 0003, 0004)
+- [x] ~~Profiling AMReX build `build3d-tp`~~ (0002; built by you)
+- [x] ~~Record of the optimizations already in the baseline~~ (0005, `docs/baseline-optimizations.md`)
+- [x] ~~Change record and progress list~~ (0005)
+- [ ] Baseline runs, each twice: `drop-small` at np = 1 and np = 8 (Threadripper), `drop-medium` at np = 96 (cluster). Each compare must say `IDENTICAL`.
+- [ ] Review the baseline profiles, and fix the order of Round 1 from them
+- [ ] Decide the np = 1 baseline for R1-1: keep the default, or run np = 1 with `ghost.outer_fit_distribute = 1` so that every pass uses weights (see `docs/baseline-optimizations.md`, section 6)
+- [ ] Optional: a multi-level test case (Bubble-wall, 3–4 levels) before patches touch multi-level code
+- [ ] Optional: a local build on Claude's side (MPI, hypre, Eigen, Algoim, Boost), to compile-check patches before sending them
+
+## Round 1: single rank
+
+- [ ] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed
+- [ ] **R1-2** FillPatch: persistent temporaries, no redundant exchanges, in-place fill on level 0 (needs a verify run)
+- [ ] **R1-3** Cut-cell fit passes: skip the per-pass geometry recompute, `pow(x, 0)`, Eigen temporaries; move `BL_PROFILE` scopes out of per-cell functions
+- [ ] **R1-4** Mask sweeps: label the layers from the band only; recompute coarse-level masks only where needed (list order kept)
+- [ ] **R1-5** Cache the coarse/fine mask per level, rebuilt only at regrid (`makeFineMask`)
+- [ ] **R1-6** Per-step diagnostics: fuse the sweeps; continue the `ErrorFile` ODE from its last state
+- [ ] **R1-7** Remove halo exchanges whose result is never used
+- [ ] **R1-8** Poisson assembly: fewer heap allocations, reused structures
+- [ ] **R1-9** Level-set tube and reinitialisation housekeeping
+- [ ] Hygiene: apply the conventions C1–C18 in every function a Round 1 patch touches
+
+## Round 2: MPI
+
+- [ ] **R2-10** Halo-exchange budget: batch u/v/w, limit the depth, remove leftover barriers
+- [ ] **R2-11** Load balance of the interface work with AMReX's own tools. Not bitwise: it needs a tolerance check or a new baseline, your call.
+- [ ] **R2-12** Batch the scalar `Allreduce` calls. This includes the cache-counter reductions that still run on log steps although their log lines are commented out.
+- [ ] Profile at scale with `prof.sync_exchanges = 1` (an existing input; no effect on results), to separate waiting for the slowest rank from communication
+
+## Round 3: OpenMP and GPU
+
+- [ ] **R3-13** Kernel hygiene in every `ParallelFor`. Mostly bitwise on CPU, so it can go in during Rounds 1–2.
+- [ ] **R3-14** GPU-friendly interface data: structure-of-arrays storage, scan-built lists, batched fits
+- [ ] **R3-15** Poisson on GPU: hypre CUDA build, device-side assembly, check the smoother choice
+- [ ] OpenMP AMReX build (`USE_OMP = TRUE`, `./configure` route), once the solver's loops are thread-safe
+- [ ] CUDA AMReX build (`USE_CUDA = TRUE`, `CUDA_ARCH` set for the card, `./configure` route)
+- [ ] Decide the Round 3 reproducibility bar: bitwise between GPU runs, and a tolerance against CPU
+
+## Possible bugs found (not touched)
+
+Numbers as in the Round 0 study. Each needs your decision. Some fixes would change results; some would not.
+
+- [ ] **B1** `ComputeMasks`: the WMask on coarse levels checks `pmask(i, j-1, k)` where `pmask(i, j, k-1)` is meant (`incFSI_interface.cpp:4661`)
+- [ ] **B2** `ComputeVolIntegralKE`: cell volume `dx[0]*dx[1]*dx[1]` (`incFSI_io.cpp:328`); harmless with cubic cells
+- [ ] **B3** `ComputeDt`: `umax/vmax/wmax` are not reset between levels (`incFSI.cpp:773`); maybe intended, please confirm
+- [ ] **B4** `WENO3_LS` uses `rp` where `rm` is meant in y and z (`AdvectLS_helper.cpp:48, 68`); not used by default
+- [ ] **B5** `queryMinMax` takes the max from `minmax.first` (`Utility.cpp:34`); unused
+- [ ] **B6** README and makefile disagree on versions (AMReX 24.05 vs 24.11, hypre 2.30 vs 2.32.0)
+- [ ] **B7** `last_plt` and `last_chk` are never initialized (`incFSI.H:267`) but are read after the loop
+- [ ] **B8** `lb.verbose = 1` prints nothing unless `lb.weighted = 1` (`incFSI_AMR.cpp:400`); fix the README or the code
+
+## Documentation
+
+- [ ] README: list every input of the earlier optimization pass, or point to `docs/baseline-optimizations.md`
+- [ ] README: remove or restore the folders it mentions that are not in the repository (`1bubble/`, `8bubble/`, the case subfolders, `docs/` design notes)
+- [ ] Add the design notes the code comments cite (`docs/design_*.md`, `docs/reproducibility.md`, `docs/solver_tuning_plan.md`), if you still have them

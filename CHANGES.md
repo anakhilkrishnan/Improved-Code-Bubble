@@ -1,0 +1,89 @@
+# Change record
+
+Every change made in this optimization effort gets an entry here, in the order the patches are applied. The list of what is planned and what is done lives in `PROGRESS.md`. The optimizations that were already in the code when the effort started are described in `docs/baseline-optimizations.md`.
+
+Each entry gives:
+- **Patch:** the patch file, to apply with `git am`;
+- **Item:** the matching item in `PROGRESS.md`;
+- **Files:** what changed;
+- **What and why:** in plain words;
+- **Effect on results:** "none" (no solver code touched), "bitwise identical" (solver code changed, results must match the baseline byte for byte), or anything weaker, with the reason;
+- **Checked by:** how the entry was verified, and by whom.
+
+## Baseline
+
+- **Commit:** `384edbf`, on top of `e3a4742` "Baseline snapshot" (bundle of 2026-12-09).
+- **Contents:** the incFSI solver after an earlier optimization pass. That pass's features are on by default and are part of the reference; see `docs/baseline-optimizations.md`.
+- **Build:** GCC 8.3.0 and OpenMPI 4.0.5 (modules `gnu8/8.3.0`, `openmpi/4.0.5`), with `-O3 -std=c++17 -g -Wall` and no `-march`. AMReX 24.11 (3D, MPI, no OpenMP, no CUDA, built with `./configure`), hypre 2.32.0, Eigen, Algoim, Boost 1.79.
+
+### Environment changes (outside the repository)
+
+| date | change | why |
+|---|---|---|
+| 2026-12-09 | Second AMReX 24.11 install at `/scratch/mecpra/softwares/amrex/24.11/build3d-tp`. Same `./configure` settings as `build3d`, except `TINY_PROFILE = TRUE` and the install folder. | TinyProfiler is compiled into the AMReX library. From now on this is the single reference build for every baseline and patched run, because a different AMReX build can change the last bits of results by itself. |
+
+## 0001: Add Bubble-Drop regression and profiling test cases (2026-12-09)
+
+- **Patch:** `0001-Add-Bubble-Drop-regression-and-profiling-test-cases.patch`
+- **Item:** Setup, "Regression and profiling test cases"
+- **Files:** new `Exec/Bubble-Drop/tests/` with `inputs.drop-small`, `inputs.drop-medium`, `run_test.sh`, `compare_runs.sh`, `README.md`; `.gitignore` gets `Exec/*/runs/`.
+- **What and why:**
+  - **Two cases derived from the production inputs `Exec/Bubble-Drop/inputs`.** Physics, solver, level-set and AMR settings are unchanged. Only these differ:
+
+    | setting | production | `drop-small` | `drop-medium` | reason |
+    |---|---|---|---|---|
+    | `amr.n_cell` | 512³ | 64³ | 128³ | short runs; powers of two keep cell offsets exact |
+    | `MaxIter` | -1 | 8 | 12 | regrids at steps 4, 8 (and 12) are included |
+    | `PlotInt`, `ChkInt` | 1000, 100 | 8 | 12 | write the plotfile and checkpoint inside the loop at the last step; the end-of-run fallback reads `last_plt`/`last_chk`, which are never initialized |
+    | `PlotInt_I` | 200 | 100000 | 100000 | no separate interface files |
+    | `fab.format` | `NATIVE_32` | `NATIVE` | `NATIVE` | double-precision plotfiles, so `fcompare` is meaningful |
+    | `lb.memory_order` | (default 1) | 0 | 0 | the same box-to-rank layout on every run |
+    | `tiny_profiler.output_file` | — | `profile.txt` | `profile.txt` | profile in a file of its own |
+
+  - **`run_test.sh <inputs> <nprocs> <name>`** runs one case in `runs/<name>/`: it copies the inputs, writes `run_info.txt` (date, host, ranks, commit, count of locally changed files, wall time), sets `OMP_NUM_THREADS=1`, and refuses to overwrite an existing run.
+  - **`compare_runs.sh <runA> <runB>`** compares the two checkpoints (`InputR` at step 5, `Input` at the last step) byte for byte, then `Data.dat`, and optionally runs `fcompare` on the plotfiles. Checkpoints are always written in double precision (`incFSI_io.cpp:832`), so identical files mean identical state. Exit code 0 = identical, 1 = different, 2 = missing.
+- **Effect on results:** none (no solver code touched).
+- **Checked by:** Claude. The patch applies to the bundle; the scripts were tested with a stand-in solver for the identical, different and existing-folder cases. The real runs are pending (`PROGRESS.md`, Setup).
+
+## 0002: tests/README: build the profiling AMReX with ./configure, not CMake (2026-12-09)
+
+- **Patch:** `0002-tests-README-build-profiling-AMReX-with-configure.patch`
+- **Item:** Setup, "Profiling AMReX build"
+- **Files:** `Exec/Bubble-Drop/tests/README.md`
+- **What and why:** 0001 described a CMake build, which was wrong for this setup. `build3d` was built with AMReX's own `./configure`, `make`, `make install` route: its `lib/pkgconfig/amrex.pc` is written only by that route, and the solver's `GNUmakefile` reads its compile and link flags from that file. The README now says to copy the `GNUmakefile` that `./configure` left in the AMReX source folder, set `AMREX_INSTALL_DIR` and `TINY_PROFILE = TRUE`, then run `make` and `make install`. It also explains how to build `fcompare` (`Tools/Plotfile`, `programs=fcompare`) and why the solver's makefile needs no edits.
+- **Effect on results:** none.
+- **Checked by:** Claude. The two-line edit and the separate object folder (`tmp_build_dir/o/3d.gnu.TPROF...`) were tested on a copy of AMReX 24.11. The user then built `build3d-tp` and confirmed that its `AMReX_Config.H` defines `AMREX_TINY_PROFILING`.
+
+## 0003: tests: SLURM job script for the cluster runs (2026-12-09)
+
+- **Patch:** `0003-tests-SLURM-job-script-for-the-cluster-runs.patch`
+- **Item:** Setup, "Regression and profiling test cases"
+- **Files:** new `Exec/Bubble-Drop/tests/slurm_test.sh`; `run_test.sh`, `README.md`, `.gitignore`.
+- **What and why:**
+  - **`slurm_test.sh <inputs> [tag]`** is a batch script with the same modules and environment as the cluster's debug job script (`OMPI_MCA_btl_openib_*`, `ulimit -s unlimited`, `OMP_NUM_THREADS=1`). It runs one case twice through `run_test.sh` with `mpiexec -n $SLURM_NTASKS` and compares the pair, saving the result as `runs/<name>-compare.txt`. Run names follow the case and rank count (`medium-np64-a`, `-b`), with an optional tag. Both runs share one allocation, so they run on the same nodes.
+  - **`run_test.sh`** also records the launch command, the CPU model, and the SLURM job, partition and nodes in `run_info.txt`.
+  - **`.gitignore`** now skips build outputs (`Src/obj/`, `Exec/*/obj/`, `Exec/*/run.exe`) and SLURM logs (`Exec/*/job.*`), so "local changes" in `run_info.txt` counts only source edits.
+  - **The README** describes the cluster job and adds a note: compare runs from the same kind of machine, because the same executable can round some math library functions differently on another CPU model. It also corrects the profiler check: `grep -c AMREX_TINY_PROFILING` prints 2, not 1, because `AMReX_Config.H` writes each setting as `#ifndef` / `#define` / `#endif`.
+- **Effect on results:** none.
+- **Checked by:** Claude, with a stand-in solver, `mpiexec` and SLURM environment: the default and tagged names, the refusal to overwrite with the compare skipped, a different result, and the usage message. Patches 0001 to 0003 apply in order to a fresh clone of the bundle.
+
+## 0004: tests: cluster job defaults to 2 nodes / 96 ranks (2026-12-09)
+
+- **Patch:** in `0004-0005-cluster-defaults-and-change-records.patch` (holds two commits, 0004 and 0005)
+- **Item:** Setup, "Regression and profiling test cases"
+- **Files:** `Exec/Bubble-Drop/tests/slurm_test.sh`, `Exec/Bubble-Drop/tests/README.md`
+- **What and why:** The cluster's debug partition requires at least 2 nodes and 96 CPUs. The `#SBATCH` defaults are now `--nodes=2 --ntasks=96`, so the run names become `medium-np96-a` and `-b`. The examples point other rank counts to other partitions.
+- **Effect on results:** none.
+- **Checked by:** Claude (`bash -n`, usage output).
+
+## 0005: Change records and notes on the existing optimizations (2026-12-09)
+
+- **Patch:** in `0004-0005-cluster-defaults-and-change-records.patch`
+- **Item:** Setup, "Record of the optimizations already in the baseline"
+- **Files:** new `CHANGES.md` (this file), `PROGRESS.md`, `docs/baseline-optimizations.md`.
+- **What and why:**
+  - **`CHANGES.md`** is the record of every change: this file.
+  - **`PROGRESS.md`** is the list of items to tackle, ticked and struck through as they are done. It starts from the Round 0 study (top 15 avenues), the Round 0.5 conventions, the possible bugs found so far, and setup and documentation tasks.
+  - **`docs/baseline-optimizations.md`** describes, from the code, what the earlier optimization pass does. The README lists five inputs for that pass: AMG hierarchy reuse, the cut-cell fit cache, `lb.memory_order` and `lb.verbose`. The note covers each of them with its mechanism, code locations and effect on results. It also covers the roughly 20 other inputs of the same pass that the README does not list, and the places where the README and the code disagree.
+- **Effect on results:** none.
+- **Checked by:** Claude. Every statement in the note was read from the code at `384edbf`; the round-off figures are quoted from code comments, not measured again.
