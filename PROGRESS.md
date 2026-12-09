@@ -16,20 +16,21 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 - [x] ~~Baseline runs of `drop-medium` at np = 96, twice~~ (2026-12-09, cluster debug partition)
 - [ ] Baseline runs of `drop-small` at np = 8, twice (Threadripper)
 - [x] ~~Compare by data, not by file bytes; list the `Data.dat` columns that differ~~ (0006, `tests/chk_diff.py`)
-- [ ] Explain why the level-0 level-set files differ between the two np = 96 runs (rerun `compare_runs.sh` on the existing runs)
-- [ ] Explain why `Data.dat` differs between the two np = 1 runs (same)
-- [ ] Make the cluster copy a git clone of the bundle, so `run_info.txt` records the commit there too
+- [x] ~~Explain why the level-0 level-set files differ between the two np = 96 runs~~: the data are identical; only the order of the FABs in the shared data files differs (`chk_diff.py`, 2026-12-09)
+- [x] ~~Explain why `Data.dat` differs between the two np = 1 runs~~: columns 36–46 of the first row print uninitialized memory (bug B9)
+- [ ] Cluster copy pulled from your GitHub repository, so `run_info.txt` records the commit there too (your plan, 2026-12-09)
 - [x] ~~Review the baseline profiles, and fix the order of Round 1 from them~~ (0006, `docs/baseline-profiles.md`)
-- [ ] Decide the np = 1 baseline for R1-1: keep the default, or run np = 1 with `ghost.outer_fit_distribute = 1` so that every pass uses weights (see `docs/baseline-optimizations.md`, section 6)
 - [ ] Optional: a multi-level test case (Bubble-wall, 3–4 levels) before patches touch multi-level code
-- [ ] Optional: a local build on Claude's side (MPI, hypre, Eigen, Algoim, Boost), to compile-check patches before sending them
+- [x] ~~Optional: a local build on Claude's side, to compile-check patches before sending them~~ (2026-12-09: GCC 13.3, OpenMPI 4.1.6, AMReX 24.11 with TinyProfiler, hypre 2.32.0, Eigen 3.4.0, Boost 1.83, Algoim). Memory here is capped at 6.3 GB, which `drop-small` exceeds, so local bitwise checks use a 48³ variant (blocking factor 16). Your runs remain the reference check.
 
 ## Round 1: single rank
 
 In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 4). Shares are of the single-rank run.
 
-- [ ] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed (49.6 %). First step: count how often patterns repeat (bitwise-safe counting mode, off by default).
-- [ ] **R1-10** Spherical-harmonic modal analysis (2.4 % on one rank, about 35 % of the wall time at np = 96): add a profiler region, then make it cheaper. Needs your decision on whether its output file must stay bitwise identical.
+- [ ] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed (49.6 %).
+  - [x] ~~Counting mode `ghost.outer_fit_pattern_stats = 1`~~ (0007). Local 48³ run, 2 steps: 125,056 outer-layer cells per geometry with only 28,040 distinct patterns (22 %); the next three geometries brought no new pattern, the fourth 520 (0.4 %).
+  - [ ] Your decision: how np = 1 stays bitwise (option A: np = 1 applies weights in the first pass like np > 1, with a new np = 1 baseline; option B: store each pattern's factorization and replay the direct solve).
+  - [ ] Implement, with a guard that enables it only where the stencil offsets are exact (grid spacing a power of two; true for all current cases).
 - [ ] **R1-3** Cut-cell fit passes (17 %, of which 6.5 % computing cache weights): skip the per-pass geometry recompute, `pow(x, 0)`, Eigen temporaries; move `BL_PROFILE` scopes out of per-cell functions
 - [ ] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 %)
 - [ ] **R1-8** Poisson assembly: fewer heap allocations, reused structures (1.8 %)
@@ -39,6 +40,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R1-6** Per-step diagnostics: fuse the sweeps; continue the `ErrorFile` ODE from its last state (0.1 % at test size)
 - [ ] **R1-5** Cache the coarse/fine mask per level, rebuilt only at regrid (`makeFineMask`) (< 0.1 % at test size)
 - [ ] Hygiene: apply the conventions C1–C18 in every function a Round 1 patch touches
+- [ ] **R1-10** (parked) Spherical-harmonic modal analysis: 2.4 % on one rank, about 35 % of the wall time at np = 96. Your decisions: its output must stay bitwise identical; how often it should run is open, and it is set aside for now because it is post-processing. A profiler region for it is harmless and goes in with the next solver patch.
 - [ ] Re-check the order with one production-size profile (the test cases refine the whole domain; production refines a shell)
 
 ## Round 2: MPI
@@ -46,7 +48,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R2-10** Halo-exchange budget: batch u/v/w, limit the depth, remove leftover barriers
 - [ ] **R2-11** Load balance of the interface work with AMReX's own tools. Not bitwise: it needs a tolerance check or a new baseline, your call.
 - [ ] **R2-12** Batch the scalar `Allreduce` calls. This includes the cache-counter reductions that still run on log steps although their log lines are commented out.
-- [ ] **R2-13** Spherical-harmonic modal analysis off the critical path: spread the fit over ranks, or overlap it with the next step. Today one rank works about 100 s while the other 95 wait (np = 96).
+- [ ] **R2-13** (parked with R1-10) Spherical-harmonic modal analysis off the critical path: spread the fit over ranks, or overlap it with the next step. Today one rank works about 100 s while the other 95 wait (np = 96). Must stay bitwise identical.
 - [ ] Profile at scale with `prof.sync_exchanges = 1` (an existing input; no effect on results), to separate waiting for the slowest rank from communication
 
 ## Round 3: OpenMP and GPU
@@ -70,6 +72,7 @@ Numbers as in the Round 0 study. Each needs your decision. Some fixes would chan
 - [ ] **B6** README and makefile disagree on versions (AMReX 24.05 vs 24.11, hypre 2.30 vs 2.32.0)
 - [ ] **B7** `last_plt` and `last_chk` are never initialized (`incFSI.H:267`) but are read after the loop
 - [ ] **B8** `lb.verbose = 1` prints nothing unless `lb.weighted = 1` (`incFSI_AMR.cpp:400`); fix the README or the code
+- [ ] **B9** The ErrorCheck columns of `Data.dat` (36–46: PB, R_i, R_o and the max and L2 errors of P, U, V, W) are written before `ErrorFile` computes them (`incFSI.cpp:283–290`). The first row therefore prints uninitialized memory (`incFSI.H:459–460`), which differs from run to run, and every later row shows the previous step's values. Output only: the solution is not affected. Fix options: initialize the members, or call `ErrorFile` before `WriteDataFile` (changes those columns in every row).
 
 ## Documentation
 

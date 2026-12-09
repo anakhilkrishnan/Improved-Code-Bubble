@@ -6,8 +6,8 @@ First TinyProfiler runs of the two test cases, before any Round 1 change. Times 
 
 | case | machine | ranks | steps | wall time, runs a / b | per step | checkpoints a vs b | `Data.dat` a vs b |
 |---|---|---|---|---|---|---|---|
-| `drop-small` (64³ base) | Threadripper PRO 5975WX, commit `44e7211` | 1 | 8 | 877 / 876 s | ~102 s | identical | differ (to be explained) |
-| `drop-medium` (128³ base) | 2 × Xeon Platinum 8268 (`cn[178-179]`), commit not recorded | 96 | 12 | 276 / 280 s | ~21 s | u, v, w, P identical on both levels; level-0 level set of both interfaces differs in the files (to be explained) | identical |
+| `drop-small` (64³ base) | Threadripper PRO 5975WX, commit `44e7211` | 1 | 8 | 877 / 876 s | ~102 s | identical | differ: uninitialized ErrorCheck columns in the first row (B9) |
+| `drop-medium` (128³ base) | 2 × Xeon Platinum 8268 (`cn[178-179]`), commit not recorded | 96 | 12 | 276 / 280 s | ~21 s | u, v, w, P identical on both levels; level-0 level-set files differ only in the order of the FABs; all data identical | identical |
 
 - Timing repeats well: within 0.1 % at np = 1 and 1.5 % at np = 96. Patches that save a few percent will be measurable.
 - Both runs of each pair took the same number of GMRES iterations with the same residuals in every solve.
@@ -65,14 +65,14 @@ Per step: about 21 s; checkpoint steps take 11 s longer (steps 5 and 12); regrid
 ## 4. Consequences for the plan
 
 1. **R1-1 (reuse outer-layer fit weights when a cell's stencil pattern repeats) stays first.** It addresses half of the single-rank time. The gain depends on how often patterns repeat between interface moves, and within one move. The first step is to count that: a bitwise-safe counting mode, off by default.
-2. **New item: spherical-harmonic modal analysis.** It is 2.4 % on one rank and about 35 % of the wall time at np = 96. It needs a profiler region first. The choices for making it cheaper (run it less often, compute it faster on one rank, or spread it over ranks) need your decision, because its output is a diagnostic file, not part of the solution.
+2. **New item: spherical-harmonic modal analysis.** It is 2.4 % on one rank and about 35 % of the wall time at np = 96. Decided on 2026-12-09: its output must stay bitwise identical; how often it runs is open; it is parked for now because it is post-processing. It gets a profiler region with the next solver patch.
 3. **R1-3 (cut-cell fit passes) is second for single-rank time** (17 %). Computing the cache weights alone is 6.5 %.
 4. **R1-8 (Poisson assembly, 1.8 %) and R1-9 (level-set housekeeping, 5.5 %)** follow.
 5. **R1-2, R1-4, R1-5, R1-6 and R1-7 (FillPatch, masks, CFMask, diagnostics, exchanges) move down.** They are small at test size, and will be re-checked against a production-size profile.
 
-## 5. Open points from these runs
+## 5. Open points from these runs (resolved the same day)
 
-- **`Data.dat` differs between the two np = 1 runs** although both checkpoints are identical. The updated `compare_runs.sh` lists the columns that differ; the cause is not known yet.
-- **The level-0 level-set files differ between the two np = 96 runs**, while every other field is identical and every Poisson solve matches. The files can differ while the data are identical, because ranks that share a data file write in the order they become ready. `tests/chk_diff.py` tells which case it is: data identical, ghost cells only, or valid cells.
-- **The cluster copy of the code records no commit** (`commit: unknown` in `run_info.txt`). To tie every run to a source version, the cluster copy should be a git clone, made from the same bundle.
-- **The Threadripper copy has one locally changed file** (`local changes: 1 files`).
+- **The level-0 level-set files of the np = 96 pair hold identical data.** `chk_diff.py` finds every value of every field identical in both checkpoints; only the order of the FABs inside the shared data files differs. Both baselines are therefore bitwise repeatable.
+- **`Data.dat` of the np = 1 pair differs only in columns 36–46 of the first row** (the ErrorCheck values). `WriteDataFile` prints them before `ErrorFile` has computed them, so the first row shows uninitialized memory and later rows lag one step. This is bug B9 in `PROGRESS.md`; it affects the output file only.
+- **The cluster copy of the code records no commit** (`commit: unknown` in `run_info.txt`). It will pull from the GitHub repository from now on, which ties every run to a source version.
+- **The one locally changed file on the Threadripper was `GNUmakefile`** (local library paths). From now on the local paths are set only for the build and `GNUmakefile` is restored afterwards, so runs show no local changes.

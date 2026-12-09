@@ -46,6 +46,8 @@ srcdir=$(dirname "$exe")
     echo "exe:     $exe"
     echo "commit:  $(git -C "$srcdir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     echo "local changes: $(git -C "$srcdir" status --porcelain -- ../../Src . 2>/dev/null | wc -l) files"
+    echo "exe md5: $(md5sum "$exe" 2>/dev/null | cut -d' ' -f1)"
+    echo "built by: $(readelf -p .comment "$exe" 2>/dev/null | sed -n 's/^ *\[ *[0-9a-f]*\] *//p' | sort -u | paste -sd ';' -)"
     echo "launch:  $mpirun_cmd $npflag $np"
     echo "cpu:     $(lscpu 2>/dev/null | sed -n 's/^Model name: *//p')"
     if [ -n "${SLURM_JOB_ID:-}" ]; then

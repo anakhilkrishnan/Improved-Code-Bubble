@@ -203,29 +203,11 @@ void ghostVelocity::setOuterLayerData
     for (amrex::BoxIterator bit(bx); bit.ok(); ++bit)
     {
         const amrex::IntVect &iv = bit();
-        if (layer == 0)
+        if (inOuterLayerStencil(layer, pmask(iv)) && iv != cell)
         {
-            if (pmask(iv) >= 1 && pmask(iv) <= 20)
-            {
-                if (iv != cell)
-                {
-                    LSQParameters(i_, iv, cell, Vel, prob_lo, dx);
-                    if (pts) pts->push_back(iv);
-                    i_++;
-                }
-            }
-        }
-        else
-        {
-            if (pmask(iv) >= 1 && pmask(iv) <= 99 + layer)
-            {
-                if (iv != cell)
-                {
-                    LSQParameters(i_, iv, cell, Vel, prob_lo, dx);
-                    if (pts) pts->push_back(iv);
-                    i_++;
-                }
-            }
+            LSQParameters(i_, iv, cell, Vel, prob_lo, dx);
+            if (pts) pts->push_back(iv);
+            i_++;
         }
     }
     nTotal_ = i_;

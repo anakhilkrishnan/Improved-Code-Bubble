@@ -58,6 +58,13 @@ public:
 
 	//! A4 outer-layer fit cache (see docs/design_outer_fit_cache.md)
 	int porder() const { return PORDER; }
+	int stencilSize() const { return stencilSize_; }
+	//! The stencil rule of the outer-layer fits: a cell of layer `layer` uses a neighbour whose pmask value is pm
+	//! if this returns true (used by setOuterLayerData and by incFSI::OuterFitPatternStats)
+	static bool inOuterLayerStencil(int layer, int pm)
+	{
+		return (layer == 0) ? (pm >= 1 && pm <= 20) : (pm >= 1 && pm <= 99 + layer);
+	}
 	//! 3rd-order outer-layer fit as fillOuterLayerVelocity (PORDER == 3), also returning the weights
 	//! wts[(a*3 + comp)*N + i] of output a (u, v, w at the cell) on velocity component comp at stencil cell i
 	//! A6 cut-cell fit cache (ghost.cut_fit_cache; weights stored in InterceptData::vel_fit_w)

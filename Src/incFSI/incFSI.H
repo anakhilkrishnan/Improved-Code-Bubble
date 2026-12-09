@@ -367,6 +367,9 @@ private:
 	//! ghost.outer_fit_distribute = 1: compute the A4 weights of a new geometry on all ranks (balanced),
 	//! not only on the box owners (docs/design_fit_distribute.md). Returns the number of fits distributed.
 	long distributeOuterFitWeights(int lev, bool verify, bool remote = false);
+	//! R1-1 measurement (ghost.outer_fit_pattern_stats = 1, default 0; no effect on results): count the outer-layer
+	//! cells of a new geometry, their distinct stencil patterns, and the patterns this rank has seen before
+	void OuterFitPatternStats(int lev);
 	//! ghost.outer_fit_remote = 1 (with the distribution): the helpers keep the outer-layer weights and evaluate the fits
 	//! layer by layer; per layer the owner sends the velocities of the distinct stencil cells (docs/design_outer_fit_remote.md)
 	struct OuterRemoteTask { std::vector<double> w; std::vector<int> idx; };

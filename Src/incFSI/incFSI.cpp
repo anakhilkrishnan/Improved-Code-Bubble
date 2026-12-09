@@ -341,7 +341,11 @@ void incFSI::Program()
 
         amrex::Real stop_time = amrex::second() - start_time;
         const int IOProc = amrex::ParallelDescriptor::IOProcessorNumber();
-        amrex::ParallelDescriptor::ReduceRealMax(stop_time, IOProc);
+        {
+            //! rank 0 waits here for the slowest rank of the step (profiler region only)
+            BL_PROFILE("incFSI::Program()_step_time_reduce");
+            amrex::ParallelDescriptor::ReduceRealMax(stop_time, IOProc);
+        }
 
         if (WriteLogNow)
             amrex::PrintToFile("log") << "Iteration Run time = " << stop_time << '\n';

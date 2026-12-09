@@ -1,5 +1,7 @@
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
+#include <string>
 #include <algorithm>
 #include <incFSI.H>
 #include <AMReX_ParmParse.H>
@@ -1880,6 +1882,68 @@ void incFSI::remoteEvalOuterLayer(int lev, int layer)
     }
 }
 
+//! R1-1 measurement (ghost.outer_fit_pattern_stats = 1, default 0). Reads masks only; no effect on results.
+//! The fit matrix of an outer-layer cell depends only on which neighbours of its stencil box it uses: the offsets
+//! and the weights are functions of the offsets (exact integers on these grids). Cells with the same pattern
+//! therefore have the same fit weights. For the geometry just built, count the layer cells, their distinct
+//! patterns, and how many cells and patterns this rank has already seen in earlier geometries. Writes one log line
+//! per geometry with the sums over ranks (each rank keeps its own dictionary).
+void incFSI::OuterFitPatternStats(int lev)
+{
+    BL_PROFILE("incFSI::OuterFitPatternStats()");
+    static std::unordered_set<std::string> seen;   //! patterns of earlier geometries on this rank
+    const int s = ghost_U.stencilSize();
+    const int side = 2 * s + 1;
+    std::string key((side * side * side + 7) / 8, '\0');
+    std::unordered_set<std::string> current;
+    long n_cells = 0, n_cells_seen = 0;
+    for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
+    {
+        amrex::Array4<int const> const &pmask = PMask[lev].const_array(mfi);
+        const auto &layers = Index_Additional_Layers_LD[lev][mfi];
+        for (int outer = 0; outer < LAYERS; outer++)
+        {
+            for (const auto &cell : layers[outer])
+            {
+                std::fill(key.begin(), key.end(), '\0');
+                int bit = 0;
+                for (int k = -s; k <= s; k++)
+                {
+                    for (int j = -s; j <= s; j++)
+                    {
+                        for (int i = -s; i <= s; i++, bit++)
+                        {
+                            if (i == 0 && j == 0 && k == 0) continue;
+                            if (ghostVelocity::inOuterLayerStencil(outer, pmask(cell[0] + i, cell[1] + j, cell[2] + k)))
+                            {
+                                key[bit >> 3] = static_cast<char>(key[bit >> 3] | (1 << (bit & 7)));
+                            }
+                        }
+                    }
+                }
+                n_cells++;
+                if (seen.count(key)) n_cells_seen++;
+                current.insert(key);
+            }
+        }
+    }
+    long n_distinct = static_cast<long>(current.size()), n_new = 0;
+    for (const auto &k : current)
+    {
+        if (!seen.count(k)) n_new++;
+    }
+    seen.insert(current.begin(), current.end());
+    long n_dict = static_cast<long>(seen.size());
+
+    long sums[5] = {n_cells, n_cells_seen, n_distinct, n_new, n_dict};
+    amrex::ParallelDescriptor::ReduceLongSum(sums, 5);
+    const long epoch = (static_cast<int>(geom_epoch_.size()) > lev) ? geom_epoch_[lev] : 0;
+    amrex::PrintToFile("log") << "outer fit patterns (geometry " << epoch << ", lev " << lev << "): cells " << sums[0]
+                              << ", cells with a pattern seen in earlier geometries " << sums[1]
+                              << ", distinct patterns " << sums[2] << ", new patterns " << sums[3]
+                              << ", dictionary " << sums[4] << " (sums over ranks)\n";
+}
+
 void incFSI::FillInVelocityComponents(int lev)
 {
     BL_PROFILE("FillInVelocityComponents()");
@@ -1992,6 +2056,15 @@ void incFSI::FillInVelocityComponents(int lev)
             outer_fit_cache_epoch_ = epoch;
             outer_fit_cache_lev_ = lev;
             or_epoch_ = -1;   //! the remote plan belonged to the entries just discarded
+
+            static int pattern_stats = -1;
+            if (pattern_stats == -1)
+            {
+                pattern_stats = 0;
+                amrex::ParmParse ppg("ghost");
+                ppg.query("outer_fit_pattern_stats", pattern_stats);
+            }
+            if (pattern_stats == 1) OuterFitPatternStats(lev);
         }
     }
     //! ghost.outer_fit_distribute = 1: weights of a new geometry computed on all ranks (distributeOuterFitWeights);
@@ -4115,6 +4188,7 @@ void incFSI::ComputeBubbleDetails(double &Sigma_n, double &Sigma_t)
 
 void incFSI::ErrorFile()
 {
+    BL_PROFILE("incFSI::ErrorFile()");
     int NUM_STAGE, Order_RK = 6; // Number of stages in the RK method.
     double **ERK, **A_RK;        // Coefficients of Runge Kutta method.
     double RK[2];
@@ -4806,6 +4880,7 @@ void incFSI::MoveInterface(int RKStage)
 //! The required data is only the cut point position and the data need not be sorted
 void incFSI::SpHModalAnalysis()
 {
+    BL_PROFILE("incFSI::SpHModalAnalysis()");
     struct cutPoint
     {
         cutPoint()
