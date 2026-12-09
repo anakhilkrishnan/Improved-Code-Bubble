@@ -8,8 +8,8 @@
 # runs/<run-name>/. Optional environment variables:
 #   EXE=/path/to/run.exe      executable (default: ./run.exe)
 #   MPIRUN=mpirun             launcher (default: mpirun)
-#   NPFLAG=-np                flag placed before <nprocs> (default: -np);
-#                             for SLURM use  MPIRUN=srun NPFLAG=-n
+#   NPFLAG=-np                flag placed before <nprocs> (default: -np)
+# On the cluster, submit tests/slurm_test.sh instead; it calls this script.
 
 set -uo pipefail
 
@@ -46,6 +46,11 @@ srcdir=$(dirname "$exe")
     echo "exe:     $exe"
     echo "commit:  $(git -C "$srcdir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     echo "local changes: $(git -C "$srcdir" status --porcelain -- ../../Src . 2>/dev/null | wc -l) files"
+    echo "launch:  $mpirun_cmd $npflag $np"
+    echo "cpu:     $(lscpu 2>/dev/null | sed -n 's/^Model name: *//p')"
+    if [ -n "${SLURM_JOB_ID:-}" ]; then
+        echo "slurm:   job $SLURM_JOB_ID, partition ${SLURM_JOB_PARTITION:-?}, nodes ${SLURM_JOB_NODELIST:-?}"
+    fi
 } > run_info.txt
 
 export OMP_NUM_THREADS=1

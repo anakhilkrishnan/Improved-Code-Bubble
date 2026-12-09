@@ -32,7 +32,7 @@ sed -i -e 's|^AMREX_INSTALL_DIR = .*|AMREX_INSTALL_DIR = /scratch/mecpra/softwar
        -e 's|^TINY_PROFILE = .*|TINY_PROFILE = TRUE|' GNUmakefile
 make -j 16
 make install
-grep -c AMREX_TINY_PROFILING /scratch/mecpra/softwares/amrex/24.11/build3d-tp/include/AMReX_Config.H   # expect 1
+grep -c AMREX_TINY_PROFILING /scratch/mecpra/softwares/amrex/24.11/build3d-tp/include/AMReX_Config.H   # expect 2 (#ifndef + #define lines); 0 means off
 ```
 
 The profiled objects go to their own folder (`tmp_build_dir/o/3d.gnu.TPROF...`), so `build3d` and its objects are not touched. If the `GNUmakefile` is missing, or its first line names a different install, send the output of `grep '#define' /scratch/mecpra/softwares/amrex/24.11/build3d/include/AMReX_Config.H` and the exact `./configure` line can be rebuilt from it.
@@ -60,29 +60,36 @@ tests/run_test.sh tests/inputs.drop-small 1 small-np1-b
 tests/run_test.sh tests/inputs.drop-small 8 small-np8-a
 tests/run_test.sh tests/inputs.drop-small 8 small-np8-b
 
-# cluster (inside your job script; for SLURM prefix with MPIRUN=srun NPFLAG=-n)
-tests/run_test.sh tests/inputs.drop-medium 64 medium-np64-a
-tests/run_test.sh tests/inputs.drop-medium 64 medium-np64-b
 ```
 
-Each run gets its own folder under `runs/` with the inputs, `run_info.txt` (commit, ranks, wall time), `stdout.txt`, `profile.txt`, `log`, `Data.dat`, the two checkpoints and the final plotfile.
+On the cluster, submit the pair as one job. `tests/slurm_test.sh` loads the same modules and settings as your debug job script, runs the case twice with `mpiexec -n`, and compares the two runs:
+
+```bash
+sbatch tests/slurm_test.sh tests/inputs.drop-medium     # 64 ranks, debug partition, 1 h
+```
+
+Options given to `sbatch` override the defaults at the top of the script, e.g. `sbatch --ntasks=32 --partition=<name> tests/slurm_test.sh tests/inputs.drop-medium`. Its log goes to `job.<id>.out` and `job.<id>.err`; the compare result is also saved in `runs/medium-np64-compare.txt`.
+
+Each run gets its own folder under `runs/` with the inputs, `run_info.txt` (commit, ranks, CPU model, SLURM job and nodes, wall time), `stdout.txt`, `profile.txt`, `log`, `Data.dat`, the two checkpoints and the final plotfile.
 
 ## 3. Compare
 
 ```bash
 tests/compare_runs.sh runs/small-np1-a runs/small-np1-b
 tests/compare_runs.sh runs/small-np8-a runs/small-np8-b
-tests/compare_runs.sh runs/medium-np64-a runs/medium-np64-b
 ```
+
+(The cluster job runs its own compare.)
 
 Expected: `IDENTICAL` for `InputR` (step 5) and `Input` (last step). The checkpoints are always written in double precision, so identical files mean identical state. Only compare runs with the same case and the same rank count.
 
 ## 4. What to send back
 
-For each run: `profile.txt` and `run_info.txt`. Also the output of the three compare commands. If a run fails or a compare says `DIFFERENT`, add the last 50 lines of that run's `stdout.txt` and `log`.
+For each run: `profile.txt` and `run_info.txt`. Also the output of the two local compare commands and the cluster's `runs/medium-np64-compare.txt`. If a run fails or a compare says `DIFFERENT`, add the last 50 lines of that run's `stdout.txt` and `log`.
 
 ## Notes
 
 - **Time estimates are unmeasured.** Watch `Iteration Run time` in `log` during the first steps, and stop if the small case at np = 1 looks far slower than about 2 min/step.
 - **Coarser grids take larger time steps.** After the first step, `ComputeDt` sets the step from `cfl_adv` and `cfl_diff`; the `dt` input only sets the first step. If a run goes unstable early, tell me before changing anything.
+- **Compare runs from the same kind of machine.** The same `run.exe` can round some library math functions differently on a different CPU model, and MPI can pick different reduction algorithms on different node layouts. Keep each baseline and its patched runs on the same machine or the same cluster partition; the `cpu:` line in `run_info.txt` shows what each run used.
 - **Disk:** the small case writes tens of MB. The medium case writes two checkpoints and a plotfile of a few GB in total.
