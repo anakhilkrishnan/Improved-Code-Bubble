@@ -17,20 +17,29 @@ TinyProfiler is compiled into the AMReX library, not into the solver, so the sol
 grep -c AMREX_TINY_PROFILING /scratch/mecpra/softwares/amrex/24.11/build3d/include/AMReX_Config.H
 ```
 
-If that prints `0`, build a second AMReX 24.11 next to the first. Use the same modules and the same CMake options you used for `build3d`, plus two:
+If that prints `0`, build a second AMReX 24.11 next to the first, with the same settings plus the profiler. No compiler flags are needed: it is one setting, `TINY_PROFILE = TRUE`.
+
+Build it the same way `build3d` was built: with AMReX's own `./configure`, `make`, `make install`, not CMake. Only that route writes `lib/pkgconfig/amrex.pc`, and the solver's GNUmakefile reads its compile and link flags from that file. A CMake install has no `amrex.pc`, so the solver would not link against it.
+
+`./configure` saved the original settings as plain `NAME = VALUE` lines at the top of the `GNUmakefile` in the AMReX source folder (the folder that contains the `configure` script). Keep a copy, change two lines, build:
 
 ```bash
 module load gnu8/8.3.0 openmpi/4.0.5
-cmake -S <amrex-24.11-source> -B build3d-tp-build \
-      <your original options, e.g. -DAMReX_SPACEDIM=3 -DAMReX_MPI=ON -DCMAKE_BUILD_TYPE=Release> \
-      -DAMReX_TINY_PROFILE=ON \
-      -DCMAKE_INSTALL_PREFIX=/scratch/mecpra/softwares/amrex/24.11/build3d-tp
-cmake --build build3d-tp-build -j 16 && cmake --install build3d-tp-build
+cd <amrex-24.11 source folder>
+head -2 GNUmakefile                  # expect: AMREX_INSTALL_DIR = .../build3d  and  DIM = 3
+cp GNUmakefile GNUmakefile.build3d   # untouched copy of the original settings
+sed -i -e 's|^AMREX_INSTALL_DIR = .*|AMREX_INSTALL_DIR = /scratch/mecpra/softwares/amrex/24.11/build3d-tp|' \
+       -e 's|^TINY_PROFILE = .*|TINY_PROFILE = TRUE|' GNUmakefile
+make -j 16
+make install
+grep -c AMREX_TINY_PROFILING /scratch/mecpra/softwares/amrex/24.11/build3d-tp/include/AMReX_Config.H   # expect 1
 ```
 
-(If your old build directory still exists, its `CMakeCache.txt` lists the original options. Adding `-DAMReX_PLOTFILE_TOOLS=ON` also builds `fcompare`, which is useful but optional.)
+The profiled objects go to their own folder (`tmp_build_dir/o/3d.gnu.TPROF...`), so `build3d` and its objects are not touched. If the `GNUmakefile` is missing, or its first line names a different install, send the output of `grep '#define' /scratch/mecpra/softwares/amrex/24.11/build3d/include/AMReX_Config.H` and the exact `./configure` line can be rebuilt from it.
 
-Then rebuild the solver against it. The object files are shared between builds, so clean first:
+Optional, for `tests/compare_runs.sh`: `cd Tools/Plotfile && make -j 8 programs=fcompare` in the same source folder builds `fcompare` (a serial tool, file name `fcompare.*.ex`). Point `FCOMPARE` at it.
+
+Then rebuild the solver against it. The solver's GNUmakefile needs no edits: `AMREX_HOME=` on the command line replaces the path at its top, and the profiler switch reaches the solver code through `AMReX_Config.H`, which every AMReX header includes. The object files are shared between builds, so clean first:
 
 ```bash
 cd Exec/Bubble-Drop
