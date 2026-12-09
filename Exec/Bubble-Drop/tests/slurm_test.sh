@@ -2,23 +2,26 @@
 # SLURM job: run one test case twice with run_test.sh, then compare the pair.
 #
 #   submit from Exec/Bubble-Drop:
-#     sbatch tests/slurm_test.sh tests/inputs.drop-medium            -> runs/medium-np64-a, -b
-#     sbatch tests/slurm_test.sh tests/inputs.drop-medium base       -> runs/medium-np64-base-a, -b
-#     sbatch --ntasks=32 tests/slurm_test.sh tests/inputs.drop-medium -> runs/medium-np32-a, -b
+#     sbatch tests/slurm_test.sh tests/inputs.drop-medium            -> runs/medium-np96-a, -b
+#     sbatch tests/slurm_test.sh tests/inputs.drop-medium base       -> runs/medium-np96-base-a, -b
+#     sbatch --partition=<other> --nodes=1 --ntasks=32 tests/slurm_test.sh tests/inputs.drop-medium
+#                                                                     -> runs/medium-np32-a, -b
 #
 # The #SBATCH lines below are defaults; options given to sbatch override them.
+# The debug partition needs at least 2 nodes / 96 CPUs, hence 96 ranks.
 # The compare result is also saved as runs/<name>-compare.txt.
 #SBATCH --job-name=incfsi-test
 #SBATCH --partition=debug
 #SBATCH --time=1:00:00
-#SBATCH --ntasks=64
+#SBATCH --nodes=2
+#SBATCH --ntasks=96
 #SBATCH --output=job.%J.out
 #SBATCH --error=job.%J.err
 
 set -uo pipefail
 
 if [ $# -lt 1 ] || [ $# -gt 2 ]; then
-    sed -n '2,10p' "$0"
+    sed -n '2,12p' "$0"
     exit 2
 fi
 

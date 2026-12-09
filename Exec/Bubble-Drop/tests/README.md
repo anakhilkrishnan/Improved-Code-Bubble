@@ -5,7 +5,7 @@ Two short runs of the production Bubble-Drop setup on coarser grids. Physics, so
 | Case | Grid (base, max_level 1) | Steps | Where | Ranks |
 |---|---|---|---|---|
 | `inputs.drop-small`  | 64³  | 8  | Threadripper | 1 and 8 |
-| `inputs.drop-medium` | 128³ | 12 | cluster (or Threadripper) | 32 or 64 |
+| `inputs.drop-medium` | 128³ | 12 | cluster (or Threadripper) | 96 on the debug partition (32–64 elsewhere) |
 
 Both keep powers of two in the grid spacing (as the production 512³ does), so grid coordinates are exact in floating point.
 
@@ -65,10 +65,10 @@ tests/run_test.sh tests/inputs.drop-small 8 small-np8-b
 On the cluster, submit the pair as one job. `tests/slurm_test.sh` loads the same modules and settings as your debug job script, runs the case twice with `mpiexec -n`, and compares the two runs:
 
 ```bash
-sbatch tests/slurm_test.sh tests/inputs.drop-medium     # 64 ranks, debug partition, 1 h
+sbatch tests/slurm_test.sh tests/inputs.drop-medium     # 96 ranks on 2 nodes, debug partition, 1 h
 ```
 
-Options given to `sbatch` override the defaults at the top of the script, e.g. `sbatch --ntasks=32 --partition=<name> tests/slurm_test.sh tests/inputs.drop-medium`. Its log goes to `job.<id>.out` and `job.<id>.err`; the compare result is also saved in `runs/medium-np64-compare.txt`.
+Options given to `sbatch` override the defaults at the top of the script, e.g. `sbatch --partition=<name> --nodes=1 --ntasks=32 tests/slurm_test.sh tests/inputs.drop-medium`. The debug partition needs at least 2 nodes / 96 CPUs. Its log goes to `job.<id>.out` and `job.<id>.err`; the compare result is also saved in `runs/medium-np96-compare.txt`.
 
 Each run gets its own folder under `runs/` with the inputs, `run_info.txt` (commit, ranks, CPU model, SLURM job and nodes, wall time), `stdout.txt`, `profile.txt`, `log`, `Data.dat`, the two checkpoints and the final plotfile.
 
@@ -85,7 +85,7 @@ Expected: `IDENTICAL` for `InputR` (step 5) and `Input` (last step). The checkpo
 
 ## 4. What to send back
 
-For each run: `profile.txt` and `run_info.txt`. Also the output of the two local compare commands and the cluster's `runs/medium-np64-compare.txt`. If a run fails or a compare says `DIFFERENT`, add the last 50 lines of that run's `stdout.txt` and `log`.
+For each run: `profile.txt` and `run_info.txt`. Also the output of the two local compare commands and the cluster's `runs/medium-np96-compare.txt`. If a run fails or a compare says `DIFFERENT`, add the last 50 lines of that run's `stdout.txt` and `log`.
 
 ## Notes
 
