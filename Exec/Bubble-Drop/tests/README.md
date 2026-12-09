@@ -81,7 +81,12 @@ tests/compare_runs.sh runs/small-np8-a runs/small-np8-b
 
 (The cluster job runs its own compare.)
 
-Expected: `IDENTICAL` for `InputR` (step 5) and `Input` (last step). The checkpoints are always written in double precision, so identical files mean identical state. Only compare runs with the same case and the same rank count.
+Expected: `IDENTICAL` for `InputR` (step 5), `Input` (last step) and `Data.dat`. Only compare runs with the same case and the same rank count.
+
+How the comparison works:
+- **Checkpoints** are always written in double precision. If their files differ, `compare_runs.sh` calls `tests/chk_diff.py` (needs Python 3 and numpy), which compares the data of every field FAB by FAB, bit for bit. Ranks that share a data file write in the order they become ready, so files can differ while the data are identical; that counts as identical. Valid cells and ghost cells are reported separately. You can also run it alone: `tests/chk_diff.py runs/<A>/Input runs/<B>/Input`.
+- **`Data.dat`** is written with 17 significant digits. On a difference the script lists the columns that differ. For Bubble-Drop (2 interfaces, `ErrorCheck = true`) the columns are: 1 time; 2–14 and 15–27 per interface (volume, equivalent radius, interface pressure, initial volume, initial interface pressure, volume change, centroid x, y, z, mean radius, radius deviation, max radius, min radius); 28 Poisson iterations; 29 system size; 30–31 `Max_P_Comp`, `Max_Vel_Comp` (from `ErrorInterface`); 32 Poisson tolerance; 33–35 dt, dt_adv, dt_diff; 36–46 ErrorCheck values (PB, R_i, R_o, then max and L2 errors of P, U, V, W); 47 kinetic energy; 48–50 min P, max P, max |U|; 51–54 min and max P per interface.
+- **Exit code:** 0 identical, 1 valid data differ, 2 missing, 3 only ghost cells or `Data.dat` differ.
 
 ## 4. What to send back
 

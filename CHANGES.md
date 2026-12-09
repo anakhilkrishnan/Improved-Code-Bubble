@@ -87,3 +87,16 @@ Each entry gives:
   - **`docs/baseline-optimizations.md`** describes, from the code, what the earlier optimization pass does. The README lists five inputs for that pass: AMG hierarchy reuse, the cut-cell fit cache, `lb.memory_order` and `lb.verbose`. The note covers each of them with its mechanism, code locations and effect on results. It also covers the roughly 20 other inputs of the same pass that the README does not list, and the places where the README and the code disagree.
 - **Effect on results:** none.
 - **Checked by:** Claude. Every statement in the note was read from the code at `384edbf`; the round-off figures are quoted from code comments, not measured again.
+
+## 0006: Compare checkpoints by data; record the baseline profiles (2026-12-09)
+
+- **Patch:** `0006-tests-compare-checkpoints-by-data-record-baseline-profiles.patch`
+- **Item:** Setup, "Compare by data, not by file bytes" and "Review the baseline profiles"
+- **Files:** new `Exec/Bubble-Drop/tests/chk_diff.py` and `docs/baseline-profiles.md`; `Exec/Bubble-Drop/tests/compare_runs.sh`, `Exec/Bubble-Drop/tests/README.md`, `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **Results of the first baseline runs.** `drop-small` at np = 1: both checkpoints identical, `Data.dat` different. `drop-medium` at np = 96: all fields identical except the level-0 level-set files of both interfaces, and `Data.dat` identical. The byte comparison of 0001 cannot tell whether those level-set files hold different data. With `N_out_files = 4`, 24 ranks share each data file and write in the order they become ready, so the files can differ while every value is the same.
+  - **`chk_diff.py <checkpoint A> <checkpoint B>`** reads every MultiFab of two checkpoints, matches FABs by their index in the header (not their position in the file), and compares the values bit for bit. It reports valid cells and ghost cells separately, and ghost cells inside and outside the domain. Exit code 0 = identical data, 1 = valid cells differ, 3 = only ghost cells differ. It needs Python 3 and numpy.
+  - **`compare_runs.sh`** calls `chk_diff.py` whenever checkpoint files differ, and falls back to the byte comparison without numpy. When `Data.dat` differs it lists the columns that differ. The old message claimed `Data.dat` has 7 significant digits; it has 17 (`precision(16)`, scientific). New exit code 3 = valid data identical, but ghost cells or `Data.dat` differ.
+  - **`docs/baseline-profiles.md`** records the profiles. The first pass of the fits after each interface move is 70 % of the single-rank run (outer layers 49.6 %, cut cells 17 %, pressure 3.2 %). At np = 96, the spherical-harmonic modal analysis keeps one rank busy for about 100 s while 95 ranks wait, about a third of the wall time. Round 1 is reordered accordingly in `PROGRESS.md`.
+- **Effect on results:** none (test tools and records only).
+- **Checked by:** Claude. `chk_diff.py` was tested against checkpoints written by AMReX 24.11's `VisMF` (built here without MPI), cell-centred and face-centred, in four cases: identical, one ghost cell changed, one valid value changed by one unit in the last place, and FABs reordered in the data file. `compare_runs.sh` was tested on the same files with and without numpy. The profile figures were read from the `profile.txt` and `log` files of the four runs.
