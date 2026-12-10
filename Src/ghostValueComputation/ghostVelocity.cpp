@@ -1817,5 +1817,30 @@ void ghostVelocity::applyCachedFit
     }
 }
 
+void ghostVelocity::applyCachedFitOffsets
+(
+    const amrex::IntVect &cell,
+    amrex::Array4<amrex::Real> const &U,
+    const std::vector<amrex::IntVect> &off,
+    const std::vector<double> &wts
+)
+{
+    //! the same products, summed in the same order, as applyCachedFit (cell + off[i] = pts[i])
+    const int N = static_cast<int>(off.size());
+    for (int a = 0; a < 3; a++)
+    {
+        const double *wu = &wts[(a * 3 + 0) * N];
+        const double *wv = &wts[(a * 3 + 1) * N];
+        const double *ww = &wts[(a * 3 + 2) * N];
+        double s = 0.0;
+        for (int i = 0; i < N; i++)
+        {
+            const amrex::IntVect p = cell + off[i];
+            s += wu[i] * U(p, 0) + wv[i] * U(p, 1) + ww[i] * U(p, 2);
+        }
+        U(cell, a) = s;
+    }
+}
+
 } /*End namespace mycode */
 

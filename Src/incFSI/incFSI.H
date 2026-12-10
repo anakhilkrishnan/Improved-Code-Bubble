@@ -14,6 +14,8 @@ Date: Mon Dec 21 16:40:52 2020
 #include <AMReX_MultiFab.H>
 #include <AMReX_LO_BCTYPES.H>
 #include <functional>
+#include <string>
+#include <unordered_map>
 
 #include <Interface.H>
 #include <Cylinder.H>
@@ -353,13 +355,28 @@ private:
 	amrex::Vector<amrex::LayoutData< std::vector<std::vector<amrex::IntVect> > > > Index_Additional_Layers_LD;
 
 	//! A4 outer-layer fit cache (ghost.outer_fit_cache; docs/design_outer_fit_cache.md)
+	//! R1-1 (ghost.outer_fit_patterns): the fit of an outer-layer cell depends only on its stencil pattern (which
+	//! neighbours are used), when the offsets are exact (incFSI::outerFitOffsetsExact). One entry per pattern,
+	//! kept for the whole run on each rank (docs/r1-1-outer-fit-pattern-reuse.md)
+	struct OuterFitPattern
+	{
+		std::vector<amrex::IntVect> off; //! stencil offsets from the cell, in collection order
+		std::vector<double> w;           //! 9N weights (see ghostVelocity::applyCachedFit)
+	};
 	struct OuterFitEntry
 	{
 		std::vector<amrex::IntVect> pts; //! stencil cells in collection order
 		std::vector<double> w;           //! 9N weights (see ghostVelocity::applyCachedFit)
 		bool valid = false;
 		bool remote = false;             //! ghost.outer_fit_remote: the weights stay on the helper rank
+		const OuterFitPattern *pat = nullptr; //! R1-1: weights and offsets of this cell's pattern (pts and w unused)
 	};
+	std::unordered_map<std::string, OuterFitPattern> outer_fit_patterns_; //! R1-1: pattern bits -> fit
+	long outer_fit_patterns_new_ = 0;  //! R1-1: patterns added in the latest geometry (summed over ranks)
+	//! R1-1: give every outer-layer cell of the new geometry its pattern's fit, computing the fits of new patterns
+	void assignOuterFitPatterns(int lev);
+	//! R1-1: true if every stencil offset on level lev is an exact integer (dx a power of two, prob_lo a multiple of dx/2)
+	bool outerFitOffsetsExact(int lev) const;
 	std::vector<std::vector<std::vector<OuterFitEntry>>> outer_fit_cache_; //! [local box][layer][cell]
 	amrex::Vector<long> geom_epoch_;   //! incremented by GhostCellIdentification(lev)
 	long outer_fit_cache_epoch_ = -1;

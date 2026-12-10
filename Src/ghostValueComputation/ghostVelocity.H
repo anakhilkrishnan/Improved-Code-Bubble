@@ -80,6 +80,9 @@ public:
 	//! apply cached weights: U(cell, a) = sum_i sum_comp wts[(a*3+comp)*N+i] * U(pts[i], comp)
 	static void applyCachedFit(const amrex::IntVect &cell, amrex::Array4<amrex::Real> const &U,
 	                           const std::vector<amrex::IntVect> &pts, const std::vector<double> &wts);
+	//! R1-1: the same weighted sums, with the stencil given as offsets from the cell (one list per pattern)
+	static void applyCachedFitOffsets(const amrex::IntVect &cell, amrex::Array4<amrex::Real> const &U,
+	                                  const std::vector<amrex::IntVect> &off, const std::vector<double> &wts);
 
 	void fillGhostVelocity
 	(

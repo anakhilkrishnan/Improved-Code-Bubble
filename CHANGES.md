@@ -133,3 +133,27 @@ Each entry gives:
   - **Option A, two runs:** checkpoints and `Data.dat` fully identical (with B9 fixed, `compare_runs.sh` now exits with 0).
   - **Option A against the default, last checkpoint:** largest difference 4.4e-16 in absolute terms (about 1e-12 relative for velocities near 1e-4), as expected from round-off.
   - **Per-step time:** option A 41 s against 47 s for the default first pass, in the same session here. Timing on this machine varies by about 10 % between sessions.
+
+## 0009: R1-1, reuse of outer-layer fits by stencil pattern (2026-12-10)
+
+- **Patch:** `0009-R1-1-outer-fit-pattern-reuse.patch`
+- **Item:** R1-1
+- **Files:** `Src/incFSI/incFSI.H`, `Src/incFSI/incFSI_interface.cpp`, `Src/ghostValueComputation/ghostVelocity.H`, `Src/ghostValueComputation/ghostVelocity.cpp`, `Exec/Bubble-Drop/tests/run_test.sh`, `docs/r1-1-outer-fit-pattern-reuse.md`, `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **New input `ghost.outer_fit_patterns`** (default 1). On every level where the stencil offsets are exact integers (`incFSI::outerFitOffsetsExact`: dx a power of two, prob_lo a multiple of dx/2), the outer-layer fits are reused by stencil pattern.
+    - When the A4 cache starts a new geometry, `incFSI::assignOuterFitPatterns` builds each layer cell's pattern from the masks and looks it up in a per-rank dictionary, kept for the whole run.
+    - A new pattern gets its 9N weights computed once, by the same code and on the same input a helper rank of `distributeOuterFitWeights` uses.
+    - Every pass, the first included, applies the weights with `ghostVelocity::applyCachedFitOffsets`: the same products in the same order as `applyCachedFit` and the remote evaluation.
+    - The distribution and the remote evaluation of the outer fits are skipped when patterns are on.
+    - `ghost.outer_fit_patterns = 0`, or a grid whose offsets are not exact, takes the old path unchanged.
+  - **The counting mode** also reports the fits computed by the new path and its dictionary size.
+  - **`run_test.sh`** records the machine's load average at the start and end of each run. The np = 1 timing changed between baseline and re-check (877 s against 469 s, identical results), so this shows whether a run had the machine to itself.
+- **Effect on results:**
+  - **np > 1:** bitwise identical. The weights come from the same computation on the same numbers, and they are applied with the same arithmetic.
+  - **np = 1 with the option A inputs** (`ghost.outer_fit_distribute = 1`, in `tests/inputs.drop-small`): bitwise identical.
+  - **np = 1 with the default inputs:** the first pass after each interface move now uses the weights, as option A does. That is the round-off change agreed in option A.
+- **Checked by:** Claude, local build, 32³ variant (dx = 1/2 and 1/4, offsets exact), 4 steps with a regrid at step 4, against the 0008 binary.
+  - **np = 1, option A inputs:** checkpoints and `Data.dat` identical; per step 22.4 s → 10.3 s; total 101 s → 49 s; peak memory 2.56 GB → 2.07 GB.
+  - **np = 2, default inputs:** identical; per step 12.8 s → 6.1 s.
+  - **Fallback:** at 48³, where the offsets are not exact, the new binary keeps the old path and gives results identical to 0008.
+  - **The counting mode** on or off gives identical results. At 32³ there are 20,780 fits over 9 geometries, against 488,000 without the dictionary.

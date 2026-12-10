@@ -49,6 +49,7 @@ srcdir=$(dirname "$exe")
     echo "exe md5: $(md5sum "$exe" 2>/dev/null | cut -d' ' -f1)"
     echo "built by: $(readelf -p .comment "$exe" 2>/dev/null | sed -n 's/^ *\[ *[0-9a-f]*\] *//p' | sort -u | paste -sd ';' -)"
     echo "launch:  $mpirun_cmd $npflag $np"
+    echo "load at start: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null) (1, 5, 15 min averages; $(nproc 2>/dev/null) cores)"
     echo "cpu:     $(lscpu 2>/dev/null | sed -n 's/^Model name: *//p')"
     if [ -n "${SLURM_JOB_ID:-}" ]; then
         echo "slurm:   job $SLURM_JOB_ID, partition ${SLURM_JOB_PARTITION:-?}, nodes ${SLURM_JOB_NODELIST:-?}"
@@ -64,6 +65,7 @@ end=$(date +%s)
 
 echo "exit:    $status" >> run_info.txt
 echo "wall:    $((end - start)) s" >> run_info.txt
+echo "load at end: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)" >> run_info.txt
 
 echo "run $name finished with exit code $status in $((end - start)) s"
 [ -f profile.txt ] || echo "note: no profile.txt (was AMReX built with TINY_PROFILE?)"

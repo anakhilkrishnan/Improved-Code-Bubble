@@ -14,6 +14,7 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 - [x] ~~Change record and progress list~~ (0005)
 - [x] ~~Baseline runs of `drop-small` at np = 1, twice: checkpoints identical~~ (2026-12-09, Threadripper)
 - [x] ~~Baseline runs of `drop-medium` at np = 96, twice~~ (2026-12-09, cluster debug partition)
+- [x] ~~Re-check with 0007 + 0008 (2026-12-10)~~: np = 8 identical to `small-np8-a` except the B9 columns, now zero. np = 1 with the old inputs identical to `small-np1-a` except the B9 columns, in 469 s against 877 s for the baseline run: same results, so the time difference is not from the code (machine load or build); timing comparisons use runs of the same day from now on.
 - [x] ~~Baseline runs of `drop-small` at np = 8, twice (Threadripper)~~: 177 s each (877 s at np = 1, so 4.95× on 8 ranks); data identical, `Data.dat` differs only in the B9 columns (2026-12-10)
 - [x] ~~Compare by data, not by file bytes; list the `Data.dat` columns that differ~~ (0006, `tests/chk_diff.py`)
 - [x] ~~Explain why the level-0 level-set files differ between the two np = 96 runs~~: the data are identical; only the order of the FABs in the shared data files differs (`chk_diff.py`, 2026-12-09)
@@ -30,8 +31,9 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed (49.6 %).
   - [x] ~~Counting mode `ghost.outer_fit_pattern_stats = 1`~~ (0007). Local 48³ run, 2 steps: 125,056 outer-layer cells per geometry with only 28,040 distinct patterns (22 %); the next three geometries brought no new pattern, the fourth 520 (0.4 %).
   - [x] ~~Your decision: how np = 1 stays bitwise~~: option A (2026-12-10). With one rank the first pass also applies the weights (`ghost.outer_fit_distribute = 1`, now in `tests/inputs.drop-small`, 0008). Design note: `docs/r1-1-outer-fit-pattern-reuse.md`.
-  - [ ] New np = 1 baseline pair with the option A inputs
-  - [ ] Implement, with a guard that enables it only where the stencil offsets are exact (grid spacing a power of two; true for all current cases).
+  - [x] ~~New np = 1 baseline pair with the option A inputs~~: `small-np1-A-a/-b`, 515 / 514 s, fully identical (2026-12-10)
+  - [x] ~~Implement, with a guard that enables it only where the stencil offsets are exact~~ (0009, `ghost.outer_fit_patterns`). Local 32³: identical at np = 1 and 2, about 2.1× faster per step.
+  - [ ] Your checks of 0009: np = 1 against `small-np1-A-a`, np = 8 against the post-0008 np = 8 run, np = 96 against `medium-np96-a`; profiles at np = 1 and 8
 - [ ] **R1-3** Cut-cell fit passes (17 %, of which 6.5 % computing cache weights): skip the per-pass geometry recompute, `pow(x, 0)`, Eigen temporaries; move `BL_PROFILE` scopes out of per-cell functions
 - [ ] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 %)
 - [ ] **R1-8** Poisson assembly: fewer heap allocations, reused structures (1.8 %)

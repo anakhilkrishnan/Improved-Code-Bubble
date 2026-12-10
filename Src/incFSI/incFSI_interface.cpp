@@ -1,4 +1,6 @@
 #include <cstdint>
+#include <cstring>
+#include <cmath>
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
@@ -1935,13 +1937,120 @@ void incFSI::OuterFitPatternStats(int lev)
     seen.insert(current.begin(), current.end());
     long n_dict = static_cast<long>(seen.size());
 
-    long sums[5] = {n_cells, n_cells_seen, n_distinct, n_new, n_dict};
-    amrex::ParallelDescriptor::ReduceLongSum(sums, 5);
+    long sums[7] = {n_cells, n_cells_seen, n_distinct, n_new, n_dict,
+                    outer_fit_patterns_new_, static_cast<long>(outer_fit_patterns_.size())};
+    amrex::ParallelDescriptor::ReduceLongSum(sums, 7);
     const long epoch = (static_cast<int>(geom_epoch_.size()) > lev) ? geom_epoch_[lev] : 0;
     amrex::PrintToFile("log") << "outer fit patterns (geometry " << epoch << ", lev " << lev << "): cells " << sums[0]
                               << ", cells with a pattern seen in earlier geometries " << sums[1]
                               << ", distinct patterns " << sums[2] << ", new patterns " << sums[3]
-                              << ", dictionary " << sums[4] << " (sums over ranks)\n";
+                              << ", dictionary " << sums[4] << "; fits computed by outer_fit_patterns " << sums[5]
+                              << ", its dictionary " << sums[6] << " (sums over ranks)\n";
+}
+
+//! R1-1: true if every stencil offset (x_neighbour - x_cell) / dx on level lev is an exact integer. With
+//! x = prob_lo + dx (i + 1/2) (ghostVelocity::LSQParameters) that holds when dx is a power of two and prob_lo is a
+//! multiple of dx/2: then every coordinate, every difference and the division by dx are exact.
+bool incFSI::outerFitOffsetsExact(int lev) const
+{
+    const amrex::Real *prob_lo = geom[lev].ProbLo();
+    const amrex::Real *dx = geom[lev].CellSize();
+    for (int d = 0; d < AMREX_SPACEDIM; d++)
+    {
+        int e = 0;
+        if (std::frexp(dx[d], &e) != 0.5) return false;                     //! dx a power of two
+        const amrex::Real q = prob_lo[d] / (0.5 * dx[d]);                    //! exact: division by a power of two
+        if (q != std::floor(q) || std::abs(q) > 1.0e15) return false;        //! prob_lo a multiple of dx/2
+    }
+    return true;
+}
+
+//! R1-1 (ghost.outer_fit_patterns = 1, default, where outerFitOffsetsExact holds). Gives every outer-layer cell of
+//! the new geometry the fit of its stencil pattern. The pattern comes from the masks with the rule of
+//! setOuterLayerData (bit t = t-th cell of the BoxIterator order over cell +- stencil_, as in
+//! distributeOuterFitWeights). A pattern not yet in this rank's dictionary gets its weights the way a helper rank of
+//! the distribution computes them: setOuterLayerData + fillOuterLayerVelocityWithWeights on a label box with zero
+//! velocities. With exact offsets, every cell with that pattern hands the fit the same numbers, so these are the
+//! weights the cell would compute itself, bit for bit. Every pass, including the first, then applies them, as with
+//! ghost.outer_fit_distribute = 1 (option A at np = 1). No communication.
+void incFSI::assignOuterFitPatterns(int lev)
+{
+    BL_PROFILE("incFSI::assignOuterFitPatterns()");
+    const int r = stencil_;
+    const int w = 2 * r + 1;
+    const int W3 = w * w * w;
+    const int NW = (W3 + 31) / 32;
+    const amrex::Real *prob_lo = geom[lev].ProbLo();
+    const amrex::Real *dx = geom[lev].CellSize();
+    std::vector<uint32_t> bits(NW);
+    std::string key(NW * sizeof(uint32_t), '\0');
+    std::vector<amrex::IntVect> pts;
+    std::vector<double> wv;
+    long n_new = 0;
+    for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
+    {
+        const int li = mfi.LocalIndex();
+        amrex::Array4<int const> const &pmask = PMask[lev].const_array(mfi);
+        for (int outer = 0; outer < LAYERS; outer++)
+        {
+            const auto &cells = Index_Additional_Layers_LD[lev][mfi][outer];
+            auto &entries = outer_fit_cache_[li][outer];
+            entries.assign(cells.size(), OuterFitEntry());
+            for (size_t n = 0; n < cells.size(); n++)
+            {
+                const amrex::IntVect &cell = cells[n];
+                std::fill(bits.begin(), bits.end(), 0u);
+                int t = 0;
+                for (int k = -r; k <= r; k++)
+                {
+                    for (int j = -r; j <= r; j++)
+                    {
+                        for (int i = -r; i <= r; i++, t++)
+                        {
+                            if (i == 0 && j == 0 && k == 0) continue;
+                            if (ghostVelocity::inOuterLayerStencil(outer, pmask(cell[0] + i, cell[1] + j, cell[2] + k)))
+                            {
+                                bits[t / 32] |= (1u << (t % 32));
+                            }
+                        }
+                    }
+                }
+                std::memcpy(&key[0], bits.data(), key.size());
+                auto it = outer_fit_patterns_.find(key);
+                if (it == outer_fit_patterns_.end())
+                {
+                    //! new pattern: weights as a helper rank of distributeOuterFitWeights computes them
+                    amrex::Box bx(cell, cell);
+                    bx.grow(r);
+                    amrex::IArrayBox lab(bx, 1);
+                    lab.setVal<amrex::RunOn::Host>(0);
+                    amrex::FArrayBox vel(bx, 3);
+                    vel.setVal<amrex::RunOn::Host>(0.0);
+                    amrex::Array4<int> const &la = lab.array();
+                    for (int tt = 0; tt < W3; tt++)
+                    {
+                        if (bits[tt / 32] & (1u << (tt % 32)))
+                        {
+                            la(cell[0] - r + tt % w, cell[1] - r + (tt / w) % w, cell[2] - r + tt / (w * w)) = 1;
+                        }
+                    }
+                    amrex::IntVect rep = cell;   //! this cell computes the fit for its pattern
+                    ghost_U.setOuterLayerData(outer, rep, lab.const_array(), vel.array(), dx, prob_lo, &pts);
+                    ghost_U.fillOuterLayerVelocityWithWeights(rep, vel.array(), wv);
+                    OuterFitPattern pat;
+                    pat.off.reserve(pts.size());
+                    for (const auto &p : pts) pat.off.push_back(p - cell);
+                    pat.w = wv;
+                    it = outer_fit_patterns_.emplace(key, std::move(pat)).first;
+                    n_new++;
+                }
+                OuterFitEntry &e = entries[n];
+                e.pat = &it->second;   //! unordered_map elements keep their address when the map grows
+                e.valid = true;
+            }
+        }
+    }
+    outer_fit_patterns_new_ = n_new;
 }
 
 void incFSI::FillInVelocityComponents(int lev)
@@ -2046,6 +2155,16 @@ void incFSI::FillInVelocityComponents(int lev)
         ppg.query("outer_fit_cache_verify", fit_verify);
     }
     const bool use_cache = (fit_cache == 1) && (ghost_U.porder() == 3);
+    //! R1-1: ghost.outer_fit_patterns (default 1) reuses fits by stencil pattern where the offsets are exact
+    //! (docs/r1-1-outer-fit-pattern-reuse.md); 0 restores the per-cell A4 cache and the distribution below
+    static int fit_patterns = -1;
+    if (fit_patterns == -1)
+    {
+        fit_patterns = 1;
+        amrex::ParmParse ppg("ghost");
+        ppg.query("outer_fit_patterns", fit_patterns);
+    }
+    const bool use_patterns = use_cache && fit_patterns == 1 && outerFitOffsetsExact(lev);
     if (use_cache)
     {
         const long epoch = (static_cast<int>(geom_epoch_.size()) > lev) ? geom_epoch_[lev] : 0;
@@ -2056,6 +2175,7 @@ void incFSI::FillInVelocityComponents(int lev)
             outer_fit_cache_epoch_ = epoch;
             outer_fit_cache_lev_ = lev;
             or_epoch_ = -1;   //! the remote plan belonged to the entries just discarded
+            if (use_patterns) assignOuterFitPatterns(lev);
 
             static int pattern_stats = -1;
             if (pattern_stats == -1)
@@ -2089,8 +2209,9 @@ void incFSI::FillInVelocityComponents(int lev)
         ppg.query("outer_fit_remote", fit_remote);
     }
     long n_dist = 0;
-    if (use_cache && fit_dist == 1) n_dist = distributeOuterFitWeights(lev, fit_dist_verify == 1, fit_remote == 1);
-    const bool outer_remote = use_cache && fit_dist == 1 && fit_remote == 1 && fit_dist_verify != 1
+    //! with R1-1 every entry already has its pattern's weights: nothing to distribute
+    if (use_cache && fit_dist == 1 && !use_patterns) n_dist = distributeOuterFitWeights(lev, fit_dist_verify == 1, fit_remote == 1);
+    const bool outer_remote = use_cache && !use_patterns && fit_dist == 1 && fit_remote == 1 && fit_dist_verify != 1
                               && or_epoch_ == outer_fit_cache_epoch_ && or_lev_ == lev;
     amrex::Real verify_maxdiff = 0.0;
     long n_cached = 0, n_computed = 0;
@@ -2136,7 +2257,8 @@ void incFSI::FillInVelocityComponents(int lev)
                 }
                 else if (e.valid)
                 {
-                    ghostVelocity::applyCachedFit(cell, Vel, e.pts, e.w);
+                    if (e.pat) ghostVelocity::applyCachedFitOffsets(cell, Vel, e.pat->off, e.pat->w);
+                    else ghostVelocity::applyCachedFit(cell, Vel, e.pts, e.w);
                     n_cached++;
                     if (fit_verify)
                     {

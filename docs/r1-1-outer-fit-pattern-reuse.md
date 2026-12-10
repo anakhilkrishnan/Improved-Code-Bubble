@@ -1,6 +1,6 @@
 # R1-1: reusing outer-layer fits by stencil pattern
 
-Status (2026-12-10): measured (patch 0007), option A chosen; implementation next. Line numbers refer to the baseline snapshot `384edbf`.
+Status (2026-12-10): implemented in patch 0009 (`ghost.outer_fit_patterns`, default 1), option A. Line numbers in sections 1–2 refer to the baseline snapshot `384edbf`.
 
 ## 1. What the outer-layer fits are
 
@@ -36,11 +36,11 @@ A "geometry" lasts from one interface move to the next: 2 per time step (one per
 | **Later passes, every cell** | gather the 3N velocities, 9N multiply-adds | same | same |
 | **Layer order and exchanges** | layer by layer, exchange between layers | same | same |
 | **Bitwise against** | — | np > 1: the existing baselines; np = 1: a new baseline with `ghost.outer_fit_distribute = 1`, which makes the first pass use the weights as np > 1 already does | every existing baseline, np = 1 included |
-| **Memory** | 84N bytes per cell (about 12 KB at N ≈ 150), for every layer cell | 9N doubles per pattern, about 4 bytes per cell | about 5 times A's dictionary |
+| **Memory** | 84N bytes per cell (about 12 KB at N ≈ 150), for every layer cell | 84N bytes per pattern (weights and offsets); per cell one cache entry pointing to its pattern (about 64 bytes) | about 5 times A's dictionary |
 
 **Why it is bitwise.** Two cells with the same pattern give the solver exactly the same input numbers: the same offsets in the same order, the same row weights (1), the same matrix. They therefore produce the same weights, operation by operation. Applying weights to data is the operation every np > 1 run already uses in every pass, and every run uses it in later passes. A cell that reuses a pattern's weights gets exactly the value it would have got from its own freshly computed weights.
 
-**What makes the offsets exact.** An offset is (x_neighbour − x_cell) / dx, with x = prob_lo + dx·(i + ½). It is an exact small integer when dx is a power of two and prob_lo is a multiple of dx/2: true for Bubble-Drop (512³: dx = 1/32, and 1/64 on the fine level; 64³: 1/4 and 1/8) and Bubble-wall (dx = 1 on the base level, halved per level). The implementation will check this per level and fall back to today's path where it does not hold.
+**What makes the offsets exact.** An offset is (x_neighbour − x_cell) / dx, with x = prob_lo + dx·(i + ½). It is an exact small integer when dx is a power of two and prob_lo is a multiple of dx/2: true for Bubble-Drop (512³: dx = 1/32, and 1/64 on the fine level; 64³: 1/4 and 1/8) and Bubble-wall (dx = 1 on the base level, halved per level). The implementation checks this per level (`incFSI::outerFitOffsetsExact`) and falls back to the old path where it does not hold.
 
 ## 3. Expected gain
 
@@ -48,8 +48,24 @@ From the counting mode (patch 0007), local 48³ run, np = 1, first 5 geometries:
 
 What remains per cell in the first pass is the pattern test (342 mask reads) and one weighted sum. The first pass of the outer layers was 49.6 % of the single-rank run (435 s at 117 µs per fit).
 
-## 4. Open design points (for the implementation patch)
+## 4. Implementation (patch 0009)
 
-- **np > 1.** Today the distribution (`distributeOuterFitWeights`) spreads the full fits of a new geometry over all ranks, and with `outer_fit_remote = 1` the helpers keep the weights and evaluate them. With a dictionary, only new patterns need fits, so the distribution and remote evaluation may no longer be worth their communication. Both evaluation paths are documented as exact (`outer_fit_remote` 0 and 1 give the same values), so keeping or dropping them stays bitwise. This will be decided from the measured counts.
-- **Dictionary size.** It grows with new patterns over a run. Counts from longer runs will show whether it needs a cap; a cap would only cost speed, never change values.
-- **The counting mode stays** as a diagnostic.
+- **Switch:** `ghost.outer_fit_patterns` (default 1). It takes effect only with the A4 cache on (`ghost.outer_fit_cache = 1`, third order) and only on levels where `incFSI::outerFitOffsetsExact` holds. Elsewhere, and with 0, the code takes exactly the path it took before.
+- **New geometry** (`incFSI::assignOuterFitPatterns`, called where the A4 cache starts a new geometry): for every layer cell, the pattern bits are built from the masks with the rule of `setOuterLayerData`, in the bit order `distributeOuterFitWeights` uses, and looked up in `outer_fit_patterns_`. That map is per rank, keyed by the pattern bits, and kept for the whole run. A new pattern gets its weights the way a helper rank of the distribution computes them: a label box with the pattern, zero velocities, `setOuterLayerData` + `fillOuterLayerVelocityWithWeights`. Its offsets are stored next to the weights. The cell's cache entry then points to the pattern.
+- **Every pass** applies the weights with `ghostVelocity::applyCachedFitOffsets`: the same products, summed in the same order, as `applyCachedFit` and the remote evaluation. Same-layer cells are never in each other's stencils, so evaluating a layer cell by cell on the owner gives the same values as the remote path, which reads all of a layer's inputs first.
+- **np > 1:** the distribution and the remote evaluation are skipped when patterns are on. Each rank computes the fits of its own new patterns: all of them in the first geometry, then a few per geometry. No communication is added.
+- **Dictionary size:** not capped; the counting mode reports it (`its dictionary` in the log line).
+
+## 5. Local checks (patch 0009)
+
+32³ variant of `drop-small` (blocking factor 16, max grid size 16; dx = 1/2 and 1/4, so offsets exact), 4 steps with a regrid at step 4, against the 0008 build:
+
+| run | checkpoints | `Data.dat` | per step: 0008 → 0009 | total |
+|---|---|---|---|---|
+| np = 1, option A inputs | identical | identical | 22.4 s → 10.3 s | 101 s → 49 s |
+| np = 2, default inputs | identical | identical | 12.8 s → 6.1 s | 57 s → 28 s |
+
+- **Patterns at 32³:** 54,296 layer cells in the first geometry with 20,724 distinct patterns. Over 9 geometries (4 steps plus the start): 20,780 fits in all, against 488,000 without the dictionary.
+- **Peak memory** (np = 1): 2.56 GB → 2.07 GB.
+- **Fallback:** at 48³ (dx = 1/3, offsets not exact) the guard keeps the old path, and the results are identical to 0008.
+- **The counting mode** on or off gives identical results.
