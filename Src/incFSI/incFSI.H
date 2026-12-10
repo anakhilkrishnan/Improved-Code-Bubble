@@ -459,8 +459,11 @@ private:
 
 	//! Error check with Rayleigh-Plasset
 	bool ErrorCheck = false;
-	amrex::Real PB_0, PB, R_o0, R_i0, p_inf, R_i, R_o;
-	amrex::Real P_Max_Error, P_L2_Error, U_Max_Error, U_L2_Error, V_Max_Error, V_L2_Error, W_Max_Error, W_L2_Error;
+	//! B9: the values written to Data.dat start at zero. Data.dat is written before ErrorFile computes them, so the
+	//! first row printed uninitialized memory; it now prints zeros (later rows still show the previous step's values)
+	amrex::Real PB_0, PB = 0.0, R_o0, R_i0, p_inf, R_i = 0.0, R_o = 0.0;
+	amrex::Real P_Max_Error = 0.0, P_L2_Error = 0.0, U_Max_Error = 0.0, U_L2_Error = 0.0,
+	            V_Max_Error = 0.0, V_L2_Error = 0.0, W_Max_Error = 0.0, W_L2_Error = 0.0;
 
 	//! time varying pressure condition on drop
 	//! default values zeros => const pressure

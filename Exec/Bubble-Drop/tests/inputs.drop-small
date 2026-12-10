@@ -231,5 +231,8 @@ bubble.use_spherical_harmonics = true
 
 
 # ---- test-only settings ----
+# Option A for R1-1 (2026-12-10): with one rank, the first pass after an interface move also applies the
+# outer-fit weights, as runs with more than one rank already do by default. No effect at np > 1.
+ghost.outer_fit_distribute = 1
 lb.memory_order = 0
 tiny_profiler.output_file = profile.txt

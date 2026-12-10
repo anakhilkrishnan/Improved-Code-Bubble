@@ -116,3 +116,20 @@ Each entry gives:
   - **Records of the baseline results.** Both baselines are bitwise repeatable in their solution data. The np = 96 level-set files differed only in the order of the FABs, and `Data.dat` of the np = 1 pair differs only in the ErrorCheck columns of the first row (bug B9).
 - **Effect on results:** bitwise identical (no arithmetic changed; the counting mode reads masks only).
 - **Checked by:** Claude, with a local build (GCC 13.3, OpenMPI 4.1.6, AMReX 24.11 with TinyProfiler, hypre 2.32.0, Eigen 3.4.0, Boost 1.83, Algoim). Both the baseline (`0006`) and this patch compile. `drop-small` needs more memory than the 6.3 GB available here, so a 48³ variant was run (blocking factor 16, 2 steps, np = 1) three times: baseline, this patch, and this patch with counting on. Both checkpoints were byte-identical in all three runs. `Data.dat` differed only in the ErrorCheck columns of the first row (B9). Counts at 48³: 125,056 outer-layer cells per geometry with 28,040 distinct patterns; geometries 2–4 brought no new pattern, geometry 5 brought 520. The reference check is your `drop-small` runs (np = 1 and 8) and `drop-medium` (np = 96) against the baselines.
+
+## 0008: ErrorCheck values start at zero (B9); option A for np = 1; design note for R1-1 (2026-12-10)
+
+- **Patch:** `0008-B9-zero-start-option-A-inputs-R1-1-design-note.patch`
+- **Item:** bug B9; R1-1 (decision and design); Setup (np = 8 baseline recorded)
+- **Files:** `Src/incFSI/incFSI.H`, `Exec/Bubble-Drop/tests/inputs.drop-small`, new `docs/r1-1-outer-fit-pattern-reuse.md`, `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **B9.** The ErrorCheck values written to `Data.dat` (columns 36–46: `PB`, `R_i`, `R_o` and the max and L2 errors of P, U, V, W) are now initialized to zero where they are declared. `Data.dat` is written before `ErrorFile` computes them, so the first row printed uninitialized memory, which differed from run to run. It now prints zeros. Every later row still shows the previous step's values, as you chose. `ErrorFile` assigns these members before it reads them, so nothing else changes.
+  - **Option A for np = 1.** `tests/inputs.drop-small` sets `ghost.outer_fit_distribute = 1`. With one rank, the first pass after each interface move then applies the outer-fit weights, as runs with more than one rank already do by default. This lets R1-1's pattern reuse be bitwise identical at np = 1 too. The setting has no effect at np > 1. The np = 1 results change at round-off level, so np = 1 needs a new baseline pair, made with this patch.
+  - **`docs/r1-1-outer-fit-pattern-reuse.md`** explains what the outer-layer fits are, what today's cache stores and recomputes, what options A and B would store and recompute, why reuse by pattern is bitwise, and what is still open for the implementation.
+  - **np = 8 baseline recorded:** 177 s per run; data identical; `Data.dat` differed only in the B9 columns.
+- **Effect on results:** the solution is unchanged at any rank count with the same inputs. `Data.dat` changes in columns 36–46 of the first row (zeros instead of uninitialized memory). At np = 1, the new input changes results at round-off level, by design.
+- **Checked by:** Claude, local 48³ variant (blocking factor 16), 2 steps, np = 1.
+  - **This patch against 0007, default inputs:** checkpoints byte-identical; `Data.dat` differs only in the first row, columns 36–46, which now hold zeros.
+  - **Option A, two runs:** checkpoints and `Data.dat` fully identical (with B9 fixed, `compare_runs.sh` now exits with 0).
+  - **Option A against the default, last checkpoint:** largest difference 4.4e-16 in absolute terms (about 1e-12 relative for velocities near 1e-4), as expected from round-off.
+  - **Per-step time:** option A 41 s against 47 s for the default first pass, in the same session here. Timing on this machine varies by about 10 % between sessions.

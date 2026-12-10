@@ -14,7 +14,7 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 - [x] ~~Change record and progress list~~ (0005)
 - [x] ~~Baseline runs of `drop-small` at np = 1, twice: checkpoints identical~~ (2026-12-09, Threadripper)
 - [x] ~~Baseline runs of `drop-medium` at np = 96, twice~~ (2026-12-09, cluster debug partition)
-- [ ] Baseline runs of `drop-small` at np = 8, twice (Threadripper)
+- [x] ~~Baseline runs of `drop-small` at np = 8, twice (Threadripper)~~: 177 s each (877 s at np = 1, so 4.95× on 8 ranks); data identical, `Data.dat` differs only in the B9 columns (2026-12-10)
 - [x] ~~Compare by data, not by file bytes; list the `Data.dat` columns that differ~~ (0006, `tests/chk_diff.py`)
 - [x] ~~Explain why the level-0 level-set files differ between the two np = 96 runs~~: the data are identical; only the order of the FABs in the shared data files differs (`chk_diff.py`, 2026-12-09)
 - [x] ~~Explain why `Data.dat` differs between the two np = 1 runs~~: columns 36–46 of the first row print uninitialized memory (bug B9)
@@ -29,7 +29,8 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 
 - [ ] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed (49.6 %).
   - [x] ~~Counting mode `ghost.outer_fit_pattern_stats = 1`~~ (0007). Local 48³ run, 2 steps: 125,056 outer-layer cells per geometry with only 28,040 distinct patterns (22 %); the next three geometries brought no new pattern, the fourth 520 (0.4 %).
-  - [ ] Your decision: how np = 1 stays bitwise (option A: np = 1 applies weights in the first pass like np > 1, with a new np = 1 baseline; option B: store each pattern's factorization and replay the direct solve).
+  - [x] ~~Your decision: how np = 1 stays bitwise~~: option A (2026-12-10). With one rank the first pass also applies the weights (`ghost.outer_fit_distribute = 1`, now in `tests/inputs.drop-small`, 0008). Design note: `docs/r1-1-outer-fit-pattern-reuse.md`.
+  - [ ] New np = 1 baseline pair with the option A inputs
   - [ ] Implement, with a guard that enables it only where the stencil offsets are exact (grid spacing a power of two; true for all current cases).
 - [ ] **R1-3** Cut-cell fit passes (17 %, of which 6.5 % computing cache weights): skip the per-pass geometry recompute, `pow(x, 0)`, Eigen temporaries; move `BL_PROFILE` scopes out of per-cell functions
 - [ ] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 %)
@@ -72,7 +73,7 @@ Numbers as in the Round 0 study. Each needs your decision. Some fixes would chan
 - [ ] **B6** README and makefile disagree on versions (AMReX 24.05 vs 24.11, hypre 2.30 vs 2.32.0)
 - [ ] **B7** `last_plt` and `last_chk` are never initialized (`incFSI.H:267`) but are read after the loop
 - [ ] **B8** `lb.verbose = 1` prints nothing unless `lb.weighted = 1` (`incFSI_AMR.cpp:400`); fix the README or the code
-- [ ] **B9** The ErrorCheck columns of `Data.dat` (36–46: PB, R_i, R_o and the max and L2 errors of P, U, V, W) are written before `ErrorFile` computes them (`incFSI.cpp:283–290`). The first row therefore prints uninitialized memory (`incFSI.H:459–460`), which differs from run to run, and every later row shows the previous step's values. Output only: the solution is not affected. Fix options: initialize the members, or call `ErrorFile` before `WriteDataFile` (changes those columns in every row).
+- [x] ~~**B9** The ErrorCheck columns of `Data.dat` (36–46) printed uninitialized memory in the first row~~: they now start at zero (0008, your choice, 2026-12-10). The columns are still written before `ErrorFile` computes them, so each row shows the previous step's values; that stays as it is.
 
 ## Documentation
 
