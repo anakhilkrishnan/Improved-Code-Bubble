@@ -49,6 +49,41 @@ make -j 16 AMREX_HOME=/scratch/mecpra/softwares/amrex/24.11/build3d-tp
 
 **Use this one build for every baseline and every patched run from now on.** A different AMReX build can change the last bits of results by itself.
 
+### 1b. Optional: an AMReX that also reports memory
+
+AMReX's memory profiler is a second library setting, `MEM_PROFILE = TRUE`. It has no `./configure` option, so it is added to the saved settings by hand. Build it as a third install next to `build3d-tp`, starting from the `build3d-tp` settings:
+
+```bash
+module load gnu8/8.3.0 openmpi/4.0.5
+cd <amrex-24.11 source folder>
+head -1 GNUmakefile                  # expect: AMREX_INSTALL_DIR = .../build3d-tp
+grep -n PROFILE GNUmakefile          # expect: TINY_PROFILE = TRUE, and no MEM_PROFILE line yet
+cp GNUmakefile GNUmakefile.build3d-tp
+sed -i -e 's|^AMREX_INSTALL_DIR = .*|AMREX_INSTALL_DIR = /scratch/mecpra/softwares/amrex/24.11/build3d-tpmp|' \
+       -e '/^TINY_PROFILE = /a MEM_PROFILE = TRUE' GNUmakefile
+grep -n PROFILE GNUmakefile          # expect: TINY_PROFILE = TRUE, then MEM_PROFILE = TRUE
+make -j 16
+make install
+grep -c AMREX_MEM_PROFILING /scratch/mecpra/softwares/amrex/24.11/build3d-tpmp/include/AMReX_Config.H   # expect 2
+```
+
+The objects go to `tmp_build_dir/o/3d.gnu.TPROF.MPROF...`, so the other two installs are not touched. Rebuild the solver against it, cleaning first. Switching back to `build3d-tp` later needs `make deepclean` again, because the solver's dependency files do not track AMReX's headers.
+
+```bash
+cd Exec/Bubble-Drop
+make deepclean
+make -j 16 AMREX_HOME=/scratch/mecpra/softwares/amrex/24.11/build3d-tpmp
+```
+
+**What the run writes.** With this build the solver calls AMReX's memory report once after the initialisation and then after every step (`prof.mem_report_int`, default 1; 0 switches it off; the input is ignored with the other builds). Each report is appended to `memlog` in the run folder. It holds, each as `min ... max` over the ranks:
+- the memory AMReX tracks, by category, now and its high-water mark so far: `Fab` (the data of all MultiFabs and FABs), communication caches, `BoxArray`, …;
+- the process memory from `/proc`: `VmRSS` (resident now), `VmHWM` (resident peak so far), `VmSize`, `VmPeak`;
+- the node's total and free memory.
+
+`VmRSS` counts everything the process holds: the fit caches, the outer-fit pattern dictionary, Eigen, hypre and MPI buffers, which AMReX's own categories do not see. `VmRSS` minus `Fab` is therefore roughly the memory outside AMReX's arrays. `tests/memlog_to_csv.py runs/<run>/memlog runs/<run>/memlog.csv` turns the log into one row per report, with all values in MiB, ready to plot against `Iter`.
+
+**Results stay bitwise identical** (checked on Claude's build at 32³, np = 1 and 2, against 0009). The report costs a fraction of a second per step.
+
 ## 2. Run
 
 From `Exec/Bubble-Drop`:

@@ -19,7 +19,7 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 - [x] ~~Compare by data, not by file bytes; list the `Data.dat` columns that differ~~ (0006, `tests/chk_diff.py`)
 - [x] ~~Explain why the level-0 level-set files differ between the two np = 96 runs~~: the data are identical; only the order of the FABs in the shared data files differs (`chk_diff.py`, 2026-12-09)
 - [x] ~~Explain why `Data.dat` differs between the two np = 1 runs~~: columns 36–46 of the first row print uninitialized memory (bug B9)
-- [ ] Two timing states on the Threadripper: the same np = 1 run took 877 s (baseline pair) and 469 s (re-check), and the 0009 run ran its unchanged phases 10–20 % slower than the 877 s run. Likely cause, to confirm with you: OpenMPI pins every run of 1 or 2 ranks to core 0, and separate `mpirun` calls do not know about each other, so two such runs at the same time share one core (checked on Claude's build: two simultaneous `mpirun -np 1` both report core 0). For timing runs: one at a time, or `MPIRUN="mpirun --bind-to none --report-bindings" tests/run_test.sh …`. Until then, compare phases within one profile, not totals across days.
+- [x] ~~Two timing states on the Threadripper~~ (877 s and 469 s for the same np = 1 run): other jobs run on the Threadripper on and off (you, 2026-12-11), so its timings are indicative only. Compare phases within one profile, not totals across runs. OpenMPI pins runs of 1 or 2 ranks to core 0, which makes a shared machine worse; `MPIRUN="mpirun --bind-to none --report-bindings" tests/run_test.sh …` lets Linux choose a free core.
 - [ ] Cluster copy pulled from your GitHub repository, so `run_info.txt` records the commit there too (your plan, 2026-12-09)
 - [x] ~~Review the baseline profiles, and fix the order of Round 1 from them~~ (0006, `docs/baseline-profiles.md`)
 - [ ] Optional: a multi-level test case (Bubble-wall, 3–4 levels) before patches touch multi-level code
@@ -46,7 +46,8 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R1-5** Cache the coarse/fine mask per level, rebuilt only at regrid (`makeFineMask`) (< 0.1 % at test size)
 - [ ] Hygiene: apply the conventions C1–C18 in every function a Round 1 patch touches
 - [ ] **R1-10** (parked) Spherical-harmonic modal analysis: 2.4 % on one rank, about 35 % of the wall time at np = 96, 22 % at np = 8 after R1-1. Your decisions: its output must stay bitwise identical; how often it should run is open, and it is set aside for now because it is post-processing. A profiler region for it is harmless and goes in with the next solver patch.
-- [ ] Optional, proposed 2026-12-11, your call: a per-rank memory log over time. Each step, every rank writes its resident memory, its peak so far and its AMReX FAB bytes to a CSV, with a plot script. TinyProfiler's memory table sees only AMReX allocations (not the fit caches, the pattern dictionary, Eigen or hypre) and only at the end of the run.
+- [x] ~~Memory report per step, min and max over the ranks~~ (0011, AMReX's `MemProfiler`; needs the AMReX install `build3d-tpmp`, `tests/README.md` section 1b)
+- [ ] Later (your call, 2026-12-11): detailed memory profiling, per rank and per allocation site
 - [ ] Re-check the order with one production-size profile (the test cases refine the whole domain; production refines a shell)
 
 ## Round 2: MPI

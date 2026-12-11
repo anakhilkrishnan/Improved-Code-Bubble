@@ -171,3 +171,20 @@ Each entry gives:
 - **What and why:** your np = 1 and np = 8 checks of 0009 and the two profiles, written into the R1-1 design note (new section 6) and the 0009 entry above. `PROGRESS.md` gets the new shares for R1-3 and R1-10, an open item for the two timing states seen on the Threadripper, and the proposed memory log.
 - **Effect on results:** none (no solver code touched).
 - **Checked by:** Claude, `git am` on a fresh clone.
+
+## 0011: Memory report per step with AMReX's memory profiler (2026-12-11)
+
+- **Patch:** `0011-memory-report-per-step.patch`
+- **Item:** memory log (your choice, 2026-12-11: AMReX's own memory profiler, min and max over the ranks; detailed per-rank profiling later)
+- **Files:** `Src/incFSI/incFSI.cpp`, `Exec/Bubble-Drop/tests/memlog_to_csv.py` (new), `Exec/Bubble-Drop/tests/README.md`, `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **AMReX built with `MEM_PROFILE = TRUE`** (a library setting, like `TINY_PROFILE`; it defines `AMREX_MEM_PROFILING` in `AMReX_Config.H`) has a memory profiler, `amrex::MemProfiler`. On its own, AMReX calls its report only once, at the end of the run.
+  - **`incFSI::Program()`** now calls the report after the initialisation and then every `prof.mem_report_int` steps (default 1; 0 switches it off), after the step timer so the step time does not include it. Each report appends a table to `memlog` in the run folder: the memory AMReX tracks, by category (now and high-water mark), the process memory from `/proc` (`VmRSS`, `VmHWM`, `VmSize`, `VmPeak`) and the node's memory, each as `min ... max` over the ranks. The call has its own profiler region, `incFSI::memReport()`.
+  - **With an AMReX built without `MEM_PROFILE`** the new code does nothing; if `prof.mem_report_int` is set it prints one line saying the input is ignored.
+  - **`tests/memlog_to_csv.py`** turns `memlog` into a CSV, one row per report, values in MiB.
+  - **`tests/README.md`**, new section 1b: how to build the third AMReX install `build3d-tpmp` (the `build3d-tp` settings plus one line), rebuild the solver against it, and read the log.
+- **Effect on results:** bitwise identical; no arithmetic is touched, with either AMReX build.
+- **Checked by:** Claude, local build. AMReX 24.11 rebuilt with the same settings as the local profiling build plus `MEM_PROFILE = TRUE`; solver built against it.
+  - **32³ variant, 4 steps with a regrid, np = 1 (option A inputs) and np = 2:** checkpoints and `Data.dat` identical to the 0009 runs. The same check with the normal profiling build: identical.
+  - **The log** has 6 reports (initialisation, 4 steps, final), and `memlog_to_csv.py` reads them all. The reports cost 0.35 s in total at np = 2.
+  - **First readings at 32³, np = 1:** `VmRSS` 1,803 MiB after the initialisation and 2,018 MiB from step 2 on, flat afterwards; AMReX's `Fab` memory is 289 MiB of it. At np = 2: 1,031 MiB per rank, `Fab` 144 MiB, both ranks equal. So most of the memory is outside AMReX's arrays, in the fit caches and the libraries.

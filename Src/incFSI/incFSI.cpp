@@ -1,6 +1,55 @@
 #include "incFSI.H"
 #include <AMReX_ParmParse.H>
 #include <AMReX_MultiFabUtil.H>
+#ifdef AMREX_MEM_PROFILING
+#include <AMReX_MemProfiler.H>
+#endif
+
+#include <iomanip>
+#include <sstream>
+#include <string>
+
+namespace
+{
+//! Memory report (profiling aid, no effect on results). Active only when AMReX was built with
+//! MEM_PROFILE = TRUE, which defines AMREX_MEM_PROFILING in AMReX_Config.H. Then, after the
+//! initialisation and every prof.mem_report_int steps (default 1; 0 switches it off), AMReX's
+//! MemProfiler appends one table to the file "memlog" in the run directory (the input
+//! amrex.memory_log changes the name): the memory AMReX tracks, by category, and the process
+//! memory from /proc (VmPeak, VmSize, VmHWM, VmRSS), each as [min ... max] over the ranks.
+//! The report is a collective call: every rank reaches it at the same step.
+int memReportInterval()
+{
+    static bool read = false;
+    static int interval = 1;
+    if (!read) {
+        read = true;
+        amrex::ParmParse pp("prof");
+        const bool given = pp.query("mem_report_int", interval);
+#ifndef AMREX_MEM_PROFILING
+        if (given && interval > 0) {
+            amrex::Print() << "prof.mem_report_int ignored: AMReX was built without MEM_PROFILE = TRUE\n";
+        }
+        interval = 0;
+#else
+        amrex::ignore_unused(given);
+#endif
+    }
+    return interval;
+}
+
+void memReport(const char* what, int iter, amrex::Real time)
+{
+#ifdef AMREX_MEM_PROFILING
+    BL_PROFILE("incFSI::memReport()");
+    std::ostringstream label;
+    label << "[" << what << " Iter = " << iter << ", Time = " << std::setprecision(10) << time << "]";
+    amrex::MemProfiler::report(label.str());
+#else
+    amrex::ignore_unused(what, iter, time);
+#endif
+}
+}
 
 namespace mycode
 {
@@ -247,6 +296,11 @@ incFSI::~incFSI()
 void incFSI::Program()
 {
     BL_PROFILE("incFSI::Program()");
+    const int mem_report_int = memReportInterval();
+    if (mem_report_int > 0)
+    {
+        memReport("INIT", Iter, Time);
+    }
     do
     {
         amrex::Real start_time = amrex::second();
@@ -345,6 +399,12 @@ void incFSI::Program()
             //! rank 0 waits here for the slowest rank of the step (profiler region only)
             BL_PROFILE("incFSI::Program()_step_time_reduce");
             amrex::ParallelDescriptor::ReduceRealMax(stop_time, IOProc);
+        }
+
+        //! after the step timer, so the report does not count in the step time
+        if (mem_report_int > 0 && Iter % mem_report_int == 0)
+        {
+            memReport("STEP", Iter, Time);
         }
 
         if (WriteLogNow)
