@@ -67,7 +67,7 @@ make install
 grep -c AMREX_MEM_PROFILING /scratch/mecpra/softwares/amrex/24.11/build3d-tpmp/include/AMReX_Config.H   # expect 2
 ```
 
-The objects go to `tmp_build_dir/o/3d.gnu.TPROF.MPROF...`, so the other two installs are not touched. Rebuild the solver against it, cleaning first. Switching back to `build3d-tp` later needs `make deepclean` again, because the solver's dependency files do not track AMReX's headers.
+The objects go to `tmp_build_dir/o/3d.gnu.TPROF.MPROF...`, so the other two installs are not touched. Rebuild the solver against it, cleaning first. Switching back to `build3d-tp` later needs `make deepclean` again: the solver's dependency files list the headers of the AMReX install they were made with, so a switch to another install does not trigger a rebuild by itself.
 
 ```bash
 cd Exec/Bubble-Drop
@@ -128,6 +128,8 @@ How the comparison works:
 For each run: `profile.txt` and `run_info.txt`. Also the output of the two local compare commands and the cluster's `runs/medium-np96-compare.txt`. If a run fails or a compare says `DIFFERENT`, add the last 50 lines of that run's `stdout.txt` and `log`.
 
 ## Notes
+
+- **Profiler regions inside the per-cell fit functions are off by default** (since 0012): they cost about 1 µs per call, millions of times per run. The profiles show the regions around whole passes. For a breakdown inside the fits, build with `make ... CXXFLAGS="-O3 -std=c++17 -g -Wall -DFMM_ORDER=3 -DINCFSI_PROFILE_CELLS=1"` (results are the same either way; times are about 8 % longer).
 
 - **Time estimates are unmeasured.** Watch `Iteration Run time` in `log` during the first steps, and stop if the small case at np = 1 looks far slower than about 2 min/step.
 - **Coarser grids take larger time steps.** After the first step, `ComputeDt` sets the step from `cfl_adv` and `cfl_diff`; the `dt` input only sets the first step. If a run goes unstable early, tell me before changing anything.

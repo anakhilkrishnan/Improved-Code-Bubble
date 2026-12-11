@@ -53,6 +53,11 @@ public:
 	// Wd: p x nc, Wb: m x nc (closed form as getWts, for nc columns at once)
 	void coeffWeightsAll(int nc, Eigen::MatrixXd &Wd, Eigen::MatrixXd &Wb) const;
 
+	// R1-3: the same weights without the copy of Wb: V (mp x nc) receives Q [G - Qbar K; 0], whose first m
+	// rows are Wb; Wd is computed only if a matrix is given (the velocity fits do not use it)
+	void coeffWeights(int nc, Eigen::MatrixXd *Wd, Eigen::MatrixXd &V) const;
+	int m() const { return static_cast<int>(m_); }
+
 	/************************************************************************/
 
 // private members

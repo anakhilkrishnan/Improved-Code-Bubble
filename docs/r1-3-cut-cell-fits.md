@@ -1,0 +1,83 @@
+# R1-3: cut-cell fit passes
+
+Status (2026-12-11): part a (bitwise identical) implemented in patch 0012 and checked locally; part b (a different cache, results equal to `ghost.cut_fit_cache = 0`) waits for your decision (section 5).
+
+## 1. What the cut-cell fits are
+
+A cut cell is a cell next to the interface whose ghost values are filled by a fit that also uses the interface itself. Each cut cell has two fits per pass:
+
+- **Velocity** (`ghostVelocity::shearFree_Vel_Third_Order`): a divergence-free quadratic velocity field (26 unknowns, as for the outer layers) fitted by least squares to the N fluid cells of its 7 × 7 × 7 box, under 2 constraints per interface intercept (shear-free condition, `p` = 2 × intercepts rows). The u and v blocks are first reduced with a QR factorization of the N × 10 Vandermonde matrix V (`reduceSharedVandermondeUV`), then the constrained problem is solved with a QR factorization of the reduced (2k + N + p) × 26 matrix (`constraintLeastSquares`). The outputs are the ghost velocity and, per intercept, the tangential components and the normal stress.
+- **Pressure** (`ghostPressure::CLS`): a quadratic pressure (10 unknowns) fitted to the N fluid cells under the Dirichlet interface values. Besides the ghost value it gives the interpolation weights that enter the Poisson matrix (`getWts`).
+
+**Passes.** After each interface move the first pass assembles each fit, factors it, solves it directly for this pass, and also computes the weights of the solution on the data (the A6 cache for velocity, A5 for pressure, `ghost.cut_fit_cache = 1`). The later passes of the same geometry (prediction, post-correction, RK stage 2, pressure) apply the stored weights. At np > 1 the first-pass weights are computed by all ranks in balanced shares (`distributeCutFitWeights`) and the later passes are evaluated where the weights are kept (`remoteEvalCutFits`).
+
+## 2. Where the time went
+
+Single-rank profile after R1-1 (`drop-small`, 0009, 496 s; section 6 of the R1-1 note):
+
+| per cut cell and interface move (39,310 cells per move) | time |
+|---|---|
+| velocity fit, first pass (`fillGhostVelocity`, inclusive) | 285 µs |
+| — computing the cache weights (`coeffWeightsAll`) | 106 µs (shared with pressure, mostly velocity) |
+| — QR factorizations (`constraintLeastSquares::factor`) | 79 µs (shared with pressure) |
+| — everything else inside `shearFree_Vel_Third_Order` | 104 µs |
+| pressure fit, first pass (`FillInGhostCLS` in `MoveInterface`) | 50 µs |
+
+A local breakdown with extra timers (32³ variant, 2 steps, np = 1, 57,048 first-pass velocity fits) showed:
+
+| part of the first-pass velocity fit | local time per fit |
+|---|---|
+| mapping the reduced weights back to the stencil data (two applications of Q_V to N × 26 blocks) | 46 µs |
+| applying Q of the constrained QR to the weight matrix (inside `coeffWeightsAll`) | ~30 µs |
+| QR of the constrained matrix | ~23 µs |
+| structure check of the u/v blocks before the reduction | 4 µs |
+| copies (the weights, the QR of V) | ~5 µs |
+| **TinyProfiler itself**: regions inside the per-cell functions, about 1 µs per region call | **~8 % of the whole run** |
+
+The last line was the surprise: the per-cell functions are called millions of times (20 million region calls in the 496 s run), and every TinyProfiler region costs about a microsecond. A run built without those regions took 23.75 s instead of 25.7 s, with identical results.
+
+## 3. Part a: what patch 0012 changes (bitwise identical)
+
+1. **Per-cell profiler regions are off by default.** The regions in `ghostVelocity`, `ghostPressure`, `constraintLeastSquares` and `leastSquares` now use `INCFSI_CELL_PROFILE` (`Src/Header/ProfileCells.H`), which is empty unless `INCFSI_PROFILE_CELLS` is 1. The regions around whole passes stay, so profiles still show `FillInVelocityComponents()_cutcells`, `FillInGhostCLS()`, `FIVC_layer_work`, the distribution and so on, but no longer `shearFree_Vel_Third_Order`, `factor`, `coeffWeightsAll` and the other per-cell rows. For an analysis build: `make ... CXXFLAGS="-O3 -std=c++17 -g -Wall -DFMM_ORDER=3 -DINCFSI_PROFILE_CELLS=1"`.
+2. **Row weights without `pow`.** The least-squares row weight is `1 / pow(d² + 1, exp_)` with the constant `exp_ = 0`. `pow(x, 0)` is exactly 1 for every x, so the weight is exactly 1. The code now sets 1 when `exp_` is 0 and skips the distance (a square root) and the `pow` call, in the velocity and pressure fits.
+3. **The u/v reduction** (`lsqReduce.H`) gets two options, used by the cut-cell velocity fit: it skips its structure check (the assembly writes exactly that structure on a zeroed matrix; debug builds still check it), and it factors V directly into the caller's QR object instead of copying the QR afterwards.
+4. **The velocity cache weights.** `constraintLeastSquares::coeffWeights` computes the weights as `coeffWeightsAll` did, but skips the constraint part `Wd` (the velocity fit never used it) and leaves the result in its working matrix instead of copying it out. Q_V is then applied to the u and v blocks in place inside the stored weights, instead of in two separate N × 26 matrices that were copied in afterwards.
+5. **The pressure cache weights** are copied once instead of twice.
+
+**Why the results are the same bit for bit.**
+- Items 1 and 2 change no arithmetic: profiler regions do not touch data, and a weight that was computed as exactly 1.0 is now set to 1.0.
+- Items 3–5 do the same floating-point operations on the same numbers, in the same order; only copies, unused results and checks are dropped, and some results are written to a different place. The Eigen kernels involved there (matrix-vector products and rank-1 updates in the Householder steps, element-wise assignments) compute each entry the same way whatever the memory layout or alignment of the data. Eigen's reductions (dot products, norms, sums inside the triangular solves and the QR) can depend on the alignment of the data they read; none of the changes moves such data: the QR factorizations are still computed on fresh contiguous copies, and `R`, `Rbar`, `Q2T` are untouched.
+- One caveat for later: this argument was checked against Eigen 3.4 with SSE2 vector instructions, which is what a build without `-march` uses (yours, today). An AVX build (`-march=native` or similar) uses wider kernels with extra half-width steps, and would need its own check.
+
+## 4. Local checks (patch 0012)
+
+Against the 0011 build (normal profiling AMReX), on the 32³ variant (4 steps with a regrid) and the 48³ variant (2 steps):
+
+| run | checkpoints and `Data.dat` | total time: 0011 → 0012 | cut-cell velocity fits | cut-cell pressure fits |
+|---|---|---|---|---|
+| 32³, np = 1, option A inputs | identical | 42.7 → 38.0 s (−11 %) | 19.1 → 16.0 s (−17 %) | 4.83 → 3.16 s (−35 %) |
+| 32³, np = 2, default inputs | identical | 26.7 → 23.8 s (−11 %) | distributed weights 10.1 → 8.8 s (−13 %) | 1.77 → 1.03 s (−42 %) |
+| 32³, np = 1, `ghost.cut_fit_cache = 0`, 2 steps | identical | 26 → 22 s | | |
+| 48³, np = 1, option A inputs, 2 steps | identical (against 0009) | 116 → 97 s | | |
+
+The times were measured back to back on Claude's machine (nothing else running); the 48³ pair was not.
+
+## 5. Part b, for your decision: cache the factorizations instead of the weights
+
+**What is left after part a.** The first-pass velocity fit is now almost entirely arithmetic in the Householder steps: the two QR factorizations, the solve, and computing the weights. Computing the weights is about half of it: about 86 µs of the local first-pass fit, mostly the two applications of Q_V and the application of Q to the weight matrix. Under the bitwise rule these steps cannot be made cheaper: they are the arithmetic that produces the stored numbers.
+
+**A measurement that matters.** With `ghost.cut_fit_cache = 0` (no weights; every pass refits directly), the 32³ run takes the same time as with the cache: 26 s and 26 s with 0011, 22 s and 23 s with 0012. A geometry has on average only 2.5 later passes, and computing the weights costs about as much as 2.5 direct refits.
+
+**The option.** Keep, per cut cell, the factorizations of the first pass (the QR of V, the QR of the reduced matrix and the small constraint factors) instead of the weights. Every later pass then builds the right-hand side from the current velocities and repeats only the solve with the stored factors: no assembly, no new QR, no weights.
+- **First pass:** the cost of today's first pass without the weights, about half.
+- **Later passes:** a solve with stored factors, about 10–12 µs locally against 9 µs for today's weighted sum.
+- **Expected effect (my estimate):** roughly −50 % of the cut-cell velocity time at np = 1, about −20 % of the whole single-rank run at `drop-small` size. Memory goes down too: the stored factors take about half the space of the weights.
+- **Results:** the solve with stored factors does exactly what `ghost.cut_fit_cache = 0` does on every pass (same matrix, same factorization, same solve). So the results would be bitwise identical to today's code run with `ghost.cut_fit_cache = 0`, **not** to today's default. The difference between the two is round-off (the code's own check when the cache became the default: 6.0e-12 after 200 steps at np = 32, iterations identical).
+- **np > 1:** the distribution and the remote evaluation stay as they are, except that helper ranks keep factors instead of weights and evaluate by a solve. The communication is the same.
+- **Checking it:** new reference runs of the current code with `ghost.cut_fit_cache = 0` added to the inputs (np = 1 and 8 locally, np = 96 on the cluster); the new code must match them bit for bit.
+
+The same idea would apply to the pressure fits, but they need the interpolation weights for the Poisson matrix anyway, so the gain there is small; I would leave them as they are.
+
+## 6. Found on the way
+
+`FIVC_layer_work`, the weighted sums of the outer-layer fits on every pass, is 7.9 % of the local 32³ run (6.5 % in your np = 1 profile). It is a gather loop: for every layer cell and stencil cell, the address in the velocity array is recomputed from the cell index. Precomputing each pattern's offsets as plain array offsets per box would keep the same products in the same order (bitwise identical). Added to `PROGRESS.md` as a follow-up of R1-1.

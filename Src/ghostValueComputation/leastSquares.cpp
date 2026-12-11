@@ -1,4 +1,4 @@
-#include <AMReX_BLProfiler.H>
+#include <ProfileCells.H>
 #include "leastSquares.H"
 #include <algorithm>
 #include <cassert>
@@ -11,7 +11,7 @@ leastSquares::leastSquares(const Eigen::Ref<const Eigen::MatrixXd> &A)
 m(A.rows()),
 n(A.cols())
 {
-    BL_PROFILE("leastSquares::factor()");
+    INCFSI_CELL_PROFILE("leastSquares::factor()");
     qr_A.compute(A);
 }
 
@@ -21,7 +21,7 @@ leastSquares::~leastSquares()
 
 Eigen::VectorXd leastSquares::getSolutionVec(const Eigen::Ref<const Eigen::VectorXd> &b)
 {
-    BL_PROFILE("leastSquares::getSolutionVec()");
+    INCFSI_CELL_PROFILE("leastSquares::getSolutionVec()");
     return qr_A.solve(b);
 }
 
@@ -31,7 +31,7 @@ Eigen::VectorXd leastSquares::getSolutionVec(const Eigen::Ref<const Eigen::Vecto
 //   => x[0] = z(i0) if perm(i0) == 0 with i0 < r, and  wts = Q [R_r^-T e_i0; 0]
 void leastSquares::getWts(std::vector<double> &wts)
 {
-    BL_PROFILE("leastSquares::getWts()");
+    INCFSI_CELL_PROFILE("leastSquares::getWts()");
     assert(wts.size() == m);
 
     const int r = qr_A.nonzeroPivots();

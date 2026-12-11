@@ -264,6 +264,7 @@ public:
 		Eigen::MatrixXd AR_;
 		Eigen::VectorXd bR_;
 		Eigen::HouseholderQR<Eigen::MatrixXd> qrV_;   //! QR of V of the last reduced fit (A4 weights)
+		Eigen::MatrixXd Vw_;                          //! R1-3: weights of the reduced cut-cell fit (reused storage)
 		int reduce_uv_ = 1;
 		int cut_fit_cache_ = 0, cut_fit_verify_ = 0;
 		Eigen::VectorXd b_, d_;

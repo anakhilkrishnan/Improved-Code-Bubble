@@ -36,7 +36,11 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Implement, with a guard that enables it only where the stencil offsets are exact~~ (0009, `ghost.outer_fit_patterns`). Local 32³: identical at np = 1 and 2, about 2.1× faster per step.
   - [x] ~~Your checks of 0009 at np = 1 and 8, with profiles~~ (2026-12-11): np = 1 identical byte for byte to `small-np1-A-a`; np = 8 data identical to `post0708np8_temp`. Outer-layer first pass 435 s → 10.3 s at np = 1; np = 8 run 177 s → 113.8 s. Details: section 6 of the design note.
   - [ ] Your check of 0009 at np = 96 against `medium-np96-a` (cluster)
-- [ ] **R1-3** Cut-cell fit passes (17 % in the baseline; after R1-1, 36 % at np = 1 plus 6 % for the pressure fits, and 37 % at np = 8). Per cut cell and interface move: 285 µs, of which 106 µs computing the cache weights and 79 µs in the QR factorization. A design note comes first, as for R1-1. Ideas from Round 0: skip the per-pass geometry recompute, `pow(x, 0)`, Eigen temporaries; move `BL_PROFILE` scopes out of per-cell functions
+- [ ] **R1-3** Cut-cell fit passes (17 % in the baseline; after R1-1, 36 % at np = 1 plus 6 % for the pressure fits, and 37 % at np = 8). Design note: `docs/r1-3-cut-cell-fits.md`.
+  - [x] ~~Part a, bitwise identical: per-cell profiler regions off by default, row weights without `pow`, no structure check and no copies in the reduction, cache weights without unused parts and copies~~ (0012). Local 32³: −11 % at np = 1 and 2; cut-cell velocity fits −17 %, pressure fits −35 %.
+  - [ ] Your checks of 0012: np = 1 against `small-np1-p0009`, np = 8 against `small-np8-p0009`; profiles at np = 1 and 8 (they no longer list the per-cell rows)
+  - [ ] Part b, your decision: cache the factorizations instead of the weights. About −50 % of the cut-cell velocity time (estimate); results bitwise identical to today's code with `ghost.cut_fit_cache = 0`, not to today's default (round-off level), so it needs new reference runs (design note, section 5)
+- [ ] **R1-1b** (found during R1-3) Outer-layer weighted sums (`FIVC_layer_work`, 6.5 % at np = 1): precompute each pattern's stencil offsets as plain array offsets per box; same products in the same order, bitwise identical
 - [ ] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 %)
 - [ ] **R1-8** Poisson assembly: fewer heap allocations, reused structures (1.8 %)
 - [ ] **R1-2** FillPatch: persistent temporaries, no redundant exchanges, in-place fill on level 0 (1 % at test size; larger at production size; needs a verify run)

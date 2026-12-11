@@ -1,5 +1,5 @@
 #include <array>
-#include <AMReX_BLProfiler.H>
+#include <ProfileCells.H>
 #include "ghostPressure.H"
 #include <AMReX_Print.H>
 
@@ -52,7 +52,7 @@ void ghostPressure::setInterfaceData
     const amrex::Array4<int const> *cover
 )
 {
-    BL_PROFILE("ghostPressure::setInterfaceData()");
+    INCFSI_CELL_PROFILE("ghostPressure::setInterfaceData()");
     int ni;
     for (ni = 0; ni < idt.n_intercepts; ni++)
     {
@@ -75,7 +75,11 @@ void ghostPressure::setInterfaceData
             exit(1);
         }
         P_[ni] = idt.P[ni];
-        computeLSQWeights(wi_(ni), std::fabs(idt.frac_[ni]));
+        //! R1-3: exactly 1 for exp_ = 0 (see LSQParameters)
+        if (exp_ == 0.0)
+            wi_(ni) = 1.0;
+        else
+            computeLSQWeights(wi_(ni), std::fabs(idt.frac_[ni]));
     }
 
     if (cut_fit_cache_ && !idt.p_pts.empty())
@@ -138,7 +142,7 @@ void ghostPressure::fillGhostAndComputeWeights
     InterceptData& idt
 )
 {
-    BL_PROFILE("ghostPressure::fillGhostAndComputeWeights()");
+    INCFSI_CELL_PROFILE("ghostPressure::fillGhostAndComputeWeights()");
     bool Sing_ = false;
     if (nTotal < 3 + nConstraints)
     {
@@ -249,7 +253,12 @@ void ghostPressure::LSQParameters
     y_(ni) = (y1 - y) / dx[1];
     z_(ni) = (z1 - z) / dx[2];
 
-    computeLSQWeights(wi_[ni], std::sqrt(x_(ni) * x_(ni) + y_(ni) * y_(ni) + z_(ni) * z_(ni)));
+    //! R1-3: exp_ is the constant 0, and pow(x, 0) = 1 for every x, so the row weight 1 / pow(d^2 + 1, exp_) is
+    //! exactly 1: skip the distance and the pow call (the same value, bit for bit)
+    if (exp_ == 0.0)
+        wi_[ni] = 1.0;
+    else
+        computeLSQWeights(wi_[ni], std::sqrt(x_(ni) * x_(ni) + y_(ni) * y_(ni) + z_(ni) * z_(ni)));
 }
 
 void ghostPressure::computeWeightedAvg
@@ -378,7 +387,7 @@ void ghostPressure::LS
     InterceptData &idata
 )
 {
-    BL_PROFILE("ghostPressure::LS()");
+    INCFSI_CELL_PROFILE("ghostPressure::LS()");
     setupSystem_LS(order);
 
     int ncols = order == 2 ? 4 : 10;
@@ -405,7 +414,7 @@ void ghostPressure::CLS
     InterceptData &idata
 )
 {
-    BL_PROFILE("ghostPressure::CLS()");
+    INCFSI_CELL_PROFILE("ghostPressure::CLS()");
     //! A5 (ghost.cut_fit_cache): the solution is a fixed linear map of [d; b] = P_ (interface values, then stencil
     //! values) for this geometry; with the weights stored in idata, skip assembly and QR. Interpolation_weights
     //! (cell value on [d; b]) stay those of the first pass, which equal what the direct fit would give again.
@@ -475,12 +484,13 @@ void ghostPressure::CLS
     cls.getWts(idata.Interpolation_weights);
     if (cacheable)
     {
-        Eigen::MatrixXd Wd, Wb;
-        cls.coeffWeightsAll(ncoef, Wd, Wb);
+        //! R1-3: Wb is copied straight from the first rows of V (one copy instead of two)
+        Eigen::MatrixXd Wd, V;
+        cls.coeffWeights(ncoef, &Wd, V);
         idata.p_fit_w.assign(static_cast<size_t>(nTotal) * ncoef, 0.0);
         Eigen::Map<Eigen::MatrixXd> Wm(idata.p_fit_w.data(), nTotal, ncoef);
         Wm.topRows(nConstraints) = Wd;
-        Wm.bottomRows(nTotal - nConstraints) = Wb;
+        Wm.bottomRows(nTotal - nConstraints) = V.topRows(cls.m());
         idata.p_fit_rows = nTotal;
         cut_fit_computed_++;
     }

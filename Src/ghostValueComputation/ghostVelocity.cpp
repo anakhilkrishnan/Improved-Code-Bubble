@@ -1,4 +1,4 @@
-#include <AMReX_BLProfiler.H>
+#include <ProfileCells.H>
 #include "ghostVelocity.H"
 
 #include <cmath>
@@ -97,7 +97,7 @@ void ghostVelocity::setInterfaceData
     const amrex::Array4<int const> *cover
 )
 {
-    BL_PROFILE("ghostVelocity::setInterfaceData()");
+    INCFSI_CELL_PROFILE("ghostVelocity::setInterfaceData()");
     int ni;
     for (ni = 0; ni < idt.n_intercepts; ni++)
     {
@@ -195,7 +195,7 @@ void ghostVelocity::setOuterLayerData
     std::vector<amrex::IntVect> *pts
 )
 {
-    BL_PROFILE("ghostVelocity::setOuterLayerData()");
+    INCFSI_CELL_PROFILE("ghostVelocity::setOuterLayerData()");
     if (pts) pts->clear();
     amrex::Box bx(cell, cell);
     bx.grow(stencilSize_);
@@ -215,7 +215,7 @@ void ghostVelocity::setOuterLayerData
 
 void ghostVelocity::resetSystem()
 {
-    BL_PROFILE("ghostVelocity::resetSystem()");
+    INCFSI_CELL_PROFILE("ghostVelocity::resetSystem()");
     //! only the part handed out since the last reset can be non-zero
     AC_.topLeftCorner(usedRows_, usedCols_).setZero();
     usedRows_ = 0;
@@ -237,7 +237,7 @@ void ghostVelocity::fillGhostVelocity
     const amrex::Array4<int const> *cover
 )
 {
-    BL_PROFILE("ghostVelocity::fillGhostVelocity()");
+    INCFSI_CELL_PROFILE("ghostVelocity::fillGhostVelocity()");
     bool Sing_ = false; // Need this. Sing_ is only changed to true.
 
     setInterfaceData(idt, pmask, Vel, grid, dx, prob_lo, vbx, cover);
@@ -325,7 +325,7 @@ void ghostVelocity::fillOuterLayerVelocity
     amrex::Array4<amrex::Real> const& Vel
 )
 {
-    BL_PROFILE("ghostVelocity::fillOuterLayerVelocity()");
+    INCFSI_CELL_PROFILE("ghostVelocity::fillOuterLayerVelocity()");
     bool Sing_;
     if (layer > LAYERS / 2)
     {
@@ -409,7 +409,12 @@ void ghostVelocity::LSQParameters
     V_[ni] = U(i1, j1, k1, 1);
     W_[ni] = U(i1, j1, k1, 2);
 
-    computeLSQWeights(wi_[ni], std::sqrt(x_[ni] * x_[ni] + y_[ni] * y_[ni] + z_[ni] * z_[ni]));
+    //! R1-3: exp_ is the constant 0, and pow(x, 0) = 1 for every x, so the row weight 1 / pow(d^2 + 1, exp_) is
+    //! exactly 1: skip the distance and the pow call (the same value, bit for bit)
+    if (exp_ == 0.0)
+        wi_[ni] = 1.0;
+    else
+        computeLSQWeights(wi_[ni], std::sqrt(x_[ni] * x_[ni] + y_[ni] * y_[ni] + z_[ni] * z_[ni]));
 }
 
 void ghostVelocity::computeWeightedAvg
@@ -437,7 +442,7 @@ void ghostVelocity::shearFree_Vel_Fourth_Order
     const amrex::Real *deltax
 )
 {
-    BL_PROFILE("ghostVelocity::shearFree_Vel_Fourth_Order()");
+    INCFSI_CELL_PROFILE("ghostVelocity::shearFree_Vel_Fourth_Order()");
     resetSystem();
 
     int Size_Loc = 50;
@@ -860,7 +865,7 @@ void ghostVelocity::shearFree_Vel_Third_Order
     const amrex::Real *deltax
 )
 {
-    BL_PROFILE("ghostVelocity::shearFree_Vel_Third_Order()");
+    INCFSI_CELL_PROFILE("ghostVelocity::shearFree_Vel_Third_Order()");
     resetSystem();
 
     int Size_Loc = 26;
@@ -1107,7 +1112,8 @@ void ghostVelocity::shearFree_Vel_Third_Order
     //! reduce the shared-V u/v blocks (2N rows -> 2*min(N,10)); same minimiser (lsqReduce.H)
     Eigen::VectorXd Sol;
     const bool store = cut_fit_cache_ && !cached;
-    int nr = reduce_uv_ ? reduceSharedVandermondeUV(Mat, Vec_, N_, AR_, bR_, store ? &qrV_ : nullptr) : -1;
+    //! the assembly above writes exactly the u/v block structure on the zeroed AC_, so the reduction need not check it
+    int nr = reduce_uv_ ? reduceSharedVandermondeUV(Mat, Vec_, N_, AR_, bR_, store ? &qrV_ : nullptr, false) : -1;
     Eigen::MatrixXd Wd, Wb;
     if (nr > 0)
     {
@@ -1115,19 +1121,22 @@ void ghostVelocity::shearFree_Vel_Third_Order
         Sol = cls.getSolutionVec(bR_.head(nr - Constr_.rows()), Constr_);
         if (store)
         {
-            //! weights on the reduced rhs [(Q_V^T bu)_{0:k}; (Q_V^T bv)_{0:k}; bw] -> on [bu; bv; bw]
-            cls.coeffWeightsAll(Size_Loc, Wd, Wb);
+            //! weights on the reduced rhs [(Q_V^T bu)_{0:k}; (Q_V^T bv)_{0:k}; bw] -> on [bu; bv; bw].
+            //! R1-3: the reduced weights Wb are the first rows of Vw_ (no copy; Wd is not needed here), and Q_V is
+            //! applied to the u and v blocks in place in vel_fit_w instead of in separate N x 26 matrices. The
+            //! Householder steps (a matrix-vector product and a rank-1 update per reflector) give the same numbers
+            //! for a block inside vel_fit_w as for a separate matrix, so the weights are the same bit for bit.
+            cls.coeffWeights(Size_Loc, nullptr, Vw_);
             const int k = std::min(N_, 10);
             idata.vel_fit_w.assign(static_cast<size_t>(3 * N_) * Size_Loc, 0.0);
             Eigen::Map<Eigen::MatrixXd> Wm(idata.vel_fit_w.data(), 3 * N_, Size_Loc);
             for (int comp = 0; comp < 2; comp++)
             {
-                Eigen::MatrixXd B = Eigen::MatrixXd::Zero(N_, Size_Loc);
-                B.topRows(k) = Wb.middleRows(comp * k, k);
+                auto B = Wm.middleRows(comp * N_, N_);   //! rows k..N-1 are still zero
+                B.topRows(k) = Vw_.middleRows(comp * k, k);
                 B.applyOnTheLeft(qrV_.householderQ());
-                Wm.middleRows(comp * N_, N_) = B;
             }
-            Wm.middleRows(2 * N_, N_) = Wb.middleRows(2 * k, N_);
+            Wm.middleRows(2 * N_, N_) = Vw_.middleRows(2 * k, N_);
             idata.vel_fit_rows = 3 * N_;
         }
     }
@@ -1250,7 +1259,7 @@ void ghostVelocity::shearFree_Vel_Second_Order
     const amrex::Real *deltax
 )
 {
-    BL_PROFILE("ghostVelocity::shearFree_Vel_Second_Order()");
+    INCFSI_CELL_PROFILE("ghostVelocity::shearFree_Vel_Second_Order()");
     resetSystem();
 
     int Size_Loc = 11;
@@ -1440,7 +1449,7 @@ void ghostVelocity::LS_Fourth_Order
     amrex::Array4<amrex::Real> const &U
 )
 {
-    BL_PROFILE("ghostVelocity::LS_Fourth_Order()");
+    INCFSI_CELL_PROFILE("ghostVelocity::LS_Fourth_Order()");
     resetSystem();
 
     int Size_Loc = 50;
@@ -1583,7 +1592,7 @@ void ghostVelocity::LS_Third_Order
     std::vector<double> *wts
 )
 {
-    BL_PROFILE("ghostVelocity::LS_Third_Order()");
+    INCFSI_CELL_PROFILE("ghostVelocity::LS_Third_Order()");
     resetSystem();
 
     int Size_Loc = 26;
@@ -1701,7 +1710,7 @@ void ghostVelocity::LS_Third_Order
     }
     if (!done)
     {
-        BL_PROFILE("ghostVelocity::LS_Third_Order()_fullsystem");  // call count = fallbacks
+        INCFSI_CELL_PROFILE("ghostVelocity::LS_Third_Order()_fullsystem");  // call count = fallbacks
         leastSquares ls(Mat);
         Sol = ls.getSolutionVec(Vec_);
         if (wts)
@@ -1727,7 +1736,7 @@ void ghostVelocity::LS_Second_Order
     amrex::Array4<amrex::Real> const &U
 )
 {
-    BL_PROFILE("ghostVelocity::LS_Second_Order()");
+    INCFSI_CELL_PROFILE("ghostVelocity::LS_Second_Order()");
     resetSystem();
 
     int Size_Loc = 11;
@@ -1786,7 +1795,7 @@ void ghostVelocity::fillOuterLayerVelocityWithWeights
     std::vector<double> &wts
 )
 {
-    BL_PROFILE("ghostVelocity::fillOuterLayerVelocityWithWeights()");
+    INCFSI_CELL_PROFILE("ghostVelocity::fillOuterLayerVelocityWithWeights()");
     //! same path as fillOuterLayerVelocity for PORDER == 3 (LS_Third_Order for every layer;
     //! its singular flag is never set, so the LS_Second_Order fallback is never taken)
     bool Sing_ = false;

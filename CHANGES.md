@@ -188,3 +188,21 @@ Each entry gives:
   - **32³ variant, 4 steps with a regrid, np = 1 (option A inputs) and np = 2:** checkpoints and `Data.dat` identical to the 0009 runs. The same check with the normal profiling build: identical.
   - **The log** has 6 reports (initialisation, 4 steps, final), and `memlog_to_csv.py` reads them all. The reports cost 0.35 s in total at np = 2.
   - **First readings at 32³, np = 1:** `VmRSS` 1,803 MiB after the initialisation and 2,018 MiB from step 2 on, flat afterwards; AMReX's `Fab` memory is 289 MiB of it. At np = 2: 1,031 MiB per rank, `Fab` 144 MiB, both ranks equal. So most of the memory is outside AMReX's arrays, in the fit caches and the libraries.
+
+## 0012: R1-3 part a, cut-cell fits without overheads (2026-12-11)
+
+- **Patch:** `0012-R1-3a-cut-cell-fits.patch`
+- **Item:** R1-3 (part a; part b waits for your decision, see the design note)
+- **Files:** `Src/Header/ProfileCells.H` (new), `Src/ghostValueComputation/ghostVelocity.H`, `ghostVelocity.cpp`, `ghostPressure.cpp`, `constraintLeastSquares.H`, `constraintLeastSquares.cpp`, `leastSquares.cpp`, `lsqReduce.H`, `docs/r1-3-cut-cell-fits.md` (new), `Exec/Bubble-Drop/tests/README.md`, `PROGRESS.md`, `CHANGES.md`.
+- **What and why:** the first pass of the cut-cell fits after each interface move was the largest item after R1-1 (36 % of the single-rank run, 37 % at np = 8). Design note: `docs/r1-3-cut-cell-fits.md`.
+  - **Profiler regions inside the per-cell functions are off by default.** They now use `INCFSI_CELL_PROFILE` (`Src/Header/ProfileCells.H`), empty unless `INCFSI_PROFILE_CELLS` is 1. Each region cost about 1 µs per call and ran about 20 million times in your np = 1 run: about 8 % of the run. The regions around whole passes stay. Your profiles will no longer list `shearFree_Vel_Third_Order`, `factor`, `coeffWeightsAll`, `setInterfaceData` and the other per-cell rows unless you build with the setting.
+  - **Row weights:** with the constant `exp_ = 0` the weight `1 / pow(d² + 1, exp_)` is exactly 1; it is now set to 1 without the square root and the `pow` call (velocity and pressure fits).
+  - **u/v reduction** (`lsqReduce.H`): the cut-cell velocity fit skips the structure check (its assembly guarantees the structure; debug builds still check), and V is factored directly into the caller's QR object instead of being copied afterwards.
+  - **Velocity cache weights:** new `constraintLeastSquares::coeffWeights`, the arithmetic of `coeffWeightsAll` without the unused constraint part and without copying the result out; Q_V is applied to the u and v blocks in place in the stored weights.
+  - **Pressure cache weights:** one copy instead of two.
+  - **`tests/README.md`:** a note on the analysis build with per-cell regions; corrected the reason given in section 1b for `make deepclean` after switching AMReX installs.
+- **Effect on results:** bitwise identical. Same operations on the same numbers in the same order; only profiler regions, copies, an unused result and a check are dropped. The argument holds for builds without `-march` (SSE2), like yours; the design note gives the details.
+- **Checked by:** Claude, local build, against the 0011 build:
+  - **32³, 4 steps with a regrid:** np = 1 (option A inputs) and np = 2 (default inputs): checkpoints and `Data.dat` identical. Times, back to back: np = 1 42.7 s → 38.0 s; np = 2 26.7 s → 23.8 s (both −11 %). Cut-cell velocity fits at np = 1 −17 %, pressure fits −35 %.
+  - **32³, 2 steps with `ghost.cut_fit_cache = 0`** (the path without the cache): identical.
+  - **48³, 2 steps, np = 1, option A inputs:** identical to the 0009 run.

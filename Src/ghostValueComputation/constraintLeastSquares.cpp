@@ -1,4 +1,4 @@
-#include <AMReX_BLProfiler.H>
+#include <ProfileCells.H>
 #include "constraintLeastSquares.H"
 #include <iostream>
 #include <cassert>
@@ -17,7 +17,7 @@ mp_(AC.rows()),
 n_(AC.cols()),
 p_(p)
 {
-    BL_PROFILE("constraintLeastSquares::factor()");
+    INCFSI_CELL_PROFILE("constraintLeastSquares::factor()");
     m_ = mp_ - p_;
 
     // QR decomposition of AC matrix (Q kept as Householder reflectors)
@@ -58,7 +58,7 @@ Eigen::VectorXd constraintLeastSquares::getSolutionVec
     const Eigen::Ref<const Eigen::VectorXd> &d
 )
 {
-    BL_PROFILE("constraintLeastSquares::getSolutionVec()");
+    INCFSI_CELL_PROFILE("constraintLeastSquares::getSolutionVec()");
     // step 1 : u = RbarT^-1 * d
     Eigen::VectorXd u = Rbar.transpose().triangularView<Eigen::Lower>().solve(d);
 
@@ -110,7 +110,7 @@ Eigen::VectorXd constraintLeastSquares::getSolutionVec_d
 //    wts_d = Rbar^-1 k,    wts_b = Q1 (g - Qbar k)
 void constraintLeastSquares::getWts(std::vector<double> &wts)
 {
-    BL_PROFILE("constraintLeastSquares::getWts()");
+    INCFSI_CELL_PROFILE("constraintLeastSquares::getWts()");
     assert(wts.size() == mp_);
 
     Eigen::VectorXd e0 = Eigen::VectorXd::Zero(n_);
@@ -139,16 +139,24 @@ void constraintLeastSquares::getWts(std::vector<double> &wts)
 //   Wb(:,c) = Q1 (g - Qbar k),   Wd(:,c) = Rbar^-1 k        (getWts is the case nc = 1)
 void constraintLeastSquares::coeffWeightsAll(int nc, Eigen::MatrixXd &Wd, Eigen::MatrixXd &Wb) const
 {
-    BL_PROFILE("constraintLeastSquares::coeffWeightsAll()");
+    Eigen::MatrixXd V;
+    coeffWeights(nc, &Wd, V);
+    Wb = V.topRows(m_);
+}
+
+//! R1-3: coeffWeightsAll without the final copy; Wd only on request. The operations on G, K and V are those of
+//! coeffWeightsAll, in the same order (Wd is computed from K without changing it), so V is the same bit for bit.
+void constraintLeastSquares::coeffWeights(int nc, Eigen::MatrixXd *Wd, Eigen::MatrixXd &V) const
+{
+    INCFSI_CELL_PROFILE("constraintLeastSquares::coeffWeightsAll()");
     Eigen::MatrixXd G = Eigen::MatrixXd::Identity(n_, nc);
     R.transpose().triangularView<Eigen::Lower>().solveInPlace(G);
     Eigen::MatrixXd K = Q2T.transpose() * G;
     Rbar.transpose().triangularView<Eigen::Lower>().solveInPlace(K);
-    Wd = Rbar.triangularView<Eigen::Upper>().solve(K);
-    Eigen::MatrixXd V = Eigen::MatrixXd::Zero(mp_, nc);
+    if (Wd) *Wd = Rbar.triangularView<Eigen::Upper>().solve(K);
+    V.setZero(mp_, nc);
     V.topRows(n_) = G - Qbar * K;
     V.applyOnTheLeft(qr_ac_.householderQ());
-    Wb = V.topRows(m_);
 }
 
 } /*End namespace mycode */
