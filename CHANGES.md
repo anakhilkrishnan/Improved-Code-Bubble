@@ -157,3 +157,17 @@ Each entry gives:
   - **np = 2, default inputs:** identical; per step 12.8 s → 6.1 s.
   - **Fallback:** at 48³, where the offsets are not exact, the new binary keeps the old path and gives results identical to 0008.
   - **The counting mode** on or off gives identical results. At 32³ there are 20,780 fits over 9 geometries, against 488,000 without the dictionary.
+- **Checked by you** (Threadripper, 2026-12-11):
+  - **np = 1** (`small-np1-p0009`) against `small-np1-A-a`: both checkpoints and `Data.dat` identical byte for byte.
+  - **np = 8** (`small-np8-p0009`) against `post0708np8_temp`: data identical in both checkpoints (the FABs were written in a different order), `Data.dat` identical.
+  - **Time:** np = 1 496 s; np = 8 113.8 s, against 177 s for the np = 8 baseline. The outer-layer first pass fell from 435 s to 10.3 s at np = 1. See section 6 of `docs/r1-1-outer-fit-pattern-reuse.md`, including why the np = 1 total is not comparable with the 515 s option A run.
+  - **Still to do:** np = 96 on the cluster against `medium-np96-a`.
+
+## 0010: Record the checks and profiles of 0009 (2026-12-11)
+
+- **Patch:** `0010-record-0009-checks-and-profiles.patch`
+- **Item:** R1-1 (records only)
+- **Files:** `docs/r1-1-outer-fit-pattern-reuse.md`, `PROGRESS.md`, `CHANGES.md`.
+- **What and why:** your np = 1 and np = 8 checks of 0009 and the two profiles, written into the R1-1 design note (new section 6) and the 0009 entry above. `PROGRESS.md` gets the new shares for R1-3 and R1-10, an open item for the two timing states seen on the Threadripper, and the proposed memory log.
+- **Effect on results:** none (no solver code touched).
+- **Checked by:** Claude, `git am` on a fresh clone.

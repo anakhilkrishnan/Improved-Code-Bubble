@@ -19,6 +19,7 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 - [x] ~~Compare by data, not by file bytes; list the `Data.dat` columns that differ~~ (0006, `tests/chk_diff.py`)
 - [x] ~~Explain why the level-0 level-set files differ between the two np = 96 runs~~: the data are identical; only the order of the FABs in the shared data files differs (`chk_diff.py`, 2026-12-09)
 - [x] ~~Explain why `Data.dat` differs between the two np = 1 runs~~: columns 36–46 of the first row print uninitialized memory (bug B9)
+- [ ] Two timing states on the Threadripper: the same np = 1 run took 877 s (baseline pair) and 469 s (re-check), and the 0009 run ran its unchanged phases 10–20 % slower than the 877 s run. Likely cause, to confirm with you: OpenMPI pins every run of 1 or 2 ranks to core 0, and separate `mpirun` calls do not know about each other, so two such runs at the same time share one core (checked on Claude's build: two simultaneous `mpirun -np 1` both report core 0). For timing runs: one at a time, or `MPIRUN="mpirun --bind-to none --report-bindings" tests/run_test.sh …`. Until then, compare phases within one profile, not totals across days.
 - [ ] Cluster copy pulled from your GitHub repository, so `run_info.txt` records the commit there too (your plan, 2026-12-09)
 - [x] ~~Review the baseline profiles, and fix the order of Round 1 from them~~ (0006, `docs/baseline-profiles.md`)
 - [ ] Optional: a multi-level test case (Bubble-wall, 3–4 levels) before patches touch multi-level code
@@ -33,8 +34,9 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Your decision: how np = 1 stays bitwise~~: option A (2026-12-10). With one rank the first pass also applies the weights (`ghost.outer_fit_distribute = 1`, now in `tests/inputs.drop-small`, 0008). Design note: `docs/r1-1-outer-fit-pattern-reuse.md`.
   - [x] ~~New np = 1 baseline pair with the option A inputs~~: `small-np1-A-a/-b`, 515 / 514 s, fully identical (2026-12-10)
   - [x] ~~Implement, with a guard that enables it only where the stencil offsets are exact~~ (0009, `ghost.outer_fit_patterns`). Local 32³: identical at np = 1 and 2, about 2.1× faster per step.
-  - [ ] Your checks of 0009: np = 1 against `small-np1-A-a`, np = 8 against the post-0008 np = 8 run, np = 96 against `medium-np96-a`; profiles at np = 1 and 8
-- [ ] **R1-3** Cut-cell fit passes (17 %, of which 6.5 % computing cache weights): skip the per-pass geometry recompute, `pow(x, 0)`, Eigen temporaries; move `BL_PROFILE` scopes out of per-cell functions
+  - [x] ~~Your checks of 0009 at np = 1 and 8, with profiles~~ (2026-12-11): np = 1 identical byte for byte to `small-np1-A-a`; np = 8 data identical to `post0708np8_temp`. Outer-layer first pass 435 s → 10.3 s at np = 1; np = 8 run 177 s → 113.8 s. Details: section 6 of the design note.
+  - [ ] Your check of 0009 at np = 96 against `medium-np96-a` (cluster)
+- [ ] **R1-3** Cut-cell fit passes (17 % in the baseline; after R1-1, 36 % at np = 1 plus 6 % for the pressure fits, and 37 % at np = 8). Per cut cell and interface move: 285 µs, of which 106 µs computing the cache weights and 79 µs in the QR factorization. A design note comes first, as for R1-1. Ideas from Round 0: skip the per-pass geometry recompute, `pow(x, 0)`, Eigen temporaries; move `BL_PROFILE` scopes out of per-cell functions
 - [ ] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 %)
 - [ ] **R1-8** Poisson assembly: fewer heap allocations, reused structures (1.8 %)
 - [ ] **R1-2** FillPatch: persistent temporaries, no redundant exchanges, in-place fill on level 0 (1 % at test size; larger at production size; needs a verify run)
@@ -43,7 +45,8 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R1-6** Per-step diagnostics: fuse the sweeps; continue the `ErrorFile` ODE from its last state (0.1 % at test size)
 - [ ] **R1-5** Cache the coarse/fine mask per level, rebuilt only at regrid (`makeFineMask`) (< 0.1 % at test size)
 - [ ] Hygiene: apply the conventions C1–C18 in every function a Round 1 patch touches
-- [ ] **R1-10** (parked) Spherical-harmonic modal analysis: 2.4 % on one rank, about 35 % of the wall time at np = 96. Your decisions: its output must stay bitwise identical; how often it should run is open, and it is set aside for now because it is post-processing. A profiler region for it is harmless and goes in with the next solver patch.
+- [ ] **R1-10** (parked) Spherical-harmonic modal analysis: 2.4 % on one rank, about 35 % of the wall time at np = 96, 22 % at np = 8 after R1-1. Your decisions: its output must stay bitwise identical; how often it should run is open, and it is set aside for now because it is post-processing. A profiler region for it is harmless and goes in with the next solver patch.
+- [ ] Optional, proposed 2026-12-11, your call: a per-rank memory log over time. Each step, every rank writes its resident memory, its peak so far and its AMReX FAB bytes to a CSV, with a plot script. TinyProfiler's memory table sees only AMReX allocations (not the fit caches, the pattern dictionary, Eigen or hypre) and only at the end of the run.
 - [ ] Re-check the order with one production-size profile (the test cases refine the whole domain; production refines a shell)
 
 ## Round 2: MPI

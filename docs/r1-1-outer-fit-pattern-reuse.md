@@ -1,6 +1,6 @@
 # R1-1: reusing outer-layer fits by stencil pattern
 
-Status (2026-12-10): implemented in patch 0009 (`ghost.outer_fit_patterns`, default 1), option A. Line numbers in sections 1–2 refer to the baseline snapshot `384edbf`.
+Status (2026-12-11): implemented in patch 0009 (`ghost.outer_fit_patterns`, default 1), option A. Checked bitwise at np = 1 and 8 on the Threadripper (section 6); np = 96 on the cluster still to do. Line numbers in sections 1–2 refer to the baseline snapshot `384edbf`.
 
 ## 1. What the outer-layer fits are
 
@@ -69,3 +69,38 @@ What remains per cell in the first pass is the pattern test (342 mask reads) and
 - **Peak memory** (np = 1): 2.56 GB → 2.07 GB.
 - **Fallback:** at 48³ (dx = 1/3, offsets not exact) the guard keeps the old path, and the results are identical to 0008.
 - **The counting mode** on or off gives identical results.
+
+## 6. Your checks and profiles (Threadripper, 2026-12-11)
+
+**Results.**
+- **np = 1** (`small-np1-p0009`, option A inputs) against `small-np1-A-a`: both checkpoints and `Data.dat` identical byte for byte.
+- **np = 8** (`small-np8-p0009`) against `post0708np8_temp`: data identical in both checkpoints (only the order of the FABs in the files differs), `Data.dat` identical.
+
+**np = 1, 496 s.** Phases from the profile, against the baseline profile (877 s, `docs/baseline-profiles.md`):
+
+| phase (inclusive) | baseline | 0009 |
+|---|---|---|
+| Outer-layer fits, first pass after each move | 435 s | 10.3 s |
+| — of which reading patterns and computing new ones (`assignOuterFitPatterns`; 4,952 new patterns over 16 moves) | — | 5.8 s |
+| Cut-cell velocity fits, first pass | 149 s | 179.6 s |
+| Pressure Poisson step (`R_correction`) | 74.5 s | 81.7 s |
+| Level set (`MI_levelset`) | 48 s | 52.5 s |
+| Cut-cell pressure fits, first pass (`FillInGhostCLS` in `MoveInterface`) | 28 s | 31.6 s |
+
+- The first geometry, before the time loop, computed 38,570 patterns in 6.2 s.
+- **The totals are not comparable across days.** The phases 0009 does not touch ran 10–20 % slower than in the baseline run, and the baseline run was itself about 1.9 times slower than the re-check of 2026-12-10 (469 s, same results). Run at the speed of that re-check, 0009 would take roughly 265 s at np = 1. The likely cause is two runs sharing one core (OpenMPI pins runs of 1 or 2 ranks to core 0); `PROGRESS.md` has the open item. Phases within one profile compare safely.
+
+**np = 8, 113.8 s** (177 s for the np = 8 baseline):
+
+| item | time per rank | share |
+|---|---|---|
+| Cut-cell fits: weights computed by all ranks (`distributeCutFitWeights`) plus evaluation on helper ranks (`remoteEvalCutFits`) | 30.8 + 11.6 s | 37 % |
+| Modal analysis on one rank while the others wait (`SpHModalAnalysis`, maximum) | 25.5 s | 22 % |
+| Pressure Poisson step (`AMGPressurePoisson`) | 17.8 s | 16 % |
+| Outer-layer fits, all passes | 6.6 s | 6 % |
+
+- The waiting for the modal analysis lands in `FillBoundary_finish` (minimum 1.1 s, average 13.3 s), the end-of-step time reduction (18.4 s on one rank) and the copy during regrid (maximum 6.3 s).
+
+**Memory.** TinyProfiler's memory table counts only memory allocated through AMReX's arenas. `assignOuterFitPatterns` shows 87,044 allocations with a 9.6 KB peak: two small label boxes per new pattern. The dictionary itself (a `std::unordered_map`) does not appear. By a rough estimate (about 150 stencil cells per pattern, 84 bytes per stencil cell) it holds about 0.5 GB at np = 1 for 43,522 patterns.
+
+**What is left.** The cut-cell fits are now the largest item at both rank counts (R1-3).
