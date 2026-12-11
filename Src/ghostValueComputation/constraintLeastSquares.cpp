@@ -12,12 +12,21 @@ constraintLeastSquares::constraintLeastSquares
     const Eigen::Ref<const Eigen::MatrixXd>& AC, 
     int p
 )
-:
-mp_(AC.rows()),
-n_(AC.cols()),
-p_(p)
+{
+    compute(AC, p);
+}
+
+//! the factorization (R1-3b: callable on an empty object, so the factors can live in a CutFitFactors)
+void constraintLeastSquares::compute
+(
+    const Eigen::Ref<const Eigen::MatrixXd>& AC,
+    int p
+)
 {
     INCFSI_CELL_PROFILE("constraintLeastSquares::factor()");
+    mp_ = AC.rows();
+    n_ = AC.cols();
+    p_ = p;
     m_ = mp_ - p_;
 
     // QR decomposition of AC matrix (Q kept as Householder reflectors)
@@ -39,10 +48,6 @@ p_(p)
     Rbar = qr_Q2T.matrixQR().topRows(p).triangularView<Eigen::Upper>();
 }
 
-constraintLeastSquares::~constraintLeastSquares()
-{
-}
-
 Eigen::VectorXd constraintLeastSquares::Q1Tb(const Eigen::Ref<const Eigen::VectorXd> &b) const
 {
     Eigen::VectorXd y(mp_);
@@ -56,7 +61,7 @@ Eigen::VectorXd constraintLeastSquares::getSolutionVec
 (
     const Eigen::Ref<const Eigen::VectorXd> &b,
     const Eigen::Ref<const Eigen::VectorXd> &d
-)
+) const
 {
     INCFSI_CELL_PROFILE("constraintLeastSquares::getSolutionVec()");
     // step 1 : u = RbarT^-1 * d

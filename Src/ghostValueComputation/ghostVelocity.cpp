@@ -894,8 +894,15 @@ void ghostVelocity::shearFree_Vel_Third_Order
         }
         if (idata.vel_remote)
         {
-            //! ghost.cut_fit_remote: the same product, evaluated by the helper rank that holds the weights
+            //! ghost.cut_fit_remote: the same product (or, with factors, the same solve), evaluated by the helper rank
+            //! that holds the weights or the factors
             Sol_cached = Eigen::Map<const Eigen::VectorXd>(idata.vel_sol.data(), 26);
+        }
+        else if (cut_fit_cache_ == 2)
+        {
+            //! R1-3b: the first pass's solve, repeated with its stored factors on this pass's right-hand side
+            AMREX_ALWAYS_ASSERT(idata.vel_fac && idata.vel_fac->N == N_);
+            Sol_cached = solveCutFitFactors(*idata.vel_fac, bw);
         }
         else
         {
@@ -1111,11 +1118,38 @@ void ghostVelocity::shearFree_Vel_Third_Order
 
     //! reduce the shared-V u/v blocks (2N rows -> 2*min(N,10)); same minimiser (lsqReduce.H)
     Eigen::VectorXd Sol;
-    const bool store = cut_fit_cache_ && !cached;
-    //! the assembly above writes exactly the u/v block structure on the zeroed AC_, so the reduction need not check it
-    int nr = reduce_uv_ ? reduceSharedVandermondeUV(Mat, Vec_, N_, AR_, bR_, store ? &qrV_ : nullptr, false) : -1;
+    const bool store = cut_fit_cache_ == 1 && !cached;       //! A6: compute and store the weights
+    const bool storeFac = cut_fit_cache_ == 2 && !cached;    //! R1-3b: keep the factors
+    std::shared_ptr<CutFitFactors> fac;
+    if (storeFac) fac = std::make_shared<CutFitFactors>();
+    //! the assembly above writes exactly the u/v block structure on the zeroed AC_, so the reduction need not check it.
+    //! With factors, V is factored straight into the stored object: the same algorithm on the same contiguous copy of V
+    Eigen::HouseholderQR<Eigen::MatrixXd> *qrOut = store ? &qrV_ : (storeFac ? &fac->qrV : nullptr);
+    int nr = reduce_uv_ ? reduceSharedVandermondeUV(Mat, Vec_, N_, AR_, bR_, qrOut, false) : -1;
     Eigen::MatrixXd Wd, Wb;
-    if (nr > 0)
+    if (storeFac)
+    {
+        //! R1-3b: the solve of cut_fit_cache = 0 (the constrained QR is computed in the stored object instead of a local
+        //! one; the same operations), and the factors kept for the later passes of this geometry
+        fac->N = N_;
+        fac->p = static_cast<int>(Constr_.rows());
+        if (nr > 0)
+        {
+            fac->reduced = true;
+            fac->cls.compute(AR_.topLeftCorner(nr, Size_Loc), Constr_.rows());
+            Sol = fac->cls.getSolutionVec(bR_.head(nr - Constr_.rows()), Constr_);
+        }
+        else
+        {
+            fac->reduced = false;
+            fac->cls.compute(Mat, Constr_.rows());
+            Sol = fac->cls.getSolutionVec(Vec_, Constr_);
+        }
+        idata.vel_fac = std::move(fac);
+        idata.vel_fit_rows = 3 * N_;
+        cut_fit_computed_++;
+    }
+    else if (nr > 0)
     {
         constraintLeastSquares cls(AR_.topLeftCorner(nr, Size_Loc), Constr_.rows());
         Sol = cls.getSolutionVec(bR_.head(nr - Constr_.rows()), Constr_);
@@ -1168,6 +1202,28 @@ void ghostVelocity::shearFree_Vel_Third_Order
         return;
     }
     shearFreeThirdOutputs(idata, U, Sol, MU_0, deltax);
+}
+
+//! R1-3b: the solve of the first pass on a new right-hand side. bw = [w u; w v; w w] over the stencil, as the assembly in
+//! shearFree_Vel_Third_Order builds Vec_ (and cachedFitRhs builds bw). The steps are those of the first pass: the u and
+//! v parts copied into fresh vectors and multiplied by Q_V^T (reduceSharedVandermondeUV), the reduced right-hand side
+//! [(Q_V^T bu)_{0:k}; (Q_V^T bv)_{0:k}; bw], and constraintLeastSquares::getSolutionVec with the (zero) constraint
+//! right-hand side. getSolutionVec copies b and d into fresh vectors before any arithmetic, and the stored QR objects
+//! are those of the first pass, so every operation sees the same numbers in the same memory layout: the same result.
+Eigen::VectorXd ghostVelocity::solveCutFitFactors(const CutFitFactors &f, const Eigen::Ref<const Eigen::VectorXd> &bw)
+{
+    const Eigen::VectorXd d = Eigen::VectorXd::Zero(f.p);
+    if (!f.reduced) return f.cls.getSolutionVec(bw, d);
+    const int N = f.N;
+    const int k = std::min(N, 10);
+    Eigen::VectorXd bu = bw.segment(0, N), bv = bw.segment(N, N);
+    bu.applyOnTheLeft(f.qrV.householderQ().transpose());
+    bv.applyOnTheLeft(f.qrV.householderQ().transpose());
+    Eigen::VectorXd br(2 * k + N);
+    br.segment(0, k) = bu.head(k);
+    br.segment(k, k) = bv.head(k);
+    br.segment(2 * k, N) = bw.segment(2 * N, N);
+    return f.cls.getSolutionVec(br, d);
 }
 
 //! outputs of the 3rd-order shear-free velocity fit from its solution vector (ghost velocity; per intercept the

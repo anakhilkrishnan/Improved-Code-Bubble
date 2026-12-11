@@ -947,19 +947,23 @@ void incFSI::SetInterfacePressureVel(int lev)
 }
 
 // using ghostPressure, CLS and LS class
-//! A5/A6: ghost.cut_fit_cache = 1 (default) caches the cut-cell fit weights per geometry (in InterceptData);
+//! Cut-cell fit cache per geometry (ghost.cut_fit_cache):
+//!   0  none: every pass assembles, factors and solves the velocity and pressure fits of every cut cell;
+//!   1  weights (A5/A6, the default from 2026-10-07 to R1-3b): the first pass also computes the weights of the solution
+//!      on the data, later passes apply them (200-step check at np 32 against 0: 6.0e-12, iterations identical);
+//!   2  factors (R1-3b, default since patch 0014): the first pass keeps the factorizations, later passes repeat only the
+//!      solve. Every pass gives the same numbers as 0, bit for bit; about half the memory of 1 (docs/r1-3-cut-cell-fits.md).
 //! ghost.cut_fit_cache_verify = 1 also recomputes the direct fit on cached passes and logs the max difference
 static void cutFitCacheParams(int &on, int &verify)
 {
     static int c_on = -1, c_verify = 0;
     if (c_on == -1)
     {
-        //! default on since 2026-10-07 (200-step check at np 32: 6.0e-12, iterations identical; docs/design_cut_fit_cache.md);
-        //! ghost.cut_fit_cache = 0 restores the per-pass fits
-        c_on = 1;
+        c_on = 2;
         amrex::ParmParse ppg("ghost");
         ppg.query("cut_fit_cache", c_on);
         ppg.query("cut_fit_cache_verify", c_verify);
+        if (c_on < 0 || c_on > 2) amrex::Abort("ghost.cut_fit_cache must be 0, 1 or 2");
     }
     on = c_on;
     verify = c_verify;
@@ -1027,13 +1031,21 @@ const amrex::iMultiFab *incFSI::gridCover(int lev)
 static int cutFitRemote()
 {
     //! ghost.cut_fit_remote (default 1): with the distribution, helpers keep the weights and evaluate the fits each pass
-    //! (exact: the same products on the same data); 0 ships the weights to the owners
+    //! (exact: the same products on the same data); 0 ships the weights to the owners. With factors
+    //! (ghost.cut_fit_cache = 2) the helpers always keep them: there is no shipping path for factors.
     static int r = -1;
     if (r == -1)
     {
         r = 1;
         amrex::ParmParse ppg("ghost");
         ppg.query("cut_fit_remote", r);
+        int on = 0, verify = 0;
+        cutFitCacheParams(on, verify);
+        if (on == 2 && r == 0)
+        {
+            amrex::Print() << "ghost.cut_fit_remote = 0 ignored: with ghost.cut_fit_cache = 2 the helper ranks keep the factors\n";
+            r = 1;
+        }
     }
     return r;
 }
@@ -1065,6 +1077,8 @@ static void cutFitDistributeParams(int &on, int &verify)
 //! rebuilds the cut cell on a local label box with zero fields and runs the unchanged code (fillGhostVelocity,
 //! setInterfaceData + fillGhostAndComputeWeights), so it computes the owner's weights. The weights (velocity 3N x 26,
 //! pressure (p + N) x 10, Interpolation_weights) return to the owners; every pass, including the first, then uses them.
+//! R1-3b (ghost.cut_fit_cache = 2): the helper keeps the factorizations instead (CutRemoteEntry::vf, pf) and only the
+//! Interpolation_weights return; every pass, including the first, is then solved by the helper (remoteEvalCutFits).
 long incFSI::distributeCutFitWeights(int lev, bool verify)
 {
     BL_PROFILE("incFSI::distributeCutFitWeights()");
@@ -1199,8 +1213,10 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
         BL_PROFILE("incFSI::distributeCutFitWeights()_compute");
         ghostVelocity gv;
         ghostPressure gp;
-        gv.setCutFitCache(1, 0);
-        gp.setCutFitCache(1, 0);
+        int cache_mode = 0, cache_verify = 0;
+        cutFitCacheParams(cache_mode, cache_verify);
+        gv.setCutFitCache(cache_mode, 0);   //! 1: the helper computes weights; 2 (R1-3b): it keeps the factors
+        gp.setCutFitCache(cache_mode, 0);
         gp.setInterfaceBCType(amrex::LinOpBCType::Dirichlet);
         amrex::BoxArray noba;   //! never queried: every stencil cell lies in the label box (vbx)
         for (int src = 0; src < nprocs; src++)
@@ -1267,7 +1283,8 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
                     CutRemoteEntry e;
                     e.nv = 3 * cnt;
                     e.vw = std::move(s.vel_fit_w);
-                    if (want_p) { e.np = s.p_fit_rows; e.pw = std::move(s.p_fit_w); }
+                    e.vf = std::move(s.vel_fac);    //! R1-3b: the factors (empty with weights)
+                    if (want_p) { e.np = s.p_fit_rows; e.pw = std::move(s.p_fit_w); e.pf = std::move(s.p_fac); }
                     cut_remote_store_[src].push_back(std::move(e));
                 }
                 wcount_out[src] += static_cast<int>(nw);
@@ -1458,14 +1475,28 @@ void incFSI::remoteEvalCutFits(int lev, int which)
                 if (which == 0)
                 {
                     AMREX_ALWAYS_ASSERT(n == e.nv);
-                    Eigen::Map<const Eigen::MatrixXd> Wm(e.vw.data(), n, 26);
-                    sol = Wm.transpose() * v;                //! as shearFree_Vel_Third_Order: Wm^T bw
+                    if (e.vf)
+                    {
+                        sol = ghostVelocity::solveCutFitFactors(*e.vf, v);   //! R1-3b: the owner's first-pass solve
+                    }
+                    else
+                    {
+                        Eigen::Map<const Eigen::MatrixXd> Wm(e.vw.data(), n, 26);
+                        sol = Wm.transpose() * v;                //! as shearFree_Vel_Third_Order: Wm^T bw
+                    }
                 }
                 else
                 {
                     AMREX_ALWAYS_ASSERT(n == e.np);
-                    Eigen::Map<const Eigen::MatrixXd> Wm(e.pw.data(), n, 10);
-                    sol = Wm.transpose() * v.head(n);        //! as ghostPressure::CLS: Wm^T P_.head(nTotal)
+                    if (e.pf)
+                    {
+                        sol = ghostPressure::solveCutFitFactors(*e.pf, v.head(n));   //! R1-3b
+                    }
+                    else
+                    {
+                        Eigen::Map<const Eigen::MatrixXd> Wm(e.pw.data(), n, 10);
+                        sol = Wm.transpose() * v.head(n);        //! as ghostPressure::CLS: Wm^T P_.head(nTotal)
+                    }
                 }
                 obuf.insert(obuf.end(), sol.data(), sol.data() + ncoef);
                 oc[src] += ncoef;

@@ -22,8 +22,9 @@ Memory reports from the AMReX memory profiler (`build3d-tpmp`, patch 0011; `test
 |---|---|
 | 2 steps, default | 2,032 MB |
 | 2 steps, `ghost.cut_fit_cache = 0` (no cut-cell weights) | 893 MB |
+| 2 steps, `ghost.cut_fit_cache = 2` (cut-cell factors, default since 0014) | 1,652 MB |
 | 60 steps, 0011 (outer-fit dictionary without a limit) | 2,524 MB |
 | 60 steps, 0013 (dictionary limited, default) | 2,318 MB |
 
-- **The cut-cell weight cache** (A6 velocity, A5 pressure) holds more than half of the process memory: 1.14 GB of 2.03 GB at 32³. It is the main candidate for the 700 MB per rank at np = 8. Part b of R1-3 would replace it with stored factorizations of about half the size (`docs/r1-3-cut-cell-fits.md`, section 5).
+- **The cut-cell weight cache** (A6 velocity, A5 pressure) holds more than half of the process memory: 1.14 GB of 2.03 GB at 32³. It is the main candidate for the 700 MB per rank at np = 8. Since 0014 the default keeps factorizations instead, about two thirds of the size (`docs/r1-3-cut-cell-fits.md`, section 7).
 - **The outer-fit pattern dictionary** of R1-1 grew without limit in 0009–0012 (20,724 → 53,804 patterns in 60 steps, +0.5 GB at 32³). Patch 0013 limits it (`docs/r1-1-outer-fit-pattern-reuse.md`, section 7).

@@ -28,8 +28,17 @@ public:
 	 */
 	constraintLeastSquares(const Eigen::Ref<const Eigen::MatrixXd> &AC, int p);
 
-	// destructor:
-	~constraintLeastSquares();
+	// R1-3b: an empty object, factored later with compute() (kept in a CutFitFactors)
+	constraintLeastSquares() = default;
+	constraintLeastSquares(const constraintLeastSquares &) = default;
+	constraintLeastSquares(constraintLeastSquares &&) = default;
+	constraintLeastSquares &operator=(const constraintLeastSquares &) = default;
+	constraintLeastSquares &operator=(constraintLeastSquares &&) = default;
+	~constraintLeastSquares() = default;
+
+	// the factorization the constructor does
+	void compute(const Eigen::Ref<const Eigen::MatrixXd> &AC, int p);
+	int p() const { return static_cast<int>(p_); }
 
 	/**************************** functions *********************************/
 
@@ -38,7 +47,7 @@ public:
 	Eigen::MatrixXd &getQbar() { return Qbar; }
 	Eigen::MatrixXd &getRbar() { return Rbar; }
 
-	Eigen::VectorXd getSolutionVec(const Eigen::Ref<const Eigen::VectorXd> &b, const Eigen::Ref<const Eigen::VectorXd> &d);
+	Eigen::VectorXd getSolutionVec(const Eigen::Ref<const Eigen::VectorXd> &b, const Eigen::Ref<const Eigen::VectorXd> &d) const;
 
 	// get solution vector when vector d is zero but b is non-zero
 	Eigen::VectorXd getSolutionVec_b(const Eigen::Ref<const Eigen::VectorXd> &b);
@@ -67,8 +76,8 @@ private:
 
 	/****************************   data    *********************************/
 
-	unsigned int mp_, n_, p_;
-	unsigned int m_;
+	unsigned int mp_ = 0, n_ = 0, p_ = 0;
+	unsigned int m_ = 0;
 
 	Eigen::HouseholderQR<Eigen::MatrixXd> qr_ac_; // QR decomposition of AC
 	Eigen::MatrixXd Q2T, R;                       // Q2^T (n x p), R (n x n)

@@ -409,7 +409,11 @@ private:
 	//! ghost.cut_fit_remote = 1: helpers keep the cut-cell weights (docs/design_cut_fit_remote.md); per pass the owners send the
 	//! right-hand sides of their remote fits (which = 0: velocity, 1: pressure) and receive the solution coefficients
 	void remoteEvalCutFits(int lev, int which);
-	struct CutRemoteEntry { std::vector<double> vw, pw; int nv = 0, np = 0; };
+	struct CutRemoteEntry
+	{
+		std::vector<double> vw, pw; int nv = 0, np = 0;
+		std::shared_ptr<CutFitFactors> vf, pf;   //! R1-3b (ghost.cut_fit_cache = 2): factors instead of weights
+	};
 	std::vector<std::vector<CutRemoteEntry>> cut_remote_store_;   //! helper side: [source rank][slot]
 	std::vector<int> cut_remote_next_;                            //! owner side: next slot per helper rank
 	long cut_remote_epoch_ = -1;

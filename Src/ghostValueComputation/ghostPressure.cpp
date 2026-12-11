@@ -428,8 +428,15 @@ void ghostPressure::CLS
     {
         if (idata.p_remote)
         {
-            //! ghost.cut_fit_remote: the same product, evaluated by the helper rank that holds the weights
+            //! ghost.cut_fit_remote: the same product (or, with factors, the same solve), evaluated by the helper rank
+            //! that holds the weights or the factors
             soln_c = Eigen::Map<const Eigen::VectorXd>(idata.p_sol.data(), ncoef);
+        }
+        else if (cut_fit_cache_ == 2)
+        {
+            //! R1-3b: the first pass's solve, repeated with its stored factors on this pass's [d; b]
+            AMREX_ALWAYS_ASSERT(idata.p_fac && idata.p_fac->N + idata.p_fac->p == nTotal);
+            soln_c = solveCutFitFactors(*idata.p_fac, P_.head(nTotal));
         }
         else
         {
@@ -465,6 +472,26 @@ void ghostPressure::CLS
 
     auto AC_view = AC.block(0, 0, nTotal, ncols);
 
+    if (cacheable && cut_fit_cache_ == 2 && !cached)
+    {
+        //! R1-3b: the solve and the interpolation weights of cut_fit_cache = 0 (the QR is computed in the stored object
+        //! instead of a local one; the same operations), and the factors kept for the later passes of this geometry.
+        //! The interpolation weights depend only on the matrix, so the first pass's values are those every later
+        //! pass would compute again.
+        auto fac = std::make_shared<CutFitFactors>();
+        fac->N = nInternal;
+        fac->p = nConstraints;
+        fac->cls.compute(AC_view, nConstraints);
+        soln = fac->cls.getSolutionVec(b_view, d_view);
+        fac->cls.getWts(idata.Interpolation_weights);
+        idata.p_fac = std::move(fac);
+        idata.p_fit_rows = nTotal;
+        cut_fit_computed_++;
+        P(idata.cellid_) = soln(0);
+        computePInterface(soln, idata, order);
+        return;
+    }
+
     constraintLeastSquares cls(AC_view, nConstraints);
     soln = cls.getSolutionVec(b_view, d_view);
     if (cached)
@@ -482,7 +509,7 @@ void ghostPressure::CLS
         return;
     }
     cls.getWts(idata.Interpolation_weights);
-    if (cacheable)
+    if (cacheable && cut_fit_cache_ == 1)
     {
         //! R1-3: Wb is copied straight from the first rows of V (one copy instead of two)
         Eigen::MatrixXd Wd, V;
@@ -497,6 +524,14 @@ void ghostPressure::CLS
 
     P(idata.cellid_) = soln(0);
     computePInterface(soln, idata, order);
+}
+
+//! R1-3b: the first pass's solve on a new right-hand side rhs = P_.head(nTotal) = [interface P (p); stencil P (N)]. The
+//! direct path passes b = the stencil part and d = the interface part (setupSystem_CLS copies them unchanged from P_);
+//! getSolutionVec copies both into fresh vectors before any arithmetic, so the result is the same, bit for bit.
+Eigen::VectorXd ghostPressure::solveCutFitFactors(const CutFitFactors &f, const Eigen::Ref<const Eigen::VectorXd> &rhs)
+{
+    return f.cls.getSolutionVec(rhs.segment(f.p, f.N), rhs.head(f.p));
 }
 
 void ghostPressure::computePInterface

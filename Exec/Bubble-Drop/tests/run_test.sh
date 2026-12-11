@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Run one regression/profiling case into its own directory.
 #
-#   usage:  tests/run_test.sh <inputs-file> <nprocs> <run-name>
+#   usage:  tests/run_test.sh <inputs-file> <nprocs> <run-name> [name=value ...]
 #   e.g.    tests/run_test.sh tests/inputs.drop-small 1 small-np1-a
+#           tests/run_test.sh tests/inputs.drop-small 1 small-np1-c0 ghost.cut_fit_cache=0
 #
+# Settings given as name=value after the run name are appended to the run's copy of
+# the inputs file (a later line overrides an earlier one) and listed in run_info.txt.
 # Run it from Exec/Bubble-Drop (where run.exe is built). Results go to
 # runs/<run-name>/. Optional environment variables:
 #   EXE=/path/to/run.exe      executable (default: ./run.exe)
@@ -13,14 +16,22 @@
 
 set -uo pipefail
 
-if [ $# -ne 3 ]; then
-    sed -n '2,13p' "$0"
+if [ $# -lt 3 ]; then
+    sed -n '2,17p' "$0"
     exit 2
 fi
 
 inputs=$1
 np=$2
 name=$3
+shift 3
+extra=("$@")                 # (the ${a[@]+...} forms below keep bash 4.2 with set -u happy when empty)
+for kv in ${extra[@]+"${extra[@]}"}; do
+    case "$kv" in
+        *=*) ;;
+        *) echo "extra setting '$kv' is not of the form name=value"; exit 2 ;;
+    esac
+done
 exe=${EXE:-$PWD/run.exe}
 mpirun_cmd=${MPIRUN:-mpirun}
 npflag=${NPFLAG--np}
@@ -34,6 +45,12 @@ dir=runs/$name
 exe=$(cd "$(dirname "$exe")" && pwd)/$(basename "$exe")
 mkdir -p "$dir/Output"
 cp "$inputs" "$dir/inputs"
+extra_txt="${extra[*]+${extra[*]}}"
+if [ -n "$extra_txt" ]; then
+    echo "" >> "$dir/inputs"
+    echo "# ---- added by run_test.sh ----" >> "$dir/inputs"
+    for kv in ${extra[@]+"${extra[@]}"}; do echo "${kv%%=*} = ${kv#*=}" >> "$dir/inputs"; done
+fi
 cd "$dir" || exit 2
 
 # what was run, so profiles from different patch levels can be told apart
@@ -42,7 +59,7 @@ srcdir=$(dirname "$exe")
     echo "date:    $(date)"
     echo "host:    $(hostname)"
     echo "nprocs:  $np"
-    echo "inputs:  $inputs"
+    echo "inputs:  $inputs${extra_txt:+ (plus: $extra_txt)}"
     echo "exe:     $exe"
     echo "commit:  $(git -C "$srcdir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     echo "local changes: $(git -C "$srcdir" status --porcelain -- ../../Src . 2>/dev/null | wc -l) files"

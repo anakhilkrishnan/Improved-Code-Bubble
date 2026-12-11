@@ -53,7 +53,7 @@ Sections 1 to 4 describe each one as the code implements it. The code reads abou
 
 | input | default | meaning |
 |---|---|---|
-| `ghost.cut_fit_cache` | 1 | cache the fit weights of every cut cell for the current geometry (0 = original) |
+| `ghost.cut_fit_cache` | 1 | cache the fit weights of every cut cell for the current geometry (0 = original). Since patch 0014 the default is 2, a cache of the factorizations whose results equal 0 (`docs/r1-3-cut-cell-fits.md`, section 7) |
 | `ghost.cut_fit_cache_verify` | 0 | also do the direct fit on cached passes and record the difference (diagnostic) |
 
 **What it does.** Every cut cell (a cell next to the interface that needs a ghost value) gets a local polynomial fit by constrained least squares. The data are the values within ±`stencil` cells, and the interface conditions act as constraints.

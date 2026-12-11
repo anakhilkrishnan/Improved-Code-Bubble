@@ -97,13 +97,19 @@ tests/run_test.sh tests/inputs.drop-small 8 small-np8-b
 
 ```
 
+**Extra settings** for one run go after the run name as `name=value`; they are appended to the run's copy of the inputs file and listed in `run_info.txt`. For example, the reference run without the cut-cell cache:
+
+```bash
+tests/run_test.sh tests/inputs.drop-small 1 small-np1-c0 ghost.cut_fit_cache=0
+```
+
 On the cluster, submit the pair as one job. `tests/slurm_test.sh` loads the same modules and settings as your debug job script, runs the case twice with `mpiexec -n`, and compares the two runs:
 
 ```bash
 sbatch tests/slurm_test.sh tests/inputs.drop-medium     # 96 ranks on 2 nodes, debug partition, 1 h
 ```
 
-Options given to `sbatch` override the defaults at the top of the script, e.g. `sbatch --partition=<name> --nodes=1 --ntasks=32 tests/slurm_test.sh tests/inputs.drop-medium`. The debug partition needs at least 2 nodes / 96 CPUs. Its log goes to `job.<id>.out` and `job.<id>.err`; the compare result is also saved in `runs/medium-np96-compare.txt`.
+Extra settings work the same way after the tag (`sbatch tests/slurm_test.sh tests/inputs.drop-medium c0 ghost.cut_fit_cache=0`), and `RUNS=1 sbatch ...` makes one run instead of a pair. Options given to `sbatch` override the defaults at the top of the script, e.g. `sbatch --partition=<name> --nodes=1 --ntasks=32 tests/slurm_test.sh tests/inputs.drop-medium`. The debug partition needs at least 2 nodes / 96 CPUs. Its log goes to `job.<id>.out` and `job.<id>.err`; the compare result is also saved in `runs/medium-np96-compare.txt`.
 
 Each run gets its own folder under `runs/` with the inputs, `run_info.txt` (commit, ranks, CPU model, SLURM job and nodes, wall time), `stdout.txt`, `profile.txt`, `log`, `Data.dat`, the two checkpoints and the final plotfile.
 

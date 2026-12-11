@@ -221,3 +221,20 @@ Each entry gives:
 - **Checked by:** Claude, local build, 32³:
   - **4 steps:** np = 1 (option A inputs) and np = 2 (default inputs) identical to the 0011 runs.
   - **60 steps, np = 1, option A inputs:** with the default limit and with `ghost.outer_fit_pattern_keep = 1`, identical to the 0011 run without a limit. Dictionary at the end: 21,980 (largest 40,500) against 53,804. Extra fits: about 20,000, about 2 s over the 60 steps. `VmRSS` after 60 steps: 2,318 MB against 2,524 MB.
+
+## 0014: R1-3 part b, factorization cache for the cut-cell fits (2026-12-11)
+
+- **Patch:** `0014-R1-3b-cut-cell-factor-cache.patch`
+- **Item:** R1-3 part b (your decision, 2026-12-11)
+- **Files:** `Src/ghostValueComputation/cutFitFactors.H` (new), `constraintLeastSquares.H`, `constraintLeastSquares.cpp`, `ghostVelocity.H`, `ghostVelocity.cpp`, `ghostPressure.H`, `ghostPressure.cpp`, `Src/Interface/InterceptData.H`, `Src/incFSI/incFSI.H`, `Src/incFSI/incFSI_interface.cpp`, `Exec/Bubble-Drop/tests/run_test.sh`, `slurm_test.sh`, `tests/README.md`, `README.md`, `docs/r1-3-cut-cell-fits.md` (section 7), `docs/memory-profiles.md`, `docs/baseline-optimizations.md`, `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **`ghost.cut_fit_cache` has a new setting 2, now the default:** the first pass after an interface move keeps the factorizations of the velocity and pressure fits of every cut cell; later passes repeat only the solve with them. Setting 1 (the weights, the old default) and 0 (no cache) are unchanged.
+  - **At np > 1** helper ranks keep the factors and solve each pass's right-hand side (the existing distribution and remote evaluation, with factors in place of weights).
+  - **`run_test.sh` and `slurm_test.sh`** accept extra `name=value` settings for a run (appended to its inputs copy); `RUNS=1` makes `slurm_test.sh` run once.
+- **Effect on results:** **changes results at round-off level against the old default** (setting 1), as agreed: they are now bitwise identical to `ghost.cut_fit_cache = 0`. `ghost.cut_fit_cache = 1` reproduces the old default bit for bit. **Runs from 0014 on are the new baselines.**
+- **Checked by:** Claude, local build, against the 0013 build:
+  - **Setting 2 against 0013 with `ghost.cut_fit_cache = 0`:** identical at 32³ np = 1 (option A inputs) and np = 2 (default inputs, distributed and remote), and at 48³ np = 1.
+  - **Setting 0 against 0013 setting 0** (np = 1), and **setting 1 against 0013's default** (np = 1 and 2): identical.
+  - **Setting 2 against setting 1:** different at round-off (pressure 4.4e-16), as expected.
+  - **Time, 32³, 4 steps, back to back:** np = 1 38.6 s → 31.6 s (−18 %; cut-cell velocity fits −42 %); np = 2 22.9 s → 21.3 s (−7 %).
+  - **Memory, 32³, 2 steps, np = 1:** 2,032 MB → 1,652 MB (setting 0: 893 MB).

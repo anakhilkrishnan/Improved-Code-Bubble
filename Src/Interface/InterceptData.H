@@ -12,10 +12,13 @@ Date: Fri Jan  1 10:32:22 2021
 
 #include <AMReX_IntVect.H>
 #include <AMReX_Array.H>
+#include <memory>
 #include <utility>
 
 namespace mycode
 {
+
+struct CutFitFactors;   //! R1-3b, ghostValueComputation/cutFitFactors.H
 
 struct InterceptData
 {
@@ -57,6 +60,9 @@ struct InterceptData
 	/// right-hand side and receives the solution coefficients (vel_sol: 26, p_sol: 10)
 	int vel_remote = 0, p_remote = 0, remote_rank = -1, remote_slot = -1;
 	std::vector<double> vel_sol, p_sol;
+	/// R1-3b (ghost.cut_fit_cache = 2): factors of the velocity and pressure fits of this geometry, kept by the
+	/// rank that evaluates the fit (the owner, or with the distribution the helper's CutRemoteEntry)
+	std::shared_ptr<CutFitFactors> vel_fac, p_fac;
 };
 
 } /*End namespace mycode */

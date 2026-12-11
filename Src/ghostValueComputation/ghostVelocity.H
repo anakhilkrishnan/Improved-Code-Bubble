@@ -16,6 +16,7 @@ Date: Mon Jun 16 23:30:31 2025
 #include <AMReX_BoxArray.H>
 #include <AMReX_Array4.H>
 #include <InterceptData.H>
+#include <cutFitFactors.H>
 
 namespace mycode
 {
@@ -67,8 +68,12 @@ public:
 	}
 	//! 3rd-order outer-layer fit as fillOuterLayerVelocity (PORDER == 3), also returning the weights
 	//! wts[(a*3 + comp)*N + i] of output a (u, v, w at the cell) on velocity component comp at stencil cell i
-	//! A6 cut-cell fit cache (ghost.cut_fit_cache; weights stored in InterceptData::vel_fit_w)
+	//! cut-cell fit cache (ghost.cut_fit_cache): 0 none, 1 weights (A6, InterceptData::vel_fit_w),
+	//! 2 factors (R1-3b, InterceptData::vel_fac; every pass bit-identical to 0)
 	void setCutFitCache(int on, int verify) { cut_fit_cache_ = on; cut_fit_verify_ = verify; }
+	//! R1-3b: solution of the stored velocity fit for the right-hand side bw (as cachedFitRhs builds it), with the
+	//! operations of the first-pass solve (u/v reduction of bw with the stored QR of V, then the constrained solve)
+	static Eigen::VectorXd solveCutFitFactors(const CutFitFactors &f, const Eigen::Ref<const Eigen::VectorXd> &bw);
 	//! right-hand side bw of the cached 3rd-order shear-free fit of idt, built as shearFree_Vel_Third_Order builds it
 	//! (ghost.cut_fit_remote: sent to the helper rank that holds the weights)
 	void cachedFitRhs(InterceptData &idt, amrex::Array4<int const> const &pmask, amrex::Array4<amrex::Real> const &U,

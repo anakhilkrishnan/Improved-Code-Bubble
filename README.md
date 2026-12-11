@@ -56,7 +56,7 @@ The defaults are the optimised settings. The inputs files need no changes.
 |---|---|---|
 | `hypre.amg_reuse` | 1 | keep the BoomerAMG hierarchy across Poisson solves until the next regrid (0 = original behaviour) |
 | `hypre.amg_reuse_max` | 8 | rebuild the hierarchy after this many reuses |
-| `ghost.cut_fit_cache` | on | cache the least-squares fit weights of the cut cells between solves |
+| `ghost.cut_fit_cache` | 2 | cut-cell fits between solves: 2 keeps their factorizations (since 0014; results identical to 0), 1 keeps their weights (the default before 0014), 0 refits every pass |
 | `lb.memory_order` | AMReX default | set to 0 on both runs when comparing two runs value by value at np > 1 |
 | `lb.verbose` | 0 | log the load-balance efficiency at each regrid |
 

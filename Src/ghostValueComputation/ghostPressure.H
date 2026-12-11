@@ -14,6 +14,7 @@ Date: Tue Jun 10 15:54:24 2025
 
 #include <vector>
 #include <InterceptData.H>
+#include <cutFitFactors.H>
 
 #include <AMReX_MultiFab.H>
 #include <AMReX_LO_BCTYPES.H>
@@ -74,8 +75,12 @@ public:
 	/************************************************************************/
 
 // private members
-	//! A5 cut-cell fit cache (ghost.cut_fit_cache; weights stored in InterceptData::p_fit_w)
+	//! cut-cell fit cache (ghost.cut_fit_cache): 0 none, 1 weights (A5, InterceptData::p_fit_w),
+	//! 2 factors (R1-3b, InterceptData::p_fac; every pass bit-identical to 0)
 	void setCutFitCache(int on, int verify) { cut_fit_cache_ = on; cut_fit_verify_ = verify; }
+	//! R1-3b: solution of the stored pressure fit for rhs = [interface P; stencil P] (as cachedFitRhs builds it), with
+	//! the solve of the first pass (constraintLeastSquares::getSolutionVec(b = stencil part, d = interface part))
+	static Eigen::VectorXd solveCutFitFactors(const CutFitFactors &f, const Eigen::Ref<const Eigen::VectorXd> &rhs);
 	//! right-hand side [interface P; stencil P] of the cached CLS fit of idt, as CLS uses it (ghost.cut_fit_remote)
 	void cachedFitRhs(InterceptData &idt, amrex::Array4<int const> const &pmask, amrex::Array4<amrex::Real> const &P,
 	                  amrex::BoxArray &grid, const amrex::Real *dx, const amrex::Real *prob_lo, const amrex::Box &vbx,

@@ -1,6 +1,6 @@
 # R1-3: cut-cell fit passes
 
-Status (2026-12-11): part a (bitwise identical) implemented in patch 0012 and checked locally; part b (a different cache, results equal to `ghost.cut_fit_cache = 0`) waits for your decision (section 5).
+Status (2026-12-11): part a (bitwise identical) in patch 0012, checked by you at np = 1 and 8. Part b (your decision of 2026-12-11) in patch 0014: a cache of factorizations, default `ghost.cut_fit_cache = 2`, results bitwise identical to `ghost.cut_fit_cache = 0`; checked locally (section 7).
 
 ## 1. What the cut-cell fits are
 
@@ -83,3 +83,49 @@ The same idea would apply to the pressure fits, but they need the interpolation 
 ## 6. Found on the way
 
 `FIVC_layer_work`, the weighted sums of the outer-layer fits on every pass, is 7.9 % of the local 32³ run (6.5 % in your np = 1 profile). It is a gather loop: for every layer cell and stencil cell, the address in the velocity array is recomputed from the cell index. Precomputing each pattern's offsets as plain array offsets per box would keep the same products in the same order (bitwise identical). Added to `PROGRESS.md` as a follow-up of R1-1.
+
+## 7. Part b: the factorization cache (patch 0014)
+
+**Your decision (2026-12-11):** go ahead, with results bitwise identical to `ghost.cut_fit_cache = 0` instead of the old default.
+
+**What changed.** `ghost.cut_fit_cache` now has three settings:
+
+| setting | first pass after a move | later passes | results |
+|---|---|---|---|
+| 0 | assemble, factor, solve | assemble, factor, solve again | the reference |
+| 1 (default before 0014) | assemble, factor, solve, compute the weights | weighted sum | round-off from 0 |
+| **2 (default since 0014)** | assemble, factor, solve, **keep the factors** | **solve with the kept factors** | **bitwise identical to 0** |
+
+- `ghost.cut_fit_cache = 0` turns off both caches, velocity (A6) and pressure (A5), so setting 2 keeps factors for both fits; otherwise it could not match 0.
+- **Velocity** (`shearFree_Vel_Third_Order`): the QR of V from the u/v reduction and the constrained QR are kept in a `CutFitFactors` (`Src/ghostValueComputation/cutFitFactors.H`), owned by the cut cell's `InterceptData`. A later pass builds the right-hand side from the current velocities and calls `ghostVelocity::solveCutFitFactors`, which repeats the first pass's steps: copy the u and v parts, multiply by Q_V^T, form the reduced right-hand side, `getSolutionVec` with the zero constraint part.
+- **Pressure** (`ghostPressure::CLS`, third order, Dirichlet): the constrained QR is kept. A later pass calls `ghostPressure::solveCutFitFactors` on [interface P; stencil P]. The interpolation weights for the Poisson matrix are computed once, on the first pass; every later pass of setting 0 computes the same numbers again from the same factors.
+- **np > 1:** the distribution and the remote evaluation stay. A helper rank now keeps the factors (in `CutRemoteEntry`) and answers each pass's right-hand side with the same solve. With setting 2 the helpers always keep the factors (`ghost.cut_fit_remote = 0` is ignored with a message): there is no path to ship factors to the owners.
+- `constraintLeastSquares` gets an empty constructor and `compute()`, so its factors can live inside a `CutFitFactors`; `getSolutionVec` became `const`.
+
+**Why it is bitwise identical to setting 0.** A later pass does the same solve on the same factors: the factors are the very objects that solved the first pass, so their memory layout is unchanged, and the solve copies its right-hand sides into fresh vectors before any arithmetic, as the first pass does. The factorization of the same matrix gives the same numbers on every pass and on every rank, which is what setting 0 relies on as well.
+
+**Local checks** (32³, 4 steps with a regrid, against the 0013 build; the 48³ variant 2 steps):
+
+| run | compared with | result |
+|---|---|---|
+| np = 1, option A inputs, default (2) | 0013 with `ghost.cut_fit_cache = 0` | identical |
+| np = 2, default inputs, default (2), distributed and remote | 0013 with `ghost.cut_fit_cache = 0` (no distribution) | identical |
+| np = 1, `ghost.cut_fit_cache = 0` | 0013 with `ghost.cut_fit_cache = 0` | identical |
+| np = 1 and np = 2, `ghost.cut_fit_cache = 1` | 0013 default | identical |
+| 48³, np = 1, option A inputs, default (2) | 0013 with `ghost.cut_fit_cache = 0` | identical |
+| np = 1, setting 2 | setting 1 | different, at round-off (pressure 4.4e-16), as expected |
+
+**Time** (32³, 4 steps, same session, back to back):
+
+| | setting 1 | setting 2 | setting 0 |
+|---|---|---|---|
+| np = 1, whole run | 38.6 s | **31.6 s (−18 %)** | 40.3 s |
+| — cut-cell velocity fits | 16.0 s | **9.3 s (−42 %)** | 15.9 s |
+| — cut-cell pressure fits | 3.2 s | 2.9 s | 4.9 s |
+| np = 2, whole run | 22.9 s | **21.3 s (−7 %)** | 21.7 s |
+| — first-pass factors or weights, computed by all ranks | 8.6 s | 4.3 s | — |
+| — remote evaluation of later passes | 2.6 s | 4.3 s | — |
+
+At np = 2 the gain is smaller: the first pass is spread over the ranks and halves, but each later-pass evaluation is a solve instead of a weighted sum, about twice the arithmetic here. In your np = 8 profile the weighted sums took about 2.5 times their single-rank cost per cell (my estimate from the two profiles), which suggests they are limited by memory bandwidth there (each pass streams about 100 KB of weights per cut cell). A solve reads about two thirds as much, so np = 8 may come out better or worse than this local np = 2 run; your np = 8 run will tell. Setting 1 stays available.
+
+**Memory** (32³, 2 steps, np = 1, `VmRSS` after step 2): setting 1 2,032 MB; **setting 2 1,652 MB**; setting 0 893 MB. The factors take about two thirds of the weights' space (not half, as estimated in section 5: each also keeps a 26 × 26 triangular matrix and the constraint factors). At your `drop-small` np = 1 size this is roughly −1.4 GB.
