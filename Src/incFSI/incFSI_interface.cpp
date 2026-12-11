@@ -1937,15 +1937,15 @@ void incFSI::OuterFitPatternStats(int lev)
     seen.insert(current.begin(), current.end());
     long n_dict = static_cast<long>(seen.size());
 
-    long sums[7] = {n_cells, n_cells_seen, n_distinct, n_new, n_dict,
-                    outer_fit_patterns_new_, static_cast<long>(outer_fit_patterns_.size())};
-    amrex::ParallelDescriptor::ReduceLongSum(sums, 7);
+    long sums[8] = {n_cells, n_cells_seen, n_distinct, n_new, n_dict,
+                    outer_fit_patterns_new_, static_cast<long>(outer_fit_patterns_.size()), outer_fit_patterns_evicted_};
+    amrex::ParallelDescriptor::ReduceLongSum(sums, 8);
     const long epoch = (static_cast<int>(geom_epoch_.size()) > lev) ? geom_epoch_[lev] : 0;
     amrex::PrintToFile("log") << "outer fit patterns (geometry " << epoch << ", lev " << lev << "): cells " << sums[0]
                               << ", cells with a pattern seen in earlier geometries " << sums[1]
                               << ", distinct patterns " << sums[2] << ", new patterns " << sums[3]
                               << ", dictionary " << sums[4] << "; fits computed by outer_fit_patterns " << sums[5]
-                              << ", its dictionary " << sums[6] << " (sums over ranks)\n";
+                              << ", its dictionary " << sums[6] << ", dropped " << sums[7] << " (sums over ranks)\n";
 }
 
 //! R1-1: true if every stencil offset (x_neighbour - x_cell) / dx on level lev is an exact integer. With
@@ -1987,6 +1987,7 @@ void incFSI::assignOuterFitPatterns(int lev)
     std::vector<amrex::IntVect> pts;
     std::vector<double> wv;
     long n_new = 0;
+    const long gen = ++outer_fit_patterns_gen_;
     for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
     {
         const int li = mfi.LocalIndex();
@@ -2044,6 +2045,7 @@ void incFSI::assignOuterFitPatterns(int lev)
                     it = outer_fit_patterns_.emplace(key, std::move(pat)).first;
                     n_new++;
                 }
+                it->second.used = gen;
                 OuterFitEntry &e = entries[n];
                 e.pat = &it->second;   //! unordered_map elements keep their address when the map grows
                 e.valid = true;
@@ -2051,6 +2053,37 @@ void incFSI::assignOuterFitPatterns(int lev)
         }
     }
     outer_fit_patterns_new_ = n_new;
+
+    //! R1-1c: drop the patterns not used in the latest `keep` assignments (ghost.outer_fit_pattern_keep, default 8;
+    //! 0 keeps every pattern for the whole run, as 0009 did). Without this the dictionary grows with every pattern
+    //! the moving interface ever produced (a 60-step local run: 20,724 -> 53,804 patterns, +0.5 GB). Dropping is
+    //! exact: a pattern that returns gets its weights computed again by the same code from the same numbers.
+    //! Only patterns of earlier assignments are dropped; every cache entry points to a pattern of this one.
+    static int keep = -1;
+    if (keep < 0)
+    {
+        keep = 8;
+        amrex::ParmParse ppg("ghost");
+        ppg.query("outer_fit_pattern_keep", keep);
+        if (keep < 0) keep = 0;
+    }
+    long n_evicted = 0;
+    if (keep > 0)
+    {
+        for (auto it = outer_fit_patterns_.begin(); it != outer_fit_patterns_.end();)
+        {
+            if (it->second.used <= gen - keep)
+            {
+                it = outer_fit_patterns_.erase(it);
+                n_evicted++;
+            }
+            else
+            {
+                ++it;
+            }
+        }
+    }
+    outer_fit_patterns_evicted_ = n_evicted;
 }
 
 void incFSI::FillInVelocityComponents(int lev)

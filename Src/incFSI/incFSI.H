@@ -356,12 +356,14 @@ private:
 
 	//! A4 outer-layer fit cache (ghost.outer_fit_cache; docs/design_outer_fit_cache.md)
 	//! R1-1 (ghost.outer_fit_patterns): the fit of an outer-layer cell depends only on its stencil pattern (which
-	//! neighbours are used), when the offsets are exact (incFSI::outerFitOffsetsExact). One entry per pattern,
-	//! kept for the whole run on each rank (docs/r1-1-outer-fit-pattern-reuse.md)
+	//! neighbours are used), when the offsets are exact (incFSI::outerFitOffsetsExact). One entry per pattern on
+	//! each rank (docs/r1-1-outer-fit-pattern-reuse.md). R1-1c: an entry not used in the latest
+	//! ghost.outer_fit_pattern_keep assignments is dropped (recomputed, identically, if its pattern returns)
 	struct OuterFitPattern
 	{
 		std::vector<amrex::IntVect> off; //! stencil offsets from the cell, in collection order
 		std::vector<double> w;           //! 9N weights (see ghostVelocity::applyCachedFit)
+		long used = 0;                   //! R1-1c: the latest assignment (outer_fit_patterns_gen_) that used it
 	};
 	struct OuterFitEntry
 	{
@@ -373,6 +375,8 @@ private:
 	};
 	std::unordered_map<std::string, OuterFitPattern> outer_fit_patterns_; //! R1-1: pattern bits -> fit
 	long outer_fit_patterns_new_ = 0;  //! R1-1: patterns added in the latest geometry (summed over ranks)
+	long outer_fit_patterns_gen_ = 0;  //! R1-1c: number of assignOuterFitPatterns calls so far
+	long outer_fit_patterns_evicted_ = 0; //! R1-1c: patterns dropped after the latest assignment
 	//! R1-1: give every outer-layer cell of the new geometry its pattern's fit, computing the fits of new patterns
 	void assignOuterFitPatterns(int lev);
 	//! R1-1: true if every stencil offset on level lev is an exact integer (dx a power of two, prob_lo a multiple of dx/2)

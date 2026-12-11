@@ -206,3 +206,18 @@ Each entry gives:
   - **32³, 4 steps with a regrid:** np = 1 (option A inputs) and np = 2 (default inputs): checkpoints and `Data.dat` identical. Times, back to back: np = 1 42.7 s → 38.0 s; np = 2 26.7 s → 23.8 s (both −11 %). Cut-cell velocity fits at np = 1 −17 %, pressure fits −35 %.
   - **32³, 2 steps with `ghost.cut_fit_cache = 0`** (the path without the cache): identical.
   - **48³, 2 steps, np = 1, option A inputs:** identical to the 0009 run.
+
+## 0013: R1-1c, limit on the outer-fit pattern dictionary; memory findings (2026-12-11)
+
+- **Patch:** `0013-R1-1c-pattern-dictionary-limit.patch`
+- **Item:** R1-1c (new, found with the memory log of 0011)
+- **Files:** `Src/incFSI/incFSI.H`, `Src/incFSI/incFSI_interface.cpp`, `docs/r1-1-outer-fit-pattern-reuse.md` (section 7), `docs/r1-3-cut-cell-fits.md` (section 5), `docs/memory-profiles.md` (new), `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **The R1-1 dictionary grew without limit.** In a 60-step local run it went from 20,724 to 53,804 patterns (each geometry uses about 21,000), and `VmRSS` from 2,012 to 2,524 MB. The interface keeps producing new patterns as it crosses the grid, in jumps of thousands.
+  - **New input `ghost.outer_fit_pattern_keep`** (default 8): a pattern not used in the latest 8 assignments (one per interface move and level) is dropped; it is computed again if it returns. 0 keeps every pattern, as before.
+  - **The counting mode** also reports the number of patterns dropped.
+  - **Memory findings** written up in `docs/memory-profiles.md`: your np = 8 log (about 0.9 GB per rank, only 181 MB of it AMReX's arrays), and a local measurement showing that the cut-cell weight cache holds more than half of the process memory (2,032 MB with it, 893 MB without it, at the same speed). Added to the R1-3 part b decision.
+- **Effect on results:** bitwise identical: a dropped pattern's weights are recomputed by the same code from the same numbers.
+- **Checked by:** Claude, local build, 32³:
+  - **4 steps:** np = 1 (option A inputs) and np = 2 (default inputs) identical to the 0011 runs.
+  - **60 steps, np = 1, option A inputs:** with the default limit and with `ghost.outer_fit_pattern_keep = 1`, identical to the 0011 run without a limit. Dictionary at the end: 21,980 (largest 40,500) against 53,804. Extra fits: about 20,000, about 2 s over the 60 steps. `VmRSS` after 60 steps: 2,318 MB against 2,524 MB.

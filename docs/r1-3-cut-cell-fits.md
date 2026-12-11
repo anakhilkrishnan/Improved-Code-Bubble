@@ -68,6 +68,8 @@ The times were measured back to back on Claude's machine (nothing else running);
 
 **A measurement that matters.** With `ghost.cut_fit_cache = 0` (no weights; every pass refits directly), the 32³ run takes the same time as with the cache: 26 s and 26 s with 0011, 22 s and 23 s with 0012. A geometry has on average only 2.5 later passes, and computing the weights costs about as much as 2.5 direct refits.
 
+**Memory.** The weights are also the largest memory user of the process. The same 2-step 32³ run with the memory log: `VmRSS` 2,032 MB with the cache, 893 MB with `ghost.cut_fit_cache = 0`, at the same speed (22 s both). The velocity weights take 3N × 26 numbers per cut cell (about 94 KB at N = 150), against 9N per outer-layer pattern. In your np = 8 memory log, most of the roughly 700 MB per rank outside AMReX's arrays is likely this cache.
+
 **The option.** Keep, per cut cell, the factorizations of the first pass (the QR of V, the QR of the reduced matrix and the small constraint factors) instead of the weights. Every later pass then builds the right-hand side from the current velocities and repeats only the solve with the stored factors: no assembly, no new QR, no weights.
 - **First pass:** the cost of today's first pass without the weights, about half.
 - **Later passes:** a solve with stored factors, about 10–12 µs locally against 9 µs for today's weighted sum.

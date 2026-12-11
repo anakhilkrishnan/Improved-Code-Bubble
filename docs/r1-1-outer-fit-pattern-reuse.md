@@ -54,7 +54,7 @@ What remains per cell in the first pass is the pattern test (342 mask reads) and
 - **New geometry** (`incFSI::assignOuterFitPatterns`, called where the A4 cache starts a new geometry): for every layer cell, the pattern bits are built from the masks with the rule of `setOuterLayerData`, in the bit order `distributeOuterFitWeights` uses, and looked up in `outer_fit_patterns_`. That map is per rank, keyed by the pattern bits, and kept for the whole run. A new pattern gets its weights the way a helper rank of the distribution computes them: a label box with the pattern, zero velocities, `setOuterLayerData` + `fillOuterLayerVelocityWithWeights`. Its offsets are stored next to the weights. The cell's cache entry then points to the pattern.
 - **Every pass** applies the weights with `ghostVelocity::applyCachedFitOffsets`: the same products, summed in the same order, as `applyCachedFit` and the remote evaluation. Same-layer cells are never in each other's stencils, so evaluating a layer cell by cell on the owner gives the same values as the remote path, which reads all of a layer's inputs first.
 - **np > 1:** the distribution and the remote evaluation are skipped when patterns are on. Each rank computes the fits of its own new patterns: all of them in the first geometry, then a few per geometry. No communication is added.
-- **Dictionary size:** not capped; the counting mode reports it (`its dictionary` in the log line).
+- **Dictionary size:** not capped in 0009; the counting mode reports it (`its dictionary` in the log line). Since 0013 it is limited (section 7).
 
 ## 5. Local checks (patch 0009)
 
@@ -104,3 +104,24 @@ What remains per cell in the first pass is the pattern test (342 mask reads) and
 **Memory.** TinyProfiler's memory table counts only memory allocated through AMReX's arenas. `assignOuterFitPatterns` shows 87,044 allocations with a 9.6 KB peak: two small label boxes per new pattern. The dictionary itself (a `std::unordered_map`) does not appear. By a rough estimate (about 150 stencil cells per pattern, 84 bytes per stencil cell) it holds about 0.5 GB at np = 1 for 43,522 patterns.
 
 **What is left.** The cut-cell fits are now the largest item at both rank counts (R1-3).
+
+## 7. The dictionary kept growing (patch 0013)
+
+A 60-step local run (32³, np = 1, option A inputs, counting mode on, memory log from 0011) showed that the dictionary does not settle:
+
+- Most interface moves bring no new pattern or a few hundred, but now and then the set changes at once: +1,616 patterns at geometry 52, +10,488 at geometry 54, +15,168 at geometry 84. Each geometry uses about 21,000 distinct patterns, but the dictionary held 53,804 after 60 steps and would keep growing in a longer run.
+- `VmRSS` grew with it: 2,012 MB after step 1, 2,524 MB after step 60. The jumps line up with the pattern jumps: +10,488 patterns, +136 MB, about 13 KB per pattern (84 N bytes at N ≈ 150, plus the map's own overhead).
+
+**The limit.** Since 0013, a pattern not used in the latest `ghost.outer_fit_pattern_keep` assignments (default 8; one assignment per interface move per level) is dropped from the dictionary. If it returns, its weights are computed again by the same code from the same numbers, so results do not change. `ghost.outer_fit_pattern_keep = 0` keeps every pattern, as 0009 did. Only patterns of earlier assignments are dropped; every cache entry points to a pattern of the latest one. The counting mode reports the number dropped (`dropped` in the log line).
+
+**Checks** (32³, against 0012 and 0011):
+
+| run | results | dictionary at the end (largest) | fits computed | time for the pattern step |
+|---|---|---|---|---|
+| 60 steps, no limit (0011) | — | 53,804 (53,804) | 53,804 | 11.2 s |
+| 60 steps, limit 8 (default) | identical | 21,980 (40,500) | 73,668 | 13.0 s |
+| 60 steps, limit 1 | identical | 21,380 (21,668) | 74,916 | 13.2 s |
+| 4 steps, np = 1 and np = 2, default | identical | | | |
+
+- The extra fits cost about 2 s over 60 steps (0.4 % of the run).
+- `VmRSS` after 60 steps: 2,318 MB with the limit, 2,524 MB without. It still rose from 2,010 MB: around a change of pattern set, the old and the new patterns are both held for a few moves (the largest dictionary, 40,500), and the C library keeps freed memory for reuse instead of returning it, so `VmRSS` stays at that high-water mark. A limit of 1 lowers the largest dictionary after each move, but during the move that brings the new patterns both sets still exist, so I kept 8 as the default: it is safer for runs where several levels call the fits in turn.
