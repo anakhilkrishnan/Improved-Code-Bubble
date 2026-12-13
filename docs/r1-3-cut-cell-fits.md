@@ -4,8 +4,7 @@ Status (2026-12-13):
 - **Part a** (bitwise identical): patch 0012, checked by you at np = 1 and 8.
 - **Part b** (your decision of 2026-12-11): patch 0014, a cache of factorizations.
   - The default is now `ghost.cut_fit_cache = 2`; its results are bitwise identical to `ghost.cut_fit_cache = 0`.
-  - Checked locally (section 7) and by you at np = 1 and 8, with profiles (section 8).
-- **Still to do:** np = 96 on the cluster.
+  - Checked locally (section 7) and by you at np = 1, 8 and 96, with profiles (section 8).
 
 ## 1. What the cut-cell fits are
 
@@ -183,3 +182,35 @@ np = 8: **65.25 s → 58.76 s (−10 %)**.
 - **np = 8:** 920–938 → 709–771 MB per rank (about −190 MB, −20 %); peak 957–1,007 → 793–829 MB.
 
 Details: `docs/memory-profiles.md`, section 3.
+
+**np = 96 on the cluster (`drop-medium`, 2026-12-13).**
+
+Checks (`compare_runs.sh`):
+- **Default against `ghost.cut_fit_cache=0`** (`medium-np96-p0014-a` against `medium-np96-p0014c0-a`): identical.
+- **`ghost.cut_fit_cache=1` against the baseline** (`medium-np96-p0014c1-a` against `medium-np96-a`): identical, `Data.dat` included.
+  - The B9 fix (0008) changes nothing here: in the np = 96 baseline the uninitialised ErrorCheck values happened to be zero (both baseline runs already agreed).
+
+Profiles: the three jobs ran at the same machine speed (yardstick within 3 %), so they compare directly.
+
+| per rank (average) | setting 1 (old default) | **setting 2 (default)** | setting 0 |
+|---|---|---|---|
+| whole run | 232.6 s | **221.6 s** | 243.6 s |
+| first pass, shared by all ranks (`distributeCutFitWeights`) | 16.27 s | **8.84 s** | — |
+| later passes on the helper ranks (`remoteEvalCutFits`) | 9.77 s | 10.54 s | — |
+| — of which the arithmetic | 3.45 s | 3.81 s | — |
+| cut-cell fits on the owners (`FillInVelocityComponents()_cutcells`, average / busiest rank) | 0.42 s | 0.42 s | 11.97 s / 29.81 s |
+| pressure fits (`FillInGhostCLS`) | 3.62 s | 4.19 s | 8.64 s |
+
+- **Setting 2 is the fastest here too.** The first pass halves.
+- **The later passes cost 8 % more on these Xeons.** This is the reverse of the Threadripper at np = 8, but much smaller than the first-pass saving.
+- **Setting 0 is the slowest.** Without a cache there is no distribution either, so the owners refit their own cut cells on every pass and the load is uneven.
+- **Memory after step 12, per rank** (min … max):
+
+  | setting | `VmRSS` | peak `VmHWM` |
+  |---|---|---|
+  | 0 | 315–495 MB | 352–675 MB |
+  | 2 | 428–607 MB | 466–785 MB |
+  | 1 | 484–684 MB | 523–842 MB |
+
+  - The factor cache takes about 112 MB per rank and the weights about 170–190 MB, the two thirds found locally.
+  - Setting 2 saves 56–77 MB per rank against the old default, roughly 6 GB over the 96 ranks.

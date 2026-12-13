@@ -52,3 +52,19 @@ Memory reports from the AMReX memory profiler (`build3d-tpmp`, patch 0011; `test
 - **Most memory is still outside AMReX's arrays:** 3.9 GB of 5.4 GB at np = 1. The candidates are the factor cache (now the largest single user), the outer-fit dictionary and the interface data. The detailed per-allocation profile you planned for later would split this up.
 - **Balance at np = 8:** the ranks now differ by up to 8 % (2 % with 0013).
 - **Against the start** (local 32³, 4 steps, np = 1, peak from `/usr/bin/time -v`, same sitting): the 0008 build (the baseline's arithmetic) 2,559 MB, 0014 1,714 MB (−33 %). There is no memory log of the baseline at `drop-small` size.
+
+## 4. `drop-medium`, np = 96, cluster: 0014 with the three cut-cell cache settings (2026-12-13)
+
+| setting | report | `VmRSS` per rank | `VmHWM` per rank | `Fab` per rank (high-water) |
+|---|---|---|---|---|
+| 2 (default) | after initialisation | 342–481 MB | 380–710 MB | 99–141 MB (157) |
+| | step 12 | **428–607 MB** | **466–785 MB** | 99–141 MB (191) |
+| 1 (weights) | after initialisation | 397–532 MB | 437–769 MB | same |
+| | step 12 | 484–684 MB | 523–842 MB | same |
+| 0 (no cache) | after initialisation | 235–348 MB | 272–602 MB | same |
+| | step 12 | 315–495 MB | 352–675 MB | same |
+
+- **The cut-cell cache per rank:** factors about 112 MB, weights about 170–190 MB (the difference to setting 0). Setting 2 saves 56–77 MB per rank, roughly 6 GB over the 96 ranks.
+- **The ranks are less balanced than at np = 8:** the lightest and heaviest rank differ by 40 %, and AMReX's arrays alone by 42 % (99 against 141 MB).
+- **The highest peak (785 MB, against 466 MB on the lightest rank) is probably the rank of the modal analysis.** It holds the analysis matrix and Eigen's copy of it, about 370 MB together, during each call (`docs/r1-10-modal-analysis.md`, section 5).
+- **There is no memory log of the np = 96 baseline:** the memory report came with 0011.

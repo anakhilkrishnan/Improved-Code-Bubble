@@ -161,7 +161,7 @@ Each entry gives:
   - **np = 1** (`small-np1-p0009`) against `small-np1-A-a`: both checkpoints and `Data.dat` identical byte for byte.
   - **np = 8** (`small-np8-p0009`) against `post0708np8_temp`: data identical in both checkpoints (the FABs were written in a different order), `Data.dat` identical.
   - **Time:** np = 1 496 s; np = 8 113.8 s, against 177 s for the np = 8 baseline. The outer-layer first pass fell from 435 s to 10.3 s at np = 1. See section 6 of `docs/r1-1-outer-fit-pattern-reuse.md`, including why the np = 1 total is not comparable with the 515 s option A run.
-  - **Still to do:** np = 96 on the cluster against `medium-np96-a`.
+  - **np = 96** (cluster, 2026-12-13, with 0014 and `ghost.cut_fit_cache=1`, which covers 0009–0014): identical to `medium-np96-a`, `Data.dat` included.
 
 ## 0010: Record the checks and profiles of 0009 (2026-12-11)
 
@@ -245,7 +245,7 @@ Each entry gives:
   - **`ghost.cut_fit_cache=1` against 0013** (`p0014-c1` against `p0013`): identical.
   - **Time:** np = 1 230.3 s → 193.0 s (−16 %); np = 8 65.25 s → 58.76 s (−10 %).
   - **Memory after step 8:** np = 1 6,651 → 5,373 MB; np = 8 920–938 → 709–771 MB per rank.
-  - **Still to do:** np = 96 on the cluster.
+  - **np = 96** (cluster, 2026-12-13): default against `ghost.cut_fit_cache=0` identical; `ghost.cut_fit_cache=1` against the baseline `medium-np96-a` identical. Run 232.6 s (setting 1) → 221.6 s (setting 2); 276 s for the baseline.
   - **Details:** section 8 of `docs/r1-3-cut-cell-fits.md`.
 
 ## 0015: Record the checks and profiles of 0012–0014; results so far (2026-12-13)
@@ -258,5 +258,30 @@ Each entry gives:
   - **The open np = 8 question of 0014 is answered:** the solves with the kept factors cost less than the weighted sums they replace. At 8 ranks the weighted sums were limited by memory bandwidth.
   - **New page `docs/round1-results.md`:** what Round 1 has gained so far against the start, for time and memory, at np = 1 and 8. It also says how runs from different days on the shared Threadripper are compared (a yardstick of regions no patch has touched), and where the time goes now. Records patches will keep it up to date.
   - **A same-sitting comparison on Claude's machine** (32³, 4 steps, np = 1, each build twice, alternating): the 0008 build (the baseline's arithmetic) 101.8 / 100.3 s and 2,559 MB peak; 0014 37.6 / 35.9 s and 1,714 MB. The repeat runs of each build were identical. The two builds differ at round-off, up to 8e-15 in the velocities, from the 0014 decision.
+- **Effect on results:** none (no solver code touched).
+- **Checked by:** Claude, `git am` on a fresh clone.
+
+## 0016: Record the np = 96 checks of 0014; R1-10 design note (2026-12-13)
+
+- **Patch:** `0016-np96-records-R1-10-design-note.patch`
+- **Item:** R1-3 and R1-1 (records), R1-10 (design note)
+- **Files:** `docs/r1-10-modal-analysis.md` (new), `docs/figures/r1-10-*.png` (new, 4 figures), `docs/round1-results.md`, `docs/r1-3-cut-cell-fits.md` (section 8), `docs/memory-profiles.md` (section 4), `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **Your np = 96 checks of 0014 on the cluster** (`drop-medium`), both identical:
+    - the default against `ghost.cut_fit_cache=0`;
+    - `ghost.cut_fit_cache=1` against the baseline `medium-np96-a`, which covers 0009–0014.
+  - **Your np = 96 profiles and memory logs** of the three settings are recorded in the R1-3 note, the memory note and the results page:
+    - the run went from 276 s (baseline) to 221.6 s;
+    - the interface fits went from 82 s to 29 s per rank;
+    - setting 2 is the fastest of the three.
+  - **R1-1 and R1-3 are closed.**
+  - **R1-10 is taken up** (your decision, 2026-12-13). At np = 96 the modal analysis takes 133 s on one rank while the other 95 wait, 60 % of the wall time.
+  - **New design note `docs/r1-10-modal-analysis.md`** (rewritten on 2026-12-14 at your request):
+    - **Part 1, the analysis itself:** why it is there, what it computes, and how the serial version runs, step by step. With figures of the cut points, the mode shapes and the per-rank time at np = 96, and two flow diagrams.
+    - **Part 2, cost:** filling the matrix with Boost's harmonics is 81 % of a call, the QR 18 %. The memory on the analysis rank is about 1.6 KB per cut point, whatever the number of nodes.
+    - **Part 3, options and a proposal:** a distributed QR with the mean radius subtracted. Measured on the drop's real matrices against a long-double solve:
+      - the 15 real modes print exactly as today at 1 to 9,600 blocks;
+      - the small values become about 1,000 times more accurate than today's.
+    - **Ready:** a bitwise-identical way to fill the matrix 6.5 times faster. A check program compared it with Boost on 220 million entries: no differences.
 - **Effect on results:** none (no solver code touched).
 - **Checked by:** Claude, `git am` on a fresh clone.
