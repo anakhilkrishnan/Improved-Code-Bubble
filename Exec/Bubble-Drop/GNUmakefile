@@ -1,4 +1,4 @@
-AMREX_HOME := /scratch/mecpra/softwares/amrex/24.11/build3d
+AMREX_HOME := /scratch/mecpra/softwares/amrex/24.11/build3d-tp-mem
 HYPRE_DIR := /scratch/mecpra/softwares/hypre-2.32.0/src/hypre
 ALGOIM_DIR  := /scratch/mecpra/softwares/algoim/algoim
 EIGEN_DIR  := /scratch/mecpra/softwares/eigen
