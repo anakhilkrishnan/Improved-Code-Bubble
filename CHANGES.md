@@ -206,6 +206,7 @@ Each entry gives:
   - **32³, 4 steps with a regrid:** np = 1 (option A inputs) and np = 2 (default inputs): checkpoints and `Data.dat` identical. Times, back to back: np = 1 42.7 s → 38.0 s; np = 2 26.7 s → 23.8 s (both −11 %). Cut-cell velocity fits at np = 1 −17 %, pressure fits −35 %.
   - **32³, 2 steps with `ghost.cut_fit_cache = 0`** (the path without the cache): identical.
   - **48³, 2 steps, np = 1, option A inputs:** identical to the 0009 run.
+- **Checked by you** (Threadripper, 2026-12-11, together with 0013): np = 1 and np = 8 identical to `small-np1-p0009` and `small-np8-p0009`. At np = 8, 67.5 s → 65.3 s against the 0011 run; cut-cell pressure fits −23 %. See section 8 of `docs/r1-3-cut-cell-fits.md`.
 
 ## 0013: R1-1c, limit on the outer-fit pattern dictionary; memory findings (2026-12-11)
 
@@ -221,6 +222,7 @@ Each entry gives:
 - **Checked by:** Claude, local build, 32³:
   - **4 steps:** np = 1 (option A inputs) and np = 2 (default inputs) identical to the 0011 runs.
   - **60 steps, np = 1, option A inputs:** with the default limit and with `ghost.outer_fit_pattern_keep = 1`, identical to the 0011 run without a limit. Dictionary at the end: 21,980 (largest 40,500) against 53,804. Extra fits: about 20,000, about 2 s over the 60 steps. `VmRSS` after 60 steps: 2,318 MB against 2,524 MB.
+- **Checked by you** (Threadripper, 2026-12-11, together with 0012): np = 1 and np = 8 identical to the 0009 runs.
 
 ## 0014: R1-3 part b, factorization cache for the cut-cell fits (2026-12-11)
 
@@ -238,3 +240,23 @@ Each entry gives:
   - **Setting 2 against setting 1:** different at round-off (pressure 4.4e-16), as expected.
   - **Time, 32³, 4 steps, back to back:** np = 1 38.6 s → 31.6 s (−18 %; cut-cell velocity fits −42 %); np = 2 22.9 s → 21.3 s (−7 %).
   - **Memory, 32³, 2 steps, np = 1:** 2,032 MB → 1,652 MB (setting 0: 893 MB).
+- **Checked by you** (Threadripper, 2026-12-13), at np = 1 and np = 8:
+  - **Default against `ghost.cut_fit_cache=0`** (`p0014` against `p0014-c0`): identical.
+  - **`ghost.cut_fit_cache=1` against 0013** (`p0014-c1` against `p0013`): identical.
+  - **Time:** np = 1 230.3 s → 193.0 s (−16 %); np = 8 65.25 s → 58.76 s (−10 %).
+  - **Memory after step 8:** np = 1 6,651 → 5,373 MB; np = 8 920–938 → 709–771 MB per rank.
+  - **Still to do:** np = 96 on the cluster.
+  - **Details:** section 8 of `docs/r1-3-cut-cell-fits.md`.
+
+## 0015: Record the checks and profiles of 0012–0014; results so far (2026-12-13)
+
+- **Patch:** `0015-record-0012-0014-checks-and-results.patch`
+- **Item:** R1-3 (records only)
+- **Files:** `docs/round1-results.md` (new), `docs/r1-3-cut-cell-fits.md` (section 8), `docs/memory-profiles.md` (section 3), `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **Your checks of 0012–0014** at np = 1 and 8, your profiles and your memory logs, written into the R1-3 design note (new section 8), the memory note (new section 3) and the entries above.
+  - **The open np = 8 question of 0014 is answered:** the solves with the kept factors cost less than the weighted sums they replace. At 8 ranks the weighted sums were limited by memory bandwidth.
+  - **New page `docs/round1-results.md`:** what Round 1 has gained so far against the start, for time and memory, at np = 1 and 8. It also says how runs from different days on the shared Threadripper are compared (a yardstick of regions no patch has touched), and where the time goes now. Records patches will keep it up to date.
+  - **A same-sitting comparison on Claude's machine** (32³, 4 steps, np = 1, each build twice, alternating): the 0008 build (the baseline's arithmetic) 101.8 / 100.3 s and 2,559 MB peak; 0014 37.6 / 35.9 s and 1,714 MB. The repeat runs of each build were identical. The two builds differ at round-off, up to 8e-15 in the velocities, from the 0014 decision.
+- **Effect on results:** none (no solver code touched).
+- **Checked by:** Claude, `git am` on a fresh clone.

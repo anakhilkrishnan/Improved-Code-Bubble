@@ -28,3 +28,27 @@ Memory reports from the AMReX memory profiler (`build3d-tpmp`, patch 0011; `test
 
 - **The cut-cell weight cache** (A6 velocity, A5 pressure) holds more than half of the process memory: 1.14 GB of 2.03 GB at 32³. It is the main candidate for the 700 MB per rank at np = 8. Since 0014 the default keeps factorizations instead, about two thirds of the size (`docs/r1-3-cut-cell-fits.md`, section 7).
 - **The outer-fit pattern dictionary** of R1-1 grew without limit in 0009–0012 (20,724 → 53,804 patterns in 60 steps, +0.5 GB at 32³). Patch 0013 limits it (`docs/r1-1-outer-fit-pattern-reuse.md`, section 7).
+
+## 3. `drop-small`, Threadripper: 0013 and 0014 (2026-12-11 and 2026-12-13)
+
+| run | report | `VmRSS` per rank | `VmHWM` per rank | outside AMReX's arrays (`VmRSS` − `Fab`) |
+|---|---|---|---|---|
+| np = 1, 0013 | after initialisation | 5,822 MB | 6,334 MB | 4,373 MB |
+| | step 1 | 6,334 MB | 6,792 MB | 4,885 MB |
+| | step 8 | 6,651 MB | 7,156 MB | 5,202 MB |
+| np = 1, 0014 | after initialisation | 4,542 MB | 5,055 MB | 3,093 MB |
+| | step 1 | 5,054 MB | 5,520 MB | 3,605 MB |
+| | step 8 | **5,373 MB** | **5,832 MB** | 3,924 MB |
+| np = 8, 0013 | after initialisation | 788–789 MB | 830–874 MB | 607–608 MB |
+| | step 1 | 852–900 MB | 906–942 MB | 671–719 MB |
+| | step 8 | 920–938 MB | 957–1,007 MB | 739–757 MB |
+| np = 8, 0014 | after initialisation | 630–636 MB | 672–716 MB | 449–455 MB |
+| | step 1 | 694–741 MB | 762–784 MB | 513–560 MB |
+| | step 8 | **709–771 MB** | **793–829 MB** | 528–590 MB |
+
+`Fab` is the same in both builds: 1,449 MB at np = 1 (high-water 1,985 MB after the regrid) and 181 MB per rank at np = 8 (248 MB).
+
+- **0014 saves 1.28 GB at np = 1 and about 190 MB per rank at np = 8** (about 1.5 GB for the 8 ranks). The saving is there from the first report on, because the first geometry, before the time loop, already fills the cut-cell cache.
+- **Most memory is still outside AMReX's arrays:** 3.9 GB of 5.4 GB at np = 1. The candidates are the factor cache (now the largest single user), the outer-fit dictionary and the interface data. The detailed per-allocation profile you planned for later would split this up.
+- **Balance at np = 8:** the ranks now differ by up to 8 % (2 % with 0013).
+- **Against the start** (local 32³, 4 steps, np = 1, peak from `/usr/bin/time -v`, same sitting): the 0008 build (the baseline's arithmetic) 2,559 MB, 0014 1,714 MB (−33 %). There is no memory log of the baseline at `drop-small` size.

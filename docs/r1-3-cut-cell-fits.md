@@ -1,6 +1,11 @@
 # R1-3: cut-cell fit passes
 
-Status (2026-12-11): part a (bitwise identical) in patch 0012, checked by you at np = 1 and 8. Part b (your decision of 2026-12-11) in patch 0014: a cache of factorizations, default `ghost.cut_fit_cache = 2`, results bitwise identical to `ghost.cut_fit_cache = 0`; checked locally (section 7).
+Status (2026-12-13):
+- **Part a** (bitwise identical): patch 0012, checked by you at np = 1 and 8.
+- **Part b** (your decision of 2026-12-11): patch 0014, a cache of factorizations.
+  - The default is now `ghost.cut_fit_cache = 2`; its results are bitwise identical to `ghost.cut_fit_cache = 0`.
+  - Checked locally (section 7) and by you at np = 1 and 8, with profiles (section 8).
+- **Still to do:** np = 96 on the cluster.
 
 ## 1. What the cut-cell fits are
 
@@ -129,3 +134,52 @@ The same idea would apply to the pressure fits, but they need the interpolation 
 At np = 2 the gain is smaller: the first pass is spread over the ranks and halves, but each later-pass evaluation is a solve instead of a weighted sum, about twice the arithmetic here. In your np = 8 profile the weighted sums took about 2.5 times their single-rank cost per cell (my estimate from the two profiles), which suggests they are limited by memory bandwidth there (each pass streams about 100 KB of weights per cut cell). A solve reads about two thirds as much, so np = 8 may come out better or worse than this local np = 2 run; your np = 8 run will tell. Setting 1 stays available.
 
 **Memory** (32³, 2 steps, np = 1, `VmRSS` after step 2): setting 1 2,032 MB; **setting 2 1,652 MB**; setting 0 893 MB. The factors take about two thirds of the weights' space (not half, as estimated in section 5: each also keeps a 26 × 26 triangular matrix and the constraint factors). At your `drop-small` np = 1 size this is roughly −1.4 GB.
+
+## 8. Your checks and profiles (Threadripper, 2026-12-11 and 2026-12-13)
+
+**Checks.** All of them came out identical:
+- **0012 with 0013** (2026-12-11): np = 1 and np = 8, against `small-np1-p0009` and `small-np8-p0009`.
+- **0014, default against `ghost.cut_fit_cache=0`** (`p0014` against `p0014-c0`): np = 1 and np = 8.
+- **0014 with `ghost.cut_fit_cache=1` against 0013** (`p0014-c1` against `p0013`): np = 1 and np = 8.
+- **The "different inputs files" warning** of `compare_runs.sh` is expected for these pairs: the extra setting is appended to each run's copy of the inputs.
+- **The `p0014` runs are the new reference runs** at np = 1 and np = 8.
+
+**0011/0013 profiles (2026-12-11).**
+- **np = 8.** The yardstick regions of `docs/round1-results.md` (section 3) agree to within 1 % between the 0011 and 0013 runs, so the two compare directly. Whole run 67.5 s → 65.3 s (−3.4 %):
+  - distributed first pass 13.6 → 12.6 s;
+  - remote evaluation 9.1 → 8.7 s;
+  - pressure fits 2.7 → 2.1 s (−23 %).
+- **np = 1, 230 s.** The 0009 run (496 s) ran 1.85 times slower by the yardstick. Scaled to the same speed, part a took about a quarter off both the cut-cell velocity first pass (179.6 s → 71.2 s, unscaled) and the cut-cell pressure first pass (31.6 s → 12.9 s, unscaled).
+
+**0013 → 0014 profiles (2026-12-13).** The yardstick agrees to within 1 % at both rank counts, so these compare directly.
+
+np = 1: **230.3 s → 193.0 s (−16 %)**.
+
+| cut-cell fits | 0013 | 0014 |
+|---|---|---|
+| velocity, first pass after each move | 71.2 s | **30.3 s** |
+| velocity, later passes (prediction, post-correction, RK stage 2) | 8.3 s | 14.8 s |
+| pressure, first pass | 12.9 s | **8.9 s** |
+| pressure, later passes | 2.2 s | 4.5 s |
+
+As at 32³, the first pass costs less than half of what it did. A later pass is a solve instead of a weighted sum, so it costs more: about 1.8 times as much for velocity and twice as much for pressure. Net: −37 s.
+
+np = 8: **65.25 s → 58.76 s (−10 %)**.
+
+| cut-cell fits, per rank (average) | 0013 | 0014 |
+|---|---|---|
+| first pass, shared by all ranks (`distributeCutFitWeights`) | 12.58 s | **6.28 s** |
+| later passes on the helper ranks (`remoteEvalCutFits`) | 8.70 s | **7.80 s** |
+| — of which the arithmetic (`remoteEvalCutFits()_compute`) | 5.48 s | 4.30 s |
+| pressure fits on the owners (`FillInGhostCLS`) | 2.07 s | 2.30 s |
+
+**The open question of section 7 is answered.** At np = 8 the solves of setting 2 are faster than the weighted sums of setting 1, the reverse of the local np = 2 run (2.6 → 4.3 s).
+- With 8 ranks reading their caches at once, the weighted sums were limited by memory bandwidth.
+- The factors are a third smaller than the weights, so the solves read less memory.
+- Setting 2 is ahead at every rank count measured so far. The np = 96 run on the cluster (two nodes, a different memory system) will show whether that holds there.
+
+**Memory** (after step 8, from the memory logs):
+- **np = 1:** `VmRSS` 6,651 → 5,373 MB (−1.28 GB); peak 7,156 → 5,832 MB.
+- **np = 8:** 920–938 → 709–771 MB per rank (about −190 MB, −20 %); peak 957–1,007 → 793–829 MB.
+
+Details: `docs/memory-profiles.md`, section 3.

@@ -27,7 +27,7 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 
 ## Round 1: single rank
 
-In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 4). Shares are of the single-rank run.
+In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 4). Shares are of the single-rank run. Results so far, against the start: `docs/round1-results.md`.
 
 - [ ] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed (49.6 %).
   - [x] ~~Counting mode `ghost.outer_fit_pattern_stats = 1`~~ (0007). Local 48³ run, 2 steps: 125,056 outer-layer cells per geometry with only 28,040 distinct patterns (22 %); the next three geometries brought no new pattern, the fourth 520 (0.4 %).
@@ -40,10 +40,10 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Part a, bitwise identical: per-cell profiler regions off by default, row weights without `pow`, no structure check and no copies in the reduction, cache weights without unused parts and copies~~ (0012). Local 32³: −11 % at np = 1 and 2; cut-cell velocity fits −17 %, pressure fits −35 %.
   - [x] ~~Your checks of 0012 at np = 1 and 8~~ (with 0013, 2026-12-11): identical to `small-np1-p0009` and `small-np8-p0009`
   - [x] ~~Part b, cache the factorizations instead of the weights~~ (your decision 2026-12-11; 0014, `ghost.cut_fit_cache = 2`, now the default). Results bitwise identical to `ghost.cut_fit_cache = 0`, round-off from the old default. Local 32³: −18 % at np = 1 (cut-cell velocity fits −42 %), −7 % at np = 2; memory 2,032 → 1,652 MB
-  - [ ] Your checks of 0014 (new baselines): at np = 1 and 8, the default against `ghost.cut_fit_cache=0` (identical), and `ghost.cut_fit_cache=1` against the 0013 runs (identical); profiles and memory logs of the default runs
-  - [ ] np = 8: whether the remote solves of setting 2 cost more than the weighted sums of setting 1 (locally at np = 2 they took twice as long; at np = 8 memory bandwidth may change that)
+  - [x] ~~Your checks of 0014 (new baselines): at np = 1 and 8, the default against `ghost.cut_fit_cache=0`, and `ghost.cut_fit_cache=1` against the 0013 runs~~ (2026-12-13): all identical. Profiles: np = 1 230 → 193 s, np = 8 65.3 → 58.8 s. Memory: −1.28 GB at np = 1, about −190 MB per rank at np = 8. Section 8 of the design note.
+  - [x] ~~np = 8: whether the remote solves of setting 2 cost more than the weighted sums of setting 1~~: no, they cost less. Remote evaluation 8.70 → 7.80 s per rank; the weighted sums were limited by memory bandwidth at 8 ranks.
 - [x] ~~**R1-1c** (found with the memory log) Limit the outer-fit pattern dictionary: it grew with every pattern the interface ever produced~~ (0013, `ghost.outer_fit_pattern_keep`, default 8). Local 60 steps: 53,804 → 21,980 patterns, bitwise identical
-- [ ] **R1-1b** (found during R1-3) Outer-layer weighted sums (`FIVC_layer_work`, 6.5 % at np = 1): precompute each pattern's stencil offsets as plain array offsets per box; same products in the same order, bitwise identical
+- [ ] **R1-1b** (found during R1-3) Outer-layer weighted sums (`FIVC_layer_work`, 6.5 % at np = 1 after 0009, 8.3 % after 0014): precompute each pattern's stencil offsets as plain array offsets per box; same products in the same order, bitwise identical
 - [ ] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 %)
 - [ ] **R1-8** Poisson assembly: fewer heap allocations, reused structures (1.8 %)
 - [ ] **R1-2** FillPatch: persistent temporaries, no redundant exchanges, in-place fill on level 0 (1 % at test size; larger at production size; needs a verify run)
@@ -52,7 +52,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R1-6** Per-step diagnostics: fuse the sweeps; continue the `ErrorFile` ODE from its last state (0.1 % at test size)
 - [ ] **R1-5** Cache the coarse/fine mask per level, rebuilt only at regrid (`makeFineMask`) (< 0.1 % at test size)
 - [ ] Hygiene: apply the conventions C1–C18 in every function a Round 1 patch touches
-- [ ] **R1-10** (parked) Spherical-harmonic modal analysis: 2.4 % on one rank, about 35 % of the wall time at np = 96, 22 % at np = 8 after R1-1. Your decisions: its output must stay bitwise identical; how often it should run is open, and it is set aside for now because it is post-processing. A profiler region for it is harmless and goes in with the next solver patch.
+- [ ] **R1-10** (parked) Spherical-harmonic modal analysis: 2.4 % on one rank, about 35 % of the wall time at np = 96, 22 % at np = 8 after R1-1, 29 % at np = 8 after 0014 (the largest single item there; the other ranks wait for it). Your decisions: its output must stay bitwise identical; how often it should run is open, and it is set aside for now because it is post-processing. A profiler region for it is harmless and goes in with the next solver patch.
 - [x] ~~Memory report per step, min and max over the ranks~~ (0011, AMReX's `MemProfiler`; needs the AMReX install `build3d-tpmp`, `tests/README.md` section 1b)
 - [ ] Later (your call, 2026-12-11): detailed memory profiling, per rank and per allocation site
 - [ ] Re-check the order with one production-size profile (the test cases refine the whole domain; production refines a shell)
