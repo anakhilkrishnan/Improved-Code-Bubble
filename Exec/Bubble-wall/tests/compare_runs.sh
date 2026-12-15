@@ -1,0 +1,1 @@
+../../Bubble-Drop/tests/compare_runs.sh

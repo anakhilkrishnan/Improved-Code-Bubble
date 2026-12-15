@@ -9,6 +9,8 @@ Two short runs of the production Bubble-Drop setup on coarser grids. Physics, so
 
 Both keep powers of two in the grid spacing (as the production 512³ does), so grid coordinates are exact in floating point.
 
+Bubble-wall has test cases of its own, run with the same scripts: `Exec/Bubble-wall/tests/README.md`.
+
 ## 1. Build against an AMReX that has the profiler
 
 TinyProfiler is compiled into the AMReX library, not into the solver, so the solver build alone cannot switch it on. Check your current install:

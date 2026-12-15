@@ -374,7 +374,7 @@ The `sph_check` errors in this table are from the corrected check of 0018. With 
 - **Every call passes except the drop at t = 0:** 5.7e-18 against a limit of 1.8e-18 (Threadripper), 1.0e-18 against 1.1e-19 (cluster). In the other calls the errors are 1e-20 to 5e-18; the serial method's 1e-16 to 2e-13.
 - **No real mode prints differently from the reference,** in any call.
 - **The two failures are the check's, not the method's** (section 12). At t = 0 the drop is a sphere up to the cut points' own error: its deviation from a sphere is 1.8 × 10⁻⁸ in `drop-small` and 1.1 × 10⁻⁹ in `drop-medium`. The limit, 10⁻¹⁰ times that, is then below the rounding of the 0017 check's own reference. I reproduced the failure here (`drop-small`, np = 2: 7.0e-18 against 1.8e-18). With the corrected check of 0018 the same line passes, with an error of 3.5e-23.
-- **To confirm on your runs,** build the 0018 check and run it on the same folders; no new simulation is needed. Every call should pass.
+- **Confirmed with the 0018 check** (2026-12-15), on the same folders: every call passes on both machines, the drop at t = 0 included. The distributed fit's errors: drop 1.3e-23 to 3.8e-20, bubble 3.2e-21 to 2.7e-19 (Threadripper, np = 8); drop 4.9e-25 to 1.7e-20, bubble 2.4e-22 to 5.4e-20 (cluster, np = 96). The serial method's: 1e-16 to 2e-13. No real mode prints differently from the reference, and the rows match Boost bit for bit with the cluster's GCC 8.3 and Boost 1.79 too.
 
 **Time** (the whole run; in brackets the modal analysis on its slowest rank):
 

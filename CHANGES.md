@@ -348,3 +348,20 @@ Each entry gives:
   - **The 0018 check on every local 0017 run** (32³ variant, np = 1 and 2, `N_modes` = 10 and 20, and `drop-small` np = 2): every call passes, `--serial` included. It also works with a bare name (`sph_check drop` inside the folder) and gives exit 2 for a missing file.
   - **`run_test.sh` with a stand-in git that refuses `-C`:** records the commit and the 2 changed files; the 0017 script under the same git gives `commit: unknown` and `0 files`, as on the cluster.
   - **The patch series applies with `git am` on a fresh clone,** with no whitespace warnings.
+
+## 0019: Bubble-wall test cases; the 0018 checks recorded (2026-12-15)
+
+- **Patch:** `0019-Bubble-wall-test-cases.patch`
+- **Item:** Setup (Bubble-wall test cases), R1-10 (records)
+- **Files:**
+  - `Exec/Bubble-wall/tests/inputs.wall-small`, `inputs.wall-medium`, `README.md` (new); `run_test.sh`, `compare_runs.sh`, `chk_diff.py`, `memlog_to_csv.py`, `slurm_test.sh` (new, links to the scripts in `Exec/Bubble-Drop/tests`);
+  - `docs/bubble-wall.md` (your regular runs, the test cases, the first local check), `docs/r1-10-modal-analysis.md` (section 11), `Exec/Bubble-Drop/tests/README.md` (a pointer), `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **Two Bubble-wall test cases from your regular inputs** (sent 2026-12-15: one bubble, `P_interface0 = 100`, 8 levels): `wall-small` with 6 levels for the Threadripper (np = 1 and 8, 8 steps) and `wall-medium` with your 8 levels for the cluster (np = 96, 12 steps). Both start fresh and switch the region tagging off. Your runs tag the region only at the initialisation, and `tag_region_max_level` is not read by the code, so a fresh start would refine the whole region to level 7 (about 134 million cells) until the first regrid. Every other change is listed at the top of each file, as for the drop cases.
+  - **The scripts are links,** so Bubble-wall runs with exactly the same tools, from `Exec/Bubble-wall`; `EXE=` selects another build, such as a 0008 build for the first check.
+  - **The 0018 `sph_check` passed every call on both machines:** recorded in the R1-10 note (section 11) and `PROGRESS.md`; R1-10 is closed.
+- **Effect on results:** none (no solver code touched).
+- **Checked by Claude:**
+  - **Bubble-wall built at 0008 and at the current code;** `wall-small` with `max_level = 4` (5 levels; 6 need more memory than this machine has) and 4 steps with the regrid at step 4, at np = 1 and 2: 0008 against the current code with `ghost.cut_fit_cache = 1` identical, the default against `ghost.cut_fit_cache = 0` identical, a repeat run identical (checkpoints and `Data.dat`, with `tests/compare_runs.sh` through the links).
+  - **The inputs files differ from yours only in the lines listed in their headers** (checked with `diff`), apart from trailing spaces, which are removed.
+  - **The patch applies with `git am` on a fresh clone,** with no whitespace warnings.
