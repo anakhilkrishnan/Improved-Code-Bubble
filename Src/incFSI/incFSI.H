@@ -501,6 +501,8 @@ private:
 	bool do_sph_modal_analysis = false;   // do modal analysis?
 	int sph_l;                            // number of modes
 	int write_modes_i = 10;               // write modes to file after every 'write_modes_i' iterations
+	bool sph_serial = false;              // R1-10: sph_method = serial (gather all points on one rank, pivoted QR there)
+	bool sph_dump_points = false;         // R1-10 check option: write each call's points to Output/modes/<name>_points_<step>.bin
 
 	//! qty at wall
 	// struct wall_qty

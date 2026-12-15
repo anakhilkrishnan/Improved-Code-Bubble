@@ -57,6 +57,8 @@ The defaults are the optimised settings. The inputs files need no changes.
 | `hypre.amg_reuse` | 1 | keep the BoomerAMG hierarchy across Poisson solves until the next regrid (0 = original behaviour) |
 | `hypre.amg_reuse_max` | 8 | rebuild the hierarchy after this many reuses |
 | `ghost.cut_fit_cache` | 2 | cut-cell fits between solves: 2 keeps their factorizations (since 0014; results identical to 0), 1 keeps their weights (the default before 0014), 0 refits every pass |
+| `sph_method` | `distributed` | the modal analysis' least squares (since 0017): `distributed` factors each rank's rows and combines them in a tree, with the mean radius subtracted first (no rank gathers all points; the small values come out more accurate, the real modes print as before); `serial` gathers all points on one rank and fits them there, as before 0017 (same files, byte for byte). See `docs/r1-10-modal-analysis.md` |
+| `sph_dump_points` | 0 | 1 writes each call's points to `Output/modes/<name>_points_<step>.bin`, for `tests/sph_check` |
 | `lb.memory_order` | AMReX default | set to 0 on both runs when comparing two runs value by value at np > 1 |
 | `lb.verbose` | 0 | log the load-balance efficiency at each regrid |
 

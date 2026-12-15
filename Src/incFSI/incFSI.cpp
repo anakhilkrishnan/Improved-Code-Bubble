@@ -234,6 +234,22 @@ incFSI::incFSI()
         pp.get("do_sph_modal_analysis", do_sph_modal_analysis);
         pp.get("N_modes", sph_l);
         pp.get("write_modes_i", write_modes_i);
+
+        //! R1-10: how the modal analysis fits the coefficients (docs/r1-10-modal-analysis.md)
+        {
+            std::string sph_method = "distributed";
+            pp.query("sph_method", sph_method);
+            if (sph_method == "serial")
+                sph_serial = true;
+            else if (sph_method != "distributed")
+                amrex::Abort("sph_method must be distributed or serial, not " + sph_method);
+            int dump = 0;
+            pp.query("sph_dump_points", dump);
+            sph_dump_points = (dump != 0);
+            if (do_sph_modal_analysis)
+                amrex::Print() << "SpH modal analysis: " << sph_method << " least squares"
+                               << (sph_dump_points ? "; points written to Output/modes for tests/sph_check" : "") << "\n";
+        }
     }
 
     //! for now assuming only one interface

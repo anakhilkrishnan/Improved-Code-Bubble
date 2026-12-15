@@ -7,14 +7,17 @@
 # double precision. If their files differ, tests/chk_diff.py (Python 3 + numpy)
 # compares the data value by value, so a different FAB order in the files is
 # not counted, and valid and ghost cells are reported separately.
-# Exit code: 0 identical, 1 valid data differ, 2 missing, 3 only ghost cells
-# or Data.dat differ. Compare runs with the same inputs and nprocs only.
+# The modal analysis' files (Output/modes/*.dat) are compared too: the methods of
+# sph_method (serial, distributed) give the same real modes but different small values,
+# so they differ between those two methods (check them with tests/sph_check instead).
+# Exit code: 0 identical, 1 valid data differ, 2 missing, 3 only ghost cells,
+# Data.dat or the modes files differ. Compare runs with the same inputs and nprocs only.
 # Optional: FCOMPARE=/path/to/fcompare to also compare the final plotfiles.
 
 set -uo pipefail
 
 if [ $# -ne 2 ]; then
-    sed -n '2,12p' "$0"
+    sed -n '2,15p' "$0"
     exit 2
 fi
 
@@ -92,6 +95,26 @@ else
     echo "$diffs" | head -8 | awk '{printf "    line %s, column %s: %s vs %s\n", $1, $2, $3, $4}'
     worse 3
 fi
+
+# The modal analysis' files: one line per call, the time and the coefficients.
+for f in "$a"/Output/modes/*.dat; do
+    [ -e "$f" ] || continue
+    n=$(basename "$f")
+    g="$b/Output/modes/$n"
+    if [ ! -f "$g" ]; then
+        echo "MISSING    modes/$n"
+        worse 2
+    elif cmp -s "$f" "$g"; then
+        echo "IDENTICAL  modes/$n"
+    else
+        counts=$(awk -F'\t' 'NR == FNR { a[FNR] = $0; next }
+            { n = split(a[FNR], x, "\t"); m = (NF > n) ? NF : n
+              for (i = 2; i <= m; i++) { if (x[i] == "" && $i == "") continue; t++; if (x[i] != $i) d++ } }
+            END { print d + 0, t + 0 }' "$f" "$g")
+        echo "DIFFERENT  modes/$n (${counts% *} of ${counts#* } values; expected between sph_method = serial and distributed)"
+        worse 3
+    fi
+done
 
 if [ $rc -eq 1 ] && [ -n "${FCOMPARE:-}" ]; then
     pa=$(ls -d "$a"/Output/plt* 2>/dev/null | tail -n 1)

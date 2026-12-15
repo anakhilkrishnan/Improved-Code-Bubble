@@ -16,6 +16,10 @@
 #include <filesystem>
 
 #include <constraintLeastSquares.H>
+#include <SphHarmonicRows.H>
+#include <sphModalFit.H>
+#include <set>
+#include <cstdio>
 
 namespace mycode
 {
@@ -5067,6 +5071,18 @@ void incFSI::MoveInterface(int RKStage)
 void incFSI::SpHModalAnalysis()
 {
     BL_PROFILE("incFSI::SpHModalAnalysis()");
+    // R1-10 (docs/r1-10-modal-analysis.md): fit each interface's radius with spherical
+    // harmonics up to degree sph_l - 1 (sph_l * sph_l coefficients) and append the
+    // coefficients to Output/modes/<name>.dat.
+    //   sph_method = distributed (default): every rank builds the rows of its own points,
+    //     subtracts the mean radius from the right-hand side and factors its rows; the
+    //     triangles are combined in a tree (sphTreeLeastSquares). No rank gathers all points.
+    //   sph_method = serial: all points are gathered on one rank, which fits them with the
+    //     pivoted QR (leastSquares), as before R1-10. Also used for any fit that the
+    //     distributed method cannot determine (fewer points than coefficients, or a pivot
+    //     near zero).
+    // Both methods build the rows with SphHarmonicRows, which gives the same numbers as
+    // boost::math::spherical_harmonic, bit for bit.
     struct cutPoint
     {
         cutPoint()
@@ -5086,6 +5102,7 @@ void incFSI::SpHModalAnalysis()
     };
 
     //! collect the data for each interface
+    BL_PROFILE_VAR("SpH_collect", sph_collect);
     std::vector<std::vector<cutPoint>> local_cut_points(N_IF);
     std::vector<int> local_npoint(N_IF, 0);
 
@@ -5134,201 +5151,233 @@ void incFSI::SpHModalAnalysis()
         local_npoint[nsolid] = local_cut_points[nsolid].size();
         nsolid++;
     }
+    BL_PROFILE_VAR_STOP(sph_collect);
 
-    //! now collect the data on processor from 'getBubbleDistribution'
-    std::vector<std::vector<cutPoint>> global_cut_points(N_IF);
-    std::vector<int> global_npoints(N_IF);
     int nprocs = amrex::ParallelDescriptor::NProcs();
     int myrank = amrex::ParallelDescriptor::MyProc();
     MPI_Comm globalComm = amrex::ParallelContext::CommunicatorAll();
 
-    // BubbleProcMap vector<int> => which processor will process the given bubble
+    // BubbleProcMap vector<int> => which processor writes (and, for the serial method, fits) the given interface
     auto BubbleProcMap = getBubbleDistribution(N_IF, nprocs);
+
+    const int ncols = sph_l * sph_l;
+    const SphHarmonicRows sphRows(sph_l);
+
+    //! create a custum data type for transferring struct of 3 doubles
+    int ndata = 3;
+    MPI_Aint displacements[ndata] = {
+        offsetof(cutPoint, x),
+        offsetof(cutPoint, y),
+        offsetof(cutPoint, z)};
+    int block_lengths[ndata] = {1, 1, 1};
+    MPI_Datatype types[ndata] = {
+        MPI_DOUBLE,
+        MPI_DOUBLE,
+        MPI_DOUBLE};
+    MPI_Datatype pointType;
+    MPI_Type_create_struct(ndata, block_lengths, displacements, types, &pointType);
+    MPI_Type_commit(&pointType);
+
+    //! all points of interface nsolid on its rank BubbleProcMap[nsolid], in rank order
+    auto gatherPoints = [&](int ns, std::vector<cutPoint> &global_points, int global_npoints)
     {
-        //! create a custum data type for transferring struct of 3 doubles
-        int ndata = 3;
+        //! array of local number of cuts
+        std::vector<int> local_size_per_proc(nprocs);
+        MPI_Allgather(&local_npoint[ns], 1, MPI_INT, local_size_per_proc.data(), 1, MPI_INT, globalComm);
 
-        MPI_Aint displacements[ndata] = {
-            offsetof(cutPoint, x),
-            offsetof(cutPoint, y),
-            offsetof(cutPoint, z)};
-
-        int block_lengths[ndata] = {1, 1, 1};
-        MPI_Datatype types[ndata] = {
-            MPI_DOUBLE,
-            MPI_DOUBLE,
-            MPI_DOUBLE};
-        MPI_Datatype pointType;
-
-        // 2- Create the type, and commit it
-        MPI_Type_create_struct(ndata, block_lengths, displacements, types, &pointType);
-        MPI_Type_commit(&pointType);
-
-        for(int nsolid = 0; nsolid < N_IF; nsolid++)
+        //! the begining index on each process
+        std::vector<int> disp(nprocs);
+        int proc_begin_ = 0;
+        for (int i = 0; i < myrank; ++i)
         {
-            //! get total number of points
-            MPI_Allreduce(&local_npoint[nsolid], &global_npoints[nsolid], 1, MPI_INT, MPI_SUM, globalComm);
-
-            //! array of local number of cuts
-            int local_size_per_proc[nprocs];
-            MPI_Allgather(&local_npoint[nsolid], 1, MPI_INT, local_size_per_proc, 1, MPI_INT, globalComm);
-
-            //! the begining index on each process
-            int disp[nprocs];
-            int proc_begin_ = 0;
-            for (int i = 0; i < myrank; ++i)
-            {
-                proc_begin_ += local_size_per_proc[i];
-            }
-            MPI_Allgather(&proc_begin_, 1, MPI_INT, disp, 1, MPI_INT, globalComm);
-
-            if (BubbleProcMap[nsolid] == myrank)
-                global_cut_points[nsolid].resize(global_npoints[nsolid]);
-
-            MPI_Gatherv(local_cut_points[nsolid].data(), local_npoint[nsolid], pointType,
-                        global_cut_points[nsolid].data(), local_size_per_proc, disp, pointType,
-                        BubbleProcMap[nsolid], globalComm);
+            proc_begin_ += local_size_per_proc[i];
         }
-        MPI_Type_free(&pointType);
-    }
+        MPI_Allgather(&proc_begin_, 1, MPI_INT, disp.data(), 1, MPI_INT, globalComm);
 
-    //! now the global_cut_points on ioproc has all the data required
-    //! now we can perform the modal analysis
+        if (BubbleProcMap[ns] == myrank)
+            global_points.resize(global_npoints);
+
+        MPI_Gatherv(local_cut_points[ns].data(), local_npoint[ns], pointType,
+                    global_points.data(), local_size_per_proc.data(), disp.data(), pointType,
+                    BubbleProcMap[ns], globalComm);
+    };
+
+    //! angles and radius of a point about the interface's centre
+    auto angles = [](const cutPoint &cP, const auto &solid, amrex::Real &r, amrex::Real &th, amrex::Real &ph)
+    {
+        amrex::Real x = cP.x - solid->Xcp();
+        amrex::Real y = cP.y - solid->Ycp();
+        amrex::Real z = cP.z - solid->Zcp();
+        r = std::sqrt(x * x + y * y + z * z);
+        th = std::acos(z / r);
+        ph = std::atan2(y, x);
+    };
+
+    //! write the modes to file
+    auto writeModes = [&](const std::string &name, const Eigen::VectorXd &Sol)
+    {
+        std::string dirPath = "Output/modes";
+        if (!std::filesystem::exists(dirPath))
+        {
+            // Create the directory
+            if (std::filesystem::create_directories(dirPath))
+            {
+                amrex::PrintToFile("log") << "Directory created: " << dirPath << std::endl;
+            }
+            else
+            {
+                std::cerr << "Failed to create directory: " << dirPath << std::endl;
+            }
+        }
+
+        std::string filename = dirPath  + "/" + name + ".dat";
+        std::ofstream ofs(filename, std::ofstream::out | std::ofstream::app);
+        ofs.flags(std::ofstream::dec | std::ofstream::scientific);
+        ofs.precision(6);
+        if (!ofs)
+        {
+            std::cerr << "Error: failed to open file " << filename << '\n';
+            exit(1);
+        }
+
+        //! instead of norms write the actual modes itself
+        ofs << Time << '\t';
+
+        for (int i = 0; i < ncols; i++)
+        {
+            ofs << Sol[i] << '\t';
+        }
+        ofs << '\n';
+        ofs.close();
+    };
+
+    //! check option (sph_dump_points = 1): the points of this call, for tests/sph_check
+    auto dumpPoints = [&](const std::string &name, const std::vector<cutPoint> &global_points, const auto &solid)
+    {
+        std::filesystem::create_directories("Output/modes");
+        char fn[512];
+        std::snprintf(fn, sizeof(fn), "Output/modes/%s_points_%06d.bin", name.c_str(), Iter);
+        std::ofstream of(fn, std::ios::binary);
+        const char magic[8] = {'S', 'P', 'H', 'P', 'T', 'S', '1', '\0'};
+        const int npt = static_cast<int>(global_points.size());
+        const int L = sph_l;
+        const double t = Time;
+        const double c[3] = {solid->Xcp(), solid->Ycp(), solid->Zcp()};
+        of.write(magic, sizeof(magic));
+        of.write(reinterpret_cast<const char *>(&npt), sizeof(int));
+        of.write(reinterpret_cast<const char *>(&L), sizeof(int));
+        of.write(reinterpret_cast<const char *>(&t), sizeof(double));
+        of.write(reinterpret_cast<const char *>(c), sizeof(c));
+        for (const cutPoint &cP : global_points)
+        {
+            const double p[3] = {cP.x, cP.y, cP.z};
+            of.write(reinterpret_cast<const char *>(p), sizeof(p));
+        }
+        if (!of)
+            amrex::Abort(std::string("SpHModalAnalysis: could not write ") + fn);
+    };
+
     nsolid = 0;
     for (auto &&solid : interfaces[lev])
     {
-        if (myrank == BubbleProcMap[nsolid])
+        const int root = BubbleProcMap[nsolid];
+        int global_npoints = 0;
+        MPI_Allreduce(&local_npoint[nsolid], &global_npoints, 1, MPI_INT, MPI_SUM, globalComm);
+
+        bool serial = sph_serial;
+        if (!serial && global_npoints < ncols)
         {
-            // double **Mat, *Vec, *Sol;
-            int nrows = global_cut_points[nsolid].size();
-            int ncols = sph_l * sph_l;
-            // Allocate_2D_R(Mat, nrows, ncols);
-            // Vec = new double[nrows];
-            // Sol = new double[ncols];
+            serial = true;
+            static std::set<std::string> told;
+            if (told.insert(solid->name()).second)
+                amrex::Print() << "SpH modal analysis: " << solid->name() << " has fewer points (" << global_npoints
+                               << ") than coefficients (" << ncols << "); using the serial method for it while that lasts\n";
+        }
 
-            Eigen::MatrixXd Mat(nrows, ncols);
-            Eigen::VectorXd Vec(nrows);
-            // Eigen::VectorXd Sol(ncols);
+        std::vector<cutPoint> global_points;
+        bool gathered = false;
+        if (sph_dump_points)
+        {
+            gatherPoints(nsolid, global_points, global_npoints);
+            gathered = true;
+            if (myrank == root)
+                dumpPoints(solid->name(), global_points, solid);
+        }
 
-            amrex::Real meanRad = 0;
-            //! fill the matrix
-            for (int i = 0; i < nrows; i++)
+        if (!serial)
+        {
+            //! the rows of this rank's points; the last column is the radius minus the mean radius
+            BL_PROFILE_VAR("SpH_rows", sph_rows);
+            const std::vector<cutPoint> &points = local_cut_points[nsolid];
+            const int np = static_cast<int>(points.size());
+            Eigen::MatrixXd W(np, ncols + 1);
+            double local_sum = 0.0;
+            for (int i = 0; i < np; i++)
             {
-                const cutPoint &cP = global_cut_points[nsolid][i];
-                amrex::Real x = cP.x - solid->Xcp();
-                amrex::Real y = cP.y - solid->Ycp();
-                amrex::Real z = cP.z - solid->Zcp();
-                amrex::Real r = std::sqrt(x * x + y * y + z * z);
+                amrex::Real r, th, ph;
+                angles(points[i], solid, r, th, ph);
+                sphRows.fill(th, ph, W.data() + i, np);
+                W(i, ncols) = r;
+                local_sum += r;
+            }
+            //! the mean radius, added up in rank order: the same value on every rank
+            std::vector<double> sums(nprocs);
+            MPI_Allgather(&local_sum, 1, MPI_DOUBLE, sums.data(), 1, MPI_DOUBLE, globalComm);
+            double total = 0.0;
+            for (double s : sums)
+                total += s;
+            const double meanRad = total / global_npoints;
+            W.col(ncols).array() -= meanRad;
+            BL_PROFILE_VAR_STOP(sph_rows);
 
-                amrex::Real th = std::acos(z / r);
-                amrex::Real ph = std::atan2(y, x);
-
-                meanRad += r;
-                Vec[i] = r;
-
-                Mat(i, 0) = 1.0;
-                int l = 1;
-                for (int j = 1; j < sph_l; j++)
+            Eigen::VectorXd Sol;
+            const int tag = amrex::ParallelDescriptor::SeqNum();
+            if (sphTreeLeastSquares(W, ncols, root, tag, globalComm, Sol))
+            {
+                if (myrank == root)
                 {
-                    for (int k = 0; k <= j; k++)
-                    {
-                        std::complex<double> Y = boost::math::spherical_harmonic(j, k, th, ph);
-                        if (k == 0)
-                        {
-                            Mat(i, l) = Y.real();
-                            l++;
-                        }
-                        else
-                        {
-                            Mat(i, l) = Y.real();
-                            l++;
-                            Mat(i, l) = -Y.imag();
-                            l++;
-                        }
-                    }
+                    BL_PROFILE("SpH_write");
+                    Sol[0] += meanRad;
+                    writeModes(solid->name(), Sol);
                 }
             }
-
-            leastSquares ls(Mat);
-            Eigen::VectorXd Sol = ls.getSolutionVec(Vec);
-
-            // QRdcmp<double> QR(Mat, nrows, ncols);
-            // QR.solve(Vec, Sol);
-            Vec[0] = Sol[0];
-            int l = 1;
-            for (int j = 1; j < sph_l; j++)
+            else
             {
-                Vec[j] = 0.0;
-                for (int k = 0; k <= j; k++)
-                {
-                    if (k == 0)
-                    {
-                        Vec[j] += Sol[l] * Sol[l];
-                        l++;
-                    }
-                    else
-                    {
-                        Vec[j] += Sol[l] * Sol[l];
-                        l++;
-                        Vec[j] += Sol[l] * Sol[l];
-                        l++;
-                    }
-                }
-                Vec[j] = sqrt(Vec[j]);
+                serial = true;
+                amrex::Print() << "SpH modal analysis: " << solid->name() << " at t = " << Time
+                               << ": the distributed fit has a pivot near zero; using the serial method for this call\n";
             }
-            meanRad /= nrows;
+        }
 
-            //! write the modes to file
+        if (serial)
+        {
+            BL_PROFILE("SpH_serial");
+            if (!gathered)
+                gatherPoints(nsolid, global_points, global_npoints);
+
+            if (myrank == root)
             {
-                std::string dirPath = "Output/modes";
-                if (!std::filesystem::exists(dirPath))
-                {
-                    // Create the directory
-                    if (std::filesystem::create_directories(dirPath))
-                    {
-                        amrex::PrintToFile("log") << "Directory created: " << dirPath << std::endl;
-                    }
-                    else
-                    {
-                        std::cerr << "Failed to create directory: " << dirPath << std::endl;
-                    }
-                }
-                // else
-                // {
-                //     std::cout << "Directory already exists: " << dirPath << std::endl;
-                // }
+                int nrows = global_points.size();
+                Eigen::MatrixXd Mat(nrows, ncols);
+                Eigen::VectorXd Vec(nrows);
 
-                std::string filename = dirPath  + "/" + solid->name() + ".dat";
-                std::ofstream ofs(filename, std::ofstream::out | std::ofstream::app);
-                ofs.flags(std::ofstream::dec | std::ofstream::scientific);
-                ofs.precision(6);
-                if (!ofs)
+                //! fill the matrix
+                for (int i = 0; i < nrows; i++)
                 {
-                    std::cerr << "Error: failed to open file " << filename << '\n';
-                    exit(1);
+                    amrex::Real r, th, ph;
+                    angles(global_points[i], solid, r, th, ph);
+                    Vec[i] = r;
+                    sphRows.fill(th, ph, Mat.data() + i, nrows);
                 }
 
-                //! instead of norms write the actual modes itself
-                ofs << Time << '\t';
-
-                for (int i = 0; i < ncols; i++)
-                {
-                    ofs << Sol[i] << '\t';
-                }
-                ofs << '\n';
-                ofs.close();
+                leastSquares ls(Mat);
+                Eigen::VectorXd Sol = ls.getSolutionVec(Vec);
+                writeModes(solid->name(), Sol);
             }
-
-            // for (int i = 0; i < nrows; i++)
-            // {
-            //     delete[] Mat[i];
-            // }
-            // delete[] Mat;
-            // delete[] Vec;
-            // delete[] Sol;
         }
         nsolid++;
-    }   
+    }
+    MPI_Type_free(&pointType);
 }
 
 } // namespace mycode

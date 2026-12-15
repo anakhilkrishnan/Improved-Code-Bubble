@@ -285,3 +285,41 @@ Each entry gives:
     - **Ready:** a bitwise-identical way to fill the matrix 6.5 times faster. A check program compared it with Boost on 220 million entries: no differences.
 - **Effect on results:** none (no solver code touched).
 - **Checked by:** Claude, `git am` on a fresh clone.
+
+## 0017: R1-10, the modal analysis with a distributed least squares (2026-12-15)
+
+- **Patch:** `0017-R1-10-distributed-modal-analysis.patch`
+- **Item:** R1-10 (with R2-13)
+- **Your decision (2026-12-15):**
+  - the distributed QR with the mean radius subtracted, with the faster harmonics;
+  - a switch back to the serial method;
+  - `write_modes_i` up to the user (1 in the test inputs).
+- **Files:**
+  - `Src/incFSI/SphHarmonicRows.H`, `Src/incFSI/sphModalFit.H`, `Src/incFSI/sphModalFit.cpp` (new);
+  - `Src/incFSI/incFSI_interface.cpp` (`SpHModalAnalysis`), `Src/incFSI/incFSI.H`, `Src/incFSI/incFSI.cpp`;
+  - `Exec/Bubble-Drop/tests/sph_check.cc`, `Exec/Bubble-Drop/tests/build_sph_check.sh` (new), `Exec/Bubble-Drop/tests/compare_runs.sh`, `Exec/Bubble-Drop/tests/README.md`;
+  - `.gitignore`, `README.md`, `docs/r1-10-modal-analysis.md` (status, section 3 heading, section 8 decision, new section 10), `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **The analysis was serial.** Each interface's points went to one rank, which built the whole matrix with Boost and solved it with a pivoted QR while the other ranks waited: 60 % of the wall time at np = 96.
+  - **`sph_method = distributed` (new default):**
+    - every rank builds the rows of its own points and subtracts the mean radius (the same value on every rank, added up in rank order);
+    - it factors its rows, and the 101 × 101 triangles are combined pairwise in a binary tree up to the interface's rank (`sphTreeLeastSquares`), which solves and writes;
+    - no rank holds more than its own rows, whatever the resolution.
+  - **`sph_method = serial`:** the method before 0017.
+  - **The edge case:** a fit that the distributed method cannot determine (fewer points than coefficients, or a pivot near zero) uses the serial method for that call.
+  - **Both methods build the rows with `SphHarmonicRows`.** It gives the same numbers as `boost::math::spherical_harmonic`, bit for bit, about 6.5 times faster.
+  - **`sph_dump_points = 1`** writes each call's points for the check program `tests/sph_check`. The program checks the rows against Boost and each line of the modes file against a long-double solve (`--serial`: against the serial method, character for character).
+  - **`compare_runs.sh`** now also compares the modes files.
+  - **New profiler regions:** `SpH_collect`, `SpH_rows`, `SpH_local_qr`, `SpH_tree`, `SpH_write`, `SpH_serial`.
+- **Effect on results:**
+  - **The flow** (checkpoints, `Data.dat`): none, bit for bit. The analysis feeds nothing back.
+  - **The modes files with the default:** the real modes print as before. The small values change, and are about 1,000 times more accurate than before against a long-double solve.
+  - **With `sph_method = serial`:** the modes files are identical to those before 0017, byte for byte.
+- **Checked by Claude** (32³ variant, 4 steps with a regrid, against the 0014 build):
+  - **np = 1 and np = 2:**
+    - checkpoints and `Data.dat` identical with both methods;
+    - with `serial` both modes files identical byte for byte;
+    - with the default, `sph_check` passes on every call: errors 1e-19 to 9e-18 against the long-double solve (the serial method's up to 1.3e-14), and every real mode prints as the long-double solve does.
+  - **`N_modes = 20` (400 coefficients), np = 2:** the bubble (144–312 points) fell back to the serial method, with its file identical to a serial run's. The drop passed the check.
+  - **`drop-small`, 2 steps, np = 2:** the analysis per call took 1.68 s on one rank with 0014, 0.55 s with `serial`, and 0.24 s on each rank with the default.
+  - **The patch series applies with `git am` on a fresh clone.**

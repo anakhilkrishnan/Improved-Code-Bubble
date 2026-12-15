@@ -1,11 +1,15 @@
 # R1-10: the spherical-harmonic modal analysis
 
-Status (2026-12-14):
-- **Part 1** explains the analysis as it runs today: why it is there, what it computes and how.
+Status (2026-12-15):
+- **Part 1** explains the analysis: why it is there, what it computes and how the serial version runs.
 - **Part 2** is what it costs.
-- **Part 3** gives the options and a proposal for your decision.
+- **Part 3** gives the options and the proposal.
+- **Part 4** (section 10) is the implementation, patch 0017, as you decided on 2026-12-15.
 
-Your rule of 2026-12-09 was: the output stays bitwise identical, and how often it runs is open. On 2026-12-14 you leaned towards a distributed QR as the long-term solution. Section 8 works that out, with measurements. It would relax the bitwise rule for this output file only.
+Your rule of 2026-12-09 was: the output stays bitwise identical, and how often it runs is open. On 2026-12-14 you leaned towards a distributed QR as the long-term solution, and section 8 works that out with measurements. On 2026-12-15 you decided:
+- **Default:** a distributed QR with the mean radius subtracted, together with the faster harmonics. This relaxes the bitwise rule for the modes files only.
+- **`sph_method = serial`:** a switch that keeps the serial method.
+- **`write_modes_i`** is up to the user; it stays at 1 in the test inputs.
 
 The figures are PNG files in `docs/figures/`. The two flow diagrams are written in Mermaid, which GitHub draws.
 
@@ -63,7 +67,9 @@ For one interface at one moment:
 - **Seven more between 3 × 10⁻¹⁰ and 1.3 × 10⁻⁸,** all of even l and even m.
 - **The other 85 lie between 10⁻¹⁷ and 10⁻¹³.**
 
-## 3. How it runs today
+## 3. How it runs: the serial method
+
+This is the method of all versions before patch 0017. Since 0017 it is `sph_method = serial`; the default is the distributed method of sections 8 and 10.
 
 ```mermaid
 flowchart TB
@@ -267,16 +273,77 @@ flowchart TB
   - every value above 10⁻¹² identical in print to today's files;
   - every value within 10⁻¹⁷ of a long-double solve of the same points, by a check program in `tests/` that reads points dumped by a check option;
   - at np = 1 and 2 here, 1 and 8 on the Threadripper, 96 on the cluster.
-- **A switch keeps today's serial method** (`sph.method = serial`) for comparison, at no cost when not used.
+- **A switch keeps today's serial method** (`sph_method = serial`) for comparison, at no cost when not used.
 
-**For your decision:**
-1. **Options 1 + 5 as above:** the default becomes the distributed QR with the mean radius subtracted. The small values in the modes files change and become more accurate; the real modes print as today.
-2. **Keep the serial method as an input switch** (recommended).
-3. **The edge-case rule above** (serial for fewer than 100 points or a near-zero pivot).
-4. **`write_modes_i`** unchanged, unless you want otherwise.
+**Your decision (2026-12-15):** options 1 + 5, the switch to the serial method, and the edge-case rule above. `write_modes_i` stays up to the user. Implemented in patch 0017 (section 10).
 
 ## 9. Found on the way (no change proposed)
 
 - **The fit is about a fixed point.** The centre (`Xcp`, `Ycp`, `Zcp`) is the input value, or the value saved in a checkpoint. The analysis does not move it with the interface, so the l = 1 terms record any drift of the shape away from it.
 - **Unused work.** The norms per degree (stored in `Vec` after the solve) and the mean radius (`meanRad`) are computed but never written.
 - **Rank 0's node.** The bubble's and the drop's analyses run on ranks 0 and 1, the same node as AMReX's I/O rank. Under section 8 this no longer matters.
+
+---
+
+# Part 4. The implementation
+
+## 10. Patch 0017
+
+**Inputs:**
+
+| input | default | meaning |
+|---|---|---|
+| `sph_method` | `distributed` | `distributed`: sections 8 and 10. `serial`: the serial method of section 3, with the faster rows; its files are identical, byte for byte, to those of the versions before 0017. |
+| `sph_dump_points` | 0 | 1 writes each call's points to `Output/modes/<name>_points_<step>.bin`, for the check program. It does not change the results. |
+
+**Code:**
+- **`Src/incFSI/SphHarmonicRows.H` (new):** the rows of the matrix (option 1). Both methods use it.
+- **`Src/incFSI/sphModalFit.H`, `.cpp` (new):** `sphTreeLeastSquares`, the distributed least squares of section 8:
+  - each rank factors its own rows (Householder QR in place, keeping a 101 × 101 triangle);
+  - the triangles are combined pairwise in a binary tree rooted at the interface's rank, with plain `MPI_Send`/`MPI_Recv` and a tag from `amrex::ParallelDescriptor::SeqNum()`;
+  - that rank solves with the last triangle.
+
+  It returns false on every rank when the fit is not determined (fewer rows than coefficients, or a pivot at or below 1e-10 times the largest); then the caller uses the serial method for that call.
+- **`incFSI::SpHModalAnalysis()`** (`Src/incFSI/incFSI_interface.cpp`). Per interface:
+  1. collect the points as before;
+  2. count them;
+  3. if distributed:
+     - the rows of the own points, plus the radius in a last column;
+     - the mean radius: partial sums from all ranks, added in rank order, the same value on every rank;
+     - subtract the mean, run the tree, add the mean back to c₀, write;
+  4. if serial, or if the distributed fit is not determined: the gather and the pivoted QR as before.
+
+  Each interface is told once in the log when it has fewer points than coefficients. The file is written by the same rank as before, in the same format.
+  - **New profiler regions:** `SpH_collect`, `SpH_rows`, `SpH_local_qr`, `SpH_tree`, `SpH_write`, `SpH_serial`.
+- **`tests/sph_check.cc`, `tests/build_sph_check.sh` (new):** the check program of section 8, for runs with `sph_dump_points = 1`. For every call it:
+  - checks the rows against Boost, bit for bit;
+  - solves the same points with the serial method and in long double;
+  - compares the line of the modes file. With `--serial`: identical to the serial method's line, character for character. Otherwise: within 1e-10 times the shape's deviation from a sphere of the long-double solve, beyond the printed rounding.
+- **`tests/compare_runs.sh`** also compares the modes files. They differ between the two methods, reported with exit code 3.
+
+**Local checks** (Claude's machine; 32³ variant, 4 steps with a regrid; against the 0014 build):
+
+| run | checkpoints, `Data.dat` | modes files | `tests/sph_check` |
+|---|---|---|---|
+| np = 1, default (distributed) | identical | different (428 of 500 drop values, 439 of 500 bubble values) | pass: errors 1e-19 to 6e-18 (the serial method's: up to 1.3e-14); real modes printed as the long-double solve, all of them |
+| np = 1, `sph_method = serial` | identical | **identical, byte for byte** | `--serial`: every line identical to the serial method's |
+| np = 2, default | identical | different | pass: errors 1e-19 to 9e-18 |
+| np = 2, `sph_method = serial` | identical | **identical, byte for byte** | |
+| np = 2, `N_modes = 20` (400 coefficients), default | identical | bubble (144 to 312 points) identical to the serial run, as the edge-case rule says; drop different | drop: pass, 55 of 55 real modes as the long-double solve; bubble `--serial`: identical |
+
+- **The distributed files at np = 1 and np = 2 differ only in values at round-off level.** The real modes are the same in print (all equal the long-double solve).
+- **Example, the first line of `drop.dat` (t = 0):**
+  - the l = 1 values are now about 2 × 10⁻¹⁸ (with 0014: about 2 × 10⁻¹⁶, round-off);
+  - real modes such as −1.473554e-10 and 2.049510e-10 print as before.
+
+**Time** (`drop-small`, 2 steps, np = 2, 3 calls; same session):
+
+| build | analysis per call | where |
+|---|---|---|
+| 0014 | 1.68 s | on the drop's rank |
+| 0017, `sph_method = serial` | 0.55 s | on the drop's rank (the faster rows alone) |
+| 0017, default | 0.24 s (rows 0.11 s, local QR 0.12 s, tree < 1 ms) | on each rank, at the same time |
+
+- **The whole 2-step run at np = 2 shortens only a little:** 59.8 s → 58.5 s. There the rank doing the analysis was partly idle anyway.
+- **At np = 96 every rank does about 1/96 of the drop's points.** The analysis should drop from 133 s to well under a second in all, and the run from 222 s towards the 89 s of section 4. Your cluster run will show it.
+

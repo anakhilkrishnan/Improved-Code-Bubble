@@ -53,10 +53,12 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R1-6** Per-step diagnostics: fuse the sweeps; continue the `ErrorFile` ODE from its last state (0.1 % at test size)
 - [ ] **R1-5** Cache the coarse/fine mask per level, rebuilt only at regrid (`makeFineMask`) (< 0.1 % at test size)
 - [ ] Hygiene: apply the conventions C1–C18 in every function a Round 1 patch touches
-- [ ] **R1-10** Spherical-harmonic modal analysis: 2.4 % on one rank, 29 % at np = 8 and 60 % at np = 96 after 0014 (133 s on one rank while the other ranks wait). Your decisions: its output must stay bitwise identical; how often it should run is open. Taken up on 2026-12-13, before R1-1b. Design note: `docs/r1-10-modal-analysis.md`.
+- [ ] **R1-10** Spherical-harmonic modal analysis: 2.4 % on one rank, 29 % at np = 8 and 60 % at np = 96 after 0014 (133 s on one rank while the other ranks wait). Your decisions: bitwise identical output (2026-12-09), relaxed for the modes files by your decision of 2026-12-15 (distributed QR); `write_modes_i` is up to the user. Taken up on 2026-12-13, before R1-1b. Design note: `docs/r1-10-modal-analysis.md`.
   - [x] ~~Write up the current implementation and measure inside it~~ (2026-12-13): filling the matrix with Boost's harmonics is 81 % of a call, the QR 18 %
   - [x] ~~Rewrite the design note: the analysis first (why, what, how, with figures), then cost, then options~~ (2026-12-14, your request)
-  - [ ] Your decision (section 8 of the design note): a distributed QR with the mean radius subtracted (more accurate than today; real modes print as today; the small values change), plus the shared-work harmonics (bitwise identical rows, checked against Boost on 220 million entries); keep the serial method as a switch
+  - [x] ~~Your decision (section 8 of the design note)~~ (2026-12-15): a distributed QR with the mean radius subtracted, plus the shared-work harmonics; the serial method stays as `sph_method = serial`
+  - [x] ~~Implement it~~ (0017): `sph_method` (default `distributed`), `sph_dump_points`, `tests/sph_check`. Locally: flow output identical to 0014 at np = 1 and 2; with `serial` the modes files are identical byte for byte; the distributed files pass the check against a long-double solve (errors 1e-19 to 9e-18)
+  - [ ] Your checks of 0017 on the Threadripper (np = 1 and 8) and the cluster (np = 96): flow output identical to the p0014 runs, `sph_check` passes, `sph_method=serial` gives identical modes files; profiles
 - [x] ~~Memory report per step, min and max over the ranks~~ (0011, AMReX's `MemProfiler`; needs the AMReX install `build3d-tpmp`, `tests/README.md` section 1b)
 - [ ] Later (your call, 2026-12-11): detailed memory profiling, per rank and per allocation site
 - [ ] Re-check the order with one production-size profile (the test cases refine the whole domain; production refines a shell)
@@ -66,7 +68,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R2-10** Halo-exchange budget: batch u/v/w, limit the depth, remove leftover barriers
 - [ ] **R2-11** Load balance of the interface work with AMReX's own tools. Not bitwise: it needs a tolerance check or a new baseline, your call.
 - [ ] **R2-12** Batch the scalar `Allreduce` calls. This includes the cache-counter reductions that still run on log steps although their log lines are commented out.
-- [ ] **R2-13** (now part of R1-10, sections 6 and 8 of its design note) Spherical-harmonic modal analysis off the critical path. Today one rank works about 133 s while the other 95 wait (np = 96). Your leaning (2026-12-14): a distributed QR, which changes the small values of the modes files.
+- [x] **R2-13** ~~Spherical-harmonic modal analysis off the critical path~~: done with R1-10 in 0017 (distributed QR, no gather on one rank). Before 0017, one rank worked about 133 s while the other 95 waited (np = 96).
 - [ ] Profile at scale with `prof.sync_exchanges = 1` (an existing input; no effect on results), to separate waiting for the slowest rank from communication
 
 ## Round 3: OpenMP and GPU
