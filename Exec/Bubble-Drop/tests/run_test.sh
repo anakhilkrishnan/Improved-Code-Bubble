@@ -55,14 +55,22 @@ cd "$dir" || exit 2
 
 # what was run, so profiles from different patch levels can be told apart
 srcdir=$(dirname "$exe")
+# 'git -C' needs git 1.8.5 or later (the cluster has 1.8.3), so each git call changes
+# directory in its own subshell instead; "unknown" when git or the repository is missing
+commit=$(cd "$srcdir" 2>/dev/null && git rev-parse --short HEAD 2>/dev/null) || commit=unknown
+if gitstatus=$(cd "$srcdir" 2>/dev/null && git status --porcelain -- ../../Src . 2>/dev/null); then
+    changes="$(printf '%s' "$gitstatus" | grep -c '') files"
+else
+    changes=unknown
+fi
 {
     echo "date:    $(date)"
     echo "host:    $(hostname)"
     echo "nprocs:  $np"
     echo "inputs:  $inputs${extra_txt:+ (plus: $extra_txt)}"
     echo "exe:     $exe"
-    echo "commit:  $(git -C "$srcdir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-    echo "local changes: $(git -C "$srcdir" status --porcelain -- ../../Src . 2>/dev/null | wc -l) files"
+    echo "commit:  $commit"
+    echo "local changes: $changes"
     echo "exe md5: $(md5sum "$exe" 2>/dev/null | cut -d' ' -f1)"
     echo "built by: $(readelf -p .comment "$exe" 2>/dev/null | sed -n 's/^ *\[ *[0-9a-f]*\] *//p' | sort -u | paste -sd ';' -)"
     echo "launch:  $mpirun_cmd $npflag $np"

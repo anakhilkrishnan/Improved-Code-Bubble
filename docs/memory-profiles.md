@@ -68,3 +68,17 @@ Memory reports from the AMReX memory profiler (`build3d-tpmp`, patch 0011; `test
 - **The ranks are less balanced than at np = 8:** the lightest and heaviest rank differ by 40 %, and AMReX's arrays alone by 42 % (99 against 141 MB).
 - **The highest peak (785 MB, against 466 MB on the lightest rank) is probably the rank of the modal analysis.** It holds the analysis matrix and Eigen's copy of it, about 370 MB together, during each call (`docs/r1-10-modal-analysis.md`, section 5).
 - **There is no memory log of the np = 96 baseline:** the memory report came with 0011.
+
+## 5. 0017: the distributed modal analysis (2026-12-15)
+
+| run | report | `VmRSS` per rank | `VmHWM` per rank | `Fab` per rank (high-water) |
+|---|---|---|---|---|
+| `drop-small`, np = 1 | step 8 | 5,373 MB | 5,832 MB | 1,449 MB (1,985) |
+| `drop-small`, np = 8, default | step 8 | 710–772 MB | 793–817 MB | 181 MB (248) |
+| `drop-small`, np = 8, `sph_method = serial` | step 8 | 710–772 MB | 798–828 MB | 181 MB (248) |
+| `drop-medium`, np = 96, default | after initialisation | 343–481 MB | 380–523 MB | 99–141 MB (157) |
+| | step 12 | **430–592 MB** | **466–648 MB** | 99–141 MB (191) |
+
+- **At `drop-small` nothing changes beyond about 10 MB.** The matrices of the serial analysis (at most about 90 MB, on one rank) are freed before the run's peak, which comes at the regrid of step 4.
+- **At np = 96 the worst rank's peak drops by 137 MB** (785 → 648 MB). That confirms the guess of section 4: the highest peak was the analysis rank, holding all the drop's points. With 0017 no rank holds more than its own points and a 101 × 101 triangle.
+- **The ranks are still 40 % apart** (466 against 648 MB): AMReX's arrays alone differ by that much (99 against 141 MB), as with 0014.

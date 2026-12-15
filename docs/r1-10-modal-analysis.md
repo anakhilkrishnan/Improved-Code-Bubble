@@ -5,6 +5,9 @@ Status (2026-12-15):
 - **Part 2** is what it costs.
 - **Part 3** gives the options and the proposal.
 - **Part 4** (section 10) is the implementation, patch 0017, as you decided on 2026-12-15.
+- **Part 5** (patch 0018) holds your checks of 0017 (section 11), a correction to the accuracy figures (section 12) and the questions that came after (section 13).
+
+**Correction (0018).** The first version of sections 7, 8 and 10 measured accuracy against a long-double solve of r itself. That solve is off by up to 7 × 10⁻¹⁸ on its own, so every error near 10⁻¹⁸ quoted there was the reference's limit, not the method's. The figures below are now measured against a long-double solve of r minus its mean radius, which is accurate to about 10⁻²⁶ (section 12). The conclusions stand. The distributed method is more accurate than first stated: about 10⁻²³ to 10⁻²⁰, not 10⁻¹⁸.
 
 Your rule of 2026-12-09 was: the output stays bitwise identical, and how often it runs is open. On 2026-12-14 you leaned towards a distributed QR as the long-term solution, and section 8 works that out with measurements. On 2026-12-15 you decided:
 - **Default:** a distributed QR with the mean radius subtracted, together with the faster harmonics. This relaxes the bitwise rule for the modes files only.
@@ -213,7 +216,7 @@ That is for the drop's 56,520 points; the bubble (1,248 points) costs almost not
 
 ## 7. How accurate is today's output?
 
-To judge any change I solved the same least-squares problems (the drop at three times) once more in long double, as a reference.
+To judge any change I solved the same least-squares problems (the drop at three times) once more in long double, as a reference. The reference is solved on r minus its mean radius, and the mean is added back to c₀: the same fit, since c₀ multiplies a constant, and accurate to about 10⁻²⁶ (section 12).
 
 ![Coefficients and errors](figures/r1-10-coefficients.png)
 
@@ -226,8 +229,8 @@ To judge any change I solved the same least-squares problems (the drop at three 
 
 What it shows:
 - **The 15 values above 10⁻¹² are right to all 7 printed digits today.**
-- **The other 85 carry today's round-off,** about 5 × 10⁻¹⁶ (median) and up to 3.5 × 10⁻¹⁴. How much that matters depends on how large the true values are:
-  - **At t = 0 and after the first step,** the 85 true values are around 10⁻¹⁸. Today's printed values (10⁻¹⁶ to 10⁻¹⁵) are round-off in every digit.
+- **The other 85 carry today's round-off,** about 4 × 10⁻¹⁶ (median) and up to 3 × 10⁻¹⁵. (c₀ itself is off by up to 7 × 10⁻¹⁴, about 80 units in its last place, far below its printed digits.) How much the round-off matters depends on how large the true values are:
+  - **At t = 0 and after the first step,** the 85 true values are at most 3 × 10⁻¹⁸. At t = 0 most are far smaller (median 5 × 10⁻²³), because the points are then almost exactly symmetric. Today's printed values (10⁻¹⁶ to 10⁻¹⁵) are round-off in every digit.
   - **By t = 0.1875,** small real content between 10⁻¹⁷ and 10⁻¹³ has appeared. Today's values get it to roughly one digit: 49 of the 85 are within 10 %.
 
 ## 8. Proposal: a distributed QR with the mean radius subtracted
@@ -257,8 +260,8 @@ flowchart TB
 
 **Measured** on the drop's real matrices at three times, with 1, 2, 8, 96, 960 and 9,600 blocks (Figure 4b for 96):
 - **Every one of the 15 real modes prints exactly as today,** and as the long-double solve, at every block count.
-- **c₀ is right to its last bit, every other value to about 10⁻¹⁸:** about 1,000 times more accurate than today.
-- **The 85 small values change.** Today's round-off is replaced by values close to the long-double solve. They no longer match today's files digit for digit, and they differ between rank counts at about the 10⁻¹⁸ level.
+- **c₀ is right to within one unit in its last place.** Every other value is right to about 10⁻²³ at t = 0 and to about 10⁻²¹ later (largest error 4 × 10⁻²⁰). That is about 10⁵ to 10⁶ times more accurate than today: medians 4 × 10⁻²² against 4 × 10⁻¹⁶. (The first version said "about 10⁻¹⁸, 1,000 times"; that was the limit of the reference, section 12.)
+- **The 85 small values change.** Today's round-off is replaced by values close to the long-double solve. They no longer match today's files digit for digit, and they differ between rank counts at the 10⁻²³ (t = 0) to 10⁻²⁰ level.
 
 **Cost:**
 - **Work:** each rank factors only its own rows, plus a tree of small factorizations.
@@ -325,11 +328,13 @@ flowchart TB
 
 | run | checkpoints, `Data.dat` | modes files | `tests/sph_check` |
 |---|---|---|---|
-| np = 1, default (distributed) | identical | different (428 of 500 drop values, 439 of 500 bubble values) | pass: errors 1e-19 to 6e-18 (the serial method's: up to 1.3e-14); real modes printed as the long-double solve, all of them |
+| np = 1, default (distributed) | identical | different (428 of 500 drop values, 439 of 500 bubble values) | pass: errors 3e-22 to 1e-19 (drop), 6e-20 to 6e-18 (bubble, 144–312 points); the serial method's up to 1.3e-14; real modes printed as the long-double solve, all of them |
 | np = 1, `sph_method = serial` | identical | **identical, byte for byte** | `--serial`: every line identical to the serial method's |
-| np = 2, default | identical | different | pass: errors 1e-19 to 9e-18 |
+| np = 2, default | identical | different | pass: errors 2e-22 to 1e-19 (drop), 1e-19 to 9e-18 (bubble) |
 | np = 2, `sph_method = serial` | identical | **identical, byte for byte** | |
 | np = 2, `N_modes = 20` (400 coefficients), default | identical | bubble (144 to 312 points) identical to the serial run, as the edge-case rule says; drop different | drop: pass, 55 of 55 real modes as the long-double solve; bubble `--serial`: identical |
+
+The `sph_check` errors in this table are from the corrected check of 0018. With the 0017 check they read 1e-19 to 9e-18, the limit of its reference (section 12).
 
 - **The distributed files at np = 1 and np = 2 differ only in values at round-off level.** The real modes are the same in print (all equal the long-double solve).
 - **Example, the first line of `drop.dat` (t = 0):**
@@ -345,5 +350,130 @@ flowchart TB
 | 0017, default | 0.24 s (rows 0.11 s, local QR 0.12 s, tree < 1 ms) | on each rank, at the same time |
 
 - **The whole 2-step run at np = 2 shortens only a little:** 59.8 s → 58.5 s. There the rank doing the analysis was partly idle anyway.
-- **At np = 96 every rank does about 1/96 of the drop's points.** The analysis should drop from 133 s to well under a second in all, and the run from 222 s towards the 89 s of section 4. Your cluster run will show it.
+- **At np = 96 every rank does about 1/96 of the drop's points.** The analysis should drop from 133 s to well under a second in all, and the run from 222 s towards the 89 s of section 4. Your cluster run showed it: 1.3 s and 90.6 s (section 11).
 
+---
+
+# Part 5. Checks and questions after 0017
+
+## 11. Your checks of 0017 (2026-12-15)
+
+**Output** (`tests/compare_runs.sh` against the 0014 runs):
+
+| run | checkpoints, `Data.dat` | modes files |
+|---|---|---|
+| Threadripper, `drop-small`, np = 1, default | identical | different (777 of 900 bubble values, 765 of 900 drop values) |
+| Threadripper, np = 8, default, `sph_dump_points = 1` | identical (the FABs written in another order) | different (775 of 900, 765 of 900) |
+| Threadripper, np = 8, `sph_method = serial` | identical | **identical** |
+| Cluster, `drop-medium`, np = 96, default, `sph_dump_points = 1` | identical | different (1,128 of 1,300, 1,121 of 1,300) |
+
+"Different" is expected between the two methods (exit code 3 of `compare_runs.sh`).
+
+**`tests/sph_check`** (the 0017 version), on the np = 8 and np = 96 runs:
+- **Rows identical to Boost** in every call.
+- **Every call passes except the drop at t = 0:** 5.7e-18 against a limit of 1.8e-18 (Threadripper), 1.0e-18 against 1.1e-19 (cluster). In the other calls the errors are 1e-20 to 5e-18; the serial method's 1e-16 to 2e-13.
+- **No real mode prints differently from the reference,** in any call.
+- **The two failures are the check's, not the method's** (section 12). At t = 0 the drop is a sphere up to the cut points' own error: its deviation from a sphere is 1.8 × 10⁻⁸ in `drop-small` and 1.1 × 10⁻⁹ in `drop-medium`. The limit, 10⁻¹⁰ times that, is then below the rounding of the 0017 check's own reference. I reproduced the failure here (`drop-small`, np = 2: 7.0e-18 against 1.8e-18). With the corrected check of 0018 the same line passes, with an error of 3.5e-23.
+- **To confirm on your runs,** build the 0018 check and run it on the same folders; no new simulation is needed. Every call should pass.
+
+**Time** (the whole run; in brackets the modal analysis on its slowest rank):
+
+| run | 0014 | 0017 |
+|---|---|---|
+| Threadripper, np = 1 | 193.0 s (17.1 s) | **178.9 s (3.2 s)** |
+| Threadripper, np = 8, default | 58.8 s (17.0 s) | **41.9 s (0.45 s)** |
+| Threadripper, np = 8, `sph_method = serial` | | 45.4 s (3.7 s) |
+| Cluster, `drop-medium`, np = 96 | 221.6 s (132.8 s) | **90.6 s (1.3 s)** |
+
+- **The machines ran at the same speed on both days.** At np = 1 the yardstick regions of `docs/round1-results.md` add up to 70.0 s with both builds. At np = 8 and 96 the Poisson step agrees within 3 %. So the totals compare directly.
+- **The rows cost about 4.5 µs per point and the local QR 1.6 to 1.9 µs per point,** at np = 1 and at np = 8. At np = 8 every rank spends 446 to 452 ms in the analysis over the 9 calls, so the work divides evenly.
+- **The waiting has gone:**
+  - np = 8: with 0014 the other ranks waited for the analysis rank up to 11.1 s (the time reduction at the end of each step) and 10.1 s (`FillBoundary_finish`); with 0017 the largest `FillBoundary_finish` is 0.78 s;
+  - np = 96: the regrid went from 30 s to 0.2 s and the two checkpoints from 12.6 s to 2.3 s. Both were mostly waiting.
+- **At np = 96 the analysis costs under 0.1 s per call** (13 calls, both interfaces). Each rank spends about 0.35 s in all on its rows; the root of the tree up to 0.4 s, most of it waiting for the other ranks.
+
+**Memory** (peak `VmHWM` per rank):
+- **Threadripper:** np = 1, 5,832 MB with both builds; np = 8, 793–817 MB (0014: 793–829 MB). At this size the analysis's matrices (at most about 90 MB, on one rank) are freed before the run's peak, at the regrid of step 4.
+- **Cluster, np = 96:** 466–648 MB (0014: 466–785 MB). The worst rank's peak dropped by 137 MB: no rank holds all of the drop's points any more.
+
+**Two test tools failed on the cluster;** both are fixed in 0018:
+- **`run_info.txt` said `commit: unknown`.** `run_test.sh` called `git -C`, which needs git 1.8.5; the cluster has 1.8.3.1.
+- **`tests/build_sph_check.sh` failed to link** (undefined `std::filesystem` symbols). The cluster's GCC 8.3 keeps `std::filesystem` in a separate library (`libstdc++fs`). The check now lists its folder with the POSIX calls `opendir` and `readdir`.
+
+## 12. The reference of the accuracy measurements (correction)
+
+**What was wrong.** The reference was the least-squares fit solved once more in long double (64-bit mantissa), on the radii as they are. The radii are about 7, and long double rounds them, and every step of the factorization, to about 4 × 10⁻¹⁹. Over 56,520 rows that moves the small coefficients by up to 7 × 10⁻¹⁸. It is the same effect that section 8 removes from the distributed method in double, one precision level down.
+
+**The fix.** The reference is now solved on r minus its mean (in long double), and the mean is added back to c₀. Two different subtracted values give references that agree to 10⁻²⁶. The old reference differs from the new one by up to 7.0 × 10⁻¹⁸ (t = 0), 4.6 × 10⁻¹⁸ (after step 1) and 9.3 × 10⁻¹⁹ (t = 0.1875).
+
+**What changes** (sections 7, 8 and 10 and Figure 4 are updated):
+- **The serial method's errors** (10⁻¹⁶ to 10⁻¹⁴) were far above the old reference's limit: they stand.
+- **The distributed method's errors** were at or below it. Against the new reference they are 7 × 10⁻²⁴ to 4 × 10⁻²³ at t = 0 and 3 × 10⁻²¹ to 4 × 10⁻²⁰ at the later calls, for 1 to 9,600 blocks. Every real mode prints as the reference at every block count, as before.
+- **The true small values at t = 0** were said to be "around 10⁻¹⁸". They are at most 3 × 10⁻¹⁸, and most are far smaller.
+- **`tests/sph_check`** used the same reference; it is corrected in 0018 (section 11).
+
+## 13. Questions after 0017 (2026-12-15)
+
+### 13.1 Could a fast spherical harmonic transform replace the least squares?
+
+Your analogy holds: a Fourier series fitted to N unequally spaced samples is the same kind of least-squares fit, and in practice an FFT is used instead. For spherical harmonics:
+- **Fast transforms exist, for samples on their own grids:** Driscoll–Healy on an equiangular grid; SHTns, libsharp (and its successor ducc0) and SSHT on Gauss–Legendre, HEALPix or equiangular grids. On such a grid the harmonics are exactly orthogonal under a quadrature rule, so the fit becomes a projection, which the fast transform computes.
+- **Our points are not on such a grid.** They are where the surface crosses grid lines (Figure 1b). For scattered points there is the non-equispaced fast spherical Fourier transform (NFSFT, in NFFT3), used inside an iterative least-squares solver. It reaches the fit only to the solver's tolerance.
+- **A fast transform speeds up the number of modes, not the number of points.** At 100 coefficients the work per point is already fixed (about 6 µs for rows and QR, section 11). A fast transform pays off when the number of modes is large.
+- **MPI:** libsharp has MPI-distributed transforms on its grids; SHTns uses OpenMP and GPUs; NFFT3 uses OpenMP; PNFFT uses MPI, but for the Cartesian transform. I know of no MPI library for scattered points on the sphere. (From my knowledge of these libraries; not checked against their current releases.)
+- **Conclusion:** nothing to gain at `N_modes = 10`. Each rank's QR grows as L⁴ per point and the tree as L⁶. At `N_modes` around 30 (900 coefficients) the analysis would again take seconds per call, and an NFSFT-based or grid-based design would be the way.
+
+References (DOIs checked; I have not read the papers in full):
+- [Driscoll & Healy 1994](https://doi.org/10.1006/aama.1994.1008) (not read in full): fast transforms on equiangular grids.
+- [Kunis & Potts 2003](https://doi.org/10.1016/S0377-0427%2803%2900546-6) (not read in full): fast spherical Fourier algorithms, including non-equispaced nodes.
+- [Keiner, Kunis & Potts 2009](https://doi.org/10.1145/1555386.1555388) (not read in full): the NFFT3 library.
+- [Schaeffer 2013](https://doi.org/10.1002/ggge.20071) (not read in full): SHTns.
+- [Reinecke & Seljebotn 2013](https://doi.org/10.1051/0004-6361/201321494) (not read in full): libsharp.
+- [McEwen & Wiaux 2011](https://doi.org/10.1109/TSP.2011.2166394) (not read in full): the sampling theorem behind SSHT.
+- [Pippig & Potts 2013](https://doi.org/10.1137/120888478) (not read in full): PNFFT, the MPI-parallel Cartesian transform.
+
+### 13.2 Interpolating to a few directions instead of fitting every cut point
+
+Your idea: build a high-order approximation of the surface from the cut points, evaluate it at a fixed number of directions close to the number of unknowns, and fit those. I measured it on a synthetic drop with known coefficients (R = 7, h = 0.125 as in `drop-small`, cut points made as the solver makes them) and on the real `drop-small` points. The measurements were scratch Python, not part of the repository.
+
+**How the cut points are made.** Each is the root of a 4-point cubic through ψ along a grid line (`CUBIC_SOLVE`). At t = 0 in `drop-small` they lie 9.5 × 10⁻⁸ (rms), and up to 1.8 × 10⁻⁶, off the exact sphere. The error follows the grid, so it does not average out.
+
+**The t = 0 modes in `drop.dat` are that error.** The l = 4, 6, 8 values at t = 0 (−1.593995e-08, −3.327662e-09, 2.292285e-09) come from it entirely: the same points moved onto the exact sphere fit to 10⁻¹⁷. (I rebuilt the solver's points from ψ = |x| − 7 to within 9 × 10⁻¹⁶, and the fit reproduces the printed values.)
+
+**The synthetic drop** (largest error in any of the 100 coefficients; the local fits are of degree 4 in a tangent plane, through the 45 nearest cut points):
+
+| method | shape within degree 9 (1e-4 per coefficient) | the same plus shape at degrees 10–20 (1e-5 each) |
+|---|---|---|
+| least squares on all cut points (today) | 3.6e-8 | 1.5e-6 |
+| the same, on exact points | 6e-17 | 1.5e-6 |
+| interpolate to 190 directions (about the 100 unknowns), then quadrature | 3.9e-8 | **3.8e-5** |
+| interpolate to 703 directions, then quadrature | 3.5e-8 | **3.5e-8** |
+| the same, on exact points | 3e-10 | 1.7e-9 |
+| ray-cast the level set (tricubic ψ) to 703 directions | 9.0e-8 | 9.1e-8 |
+
+- **While the shape stays within degree 9,** the cut points' error dominates both approaches; the interpolation itself adds about 3 × 10⁻¹⁰.
+- **About as many directions as unknowns is the worst choice:** shape beyond degree 9 folds straight into the coefficients, 25 times worse than today.
+- **With several times more directions than unknowns** the quadrature removes the shape beyond degree 9 and leaves only the cut points' error: 40 times better than today in that case.
+- **The fit's cost no longer depends on the number of points;** the work moves to finding each direction's nearest points, which in MPI needs copies of the points near each rank's boundaries.
+- **Ray-casting the level set is worse,** because a 3-D interpolation of ψ has more error than the 1-D cubic along grid lines.
+
+**The real drop has as much shape beyond degree 9 as within it.** A fit to degree 20 of the `drop-small` points after one step gives, per degree (rms over m):
+
+| degree | 4 | 6 | 8 | 10 | 12 | 14 | 16 | 18 | 20 |
+|---|---|---|---|---|---|---|---|---|---|
+| size | 4.2e-7 | 1.1e-5 | 2.0e-6 | 5.4e-6 | 2.0e-7 | 1.7e-6 | 1.3e-6 | 2.1e-6 | 1.5e-6 |
+
+Odd degrees are zero (10⁻¹⁸): the shape has the grid's cubic symmetry. Degree 10, the first one left out, is half the size of the largest mode.
+
+**So the reported degree 0–9 values depend on the method:**
+- by 2 % of the largest mode if the fit goes to degree 20 instead of 9 (the shape beyond degree 9 leaks into a degree-9 fit through the uneven spread of the cut points);
+- by 7–8 % between an interpolating approach (directions up to degree 36) and the degree-20 fit;
+- by 15–30 % between an interpolating approach with 190 or 703 directions and today's output.
+
+The 7 printed digits are reproducible, but only the first one or two describe the drop independently of the method.
+
+**Not for Round 1:** this would change the numerical method. If the modes are to describe the drop rather than the method, the options are to raise `N_modes` to 20 or more, or to interpolate to several times more directions than unknowns. Open question: what are the modes used for?
+
+### 13.3 Found on the way
+
+**B10: `dist_TOL` compares a fraction of a cell with a length.** In the intercept search (`incFSI_interface.cpp`, `dist_TOL`), a second intercept in a cell is dropped when it is too close to the first: `sqrt(frac² + frac₀²) ≤ dist_TOL` for intercepts on two axes, `|frac − frac₀| ≤ dist_TOL` on one axis. The fractions are in cells; `dist_TOL = dx[0]` is in domain units. "Too close" is then 1/8 of a cell in `drop-small`, 1/4 in the 32³ tests, 1/16 in `drop-medium` and 1/1024 on Bubble-wall's finest level. It decides which intercepts the ghost-fluid fits use, so changing it changes the numerics: parked as B10. It is the likely reason that the `drop-small` drop has 56,520 points rather than all 59,136 grid-line crossings (not checked point by point).

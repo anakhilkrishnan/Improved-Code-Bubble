@@ -20,9 +20,10 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 - [x] ~~Explain why the level-0 level-set files differ between the two np = 96 runs~~: the data are identical; only the order of the FABs in the shared data files differs (`chk_diff.py`, 2026-12-09)
 - [x] ~~Explain why `Data.dat` differs between the two np = 1 runs~~: columns 36–46 of the first row print uninitialized memory (bug B9)
 - [x] ~~Two timing states on the Threadripper~~ (877 s and 469 s for the same np = 1 run): other jobs run on the Threadripper on and off (you, 2026-12-11), so its timings are indicative only. Compare phases within one profile, not totals across runs. OpenMPI pins runs of 1 or 2 ranks to core 0, which makes a shared machine worse; `MPIRUN="mpirun --bind-to none --report-bindings" tests/run_test.sh …` lets Linux choose a free core.
-- [ ] Cluster copy pulled from your GitHub repository, so `run_info.txt` records the commit there too (your plan, 2026-12-09)
+- [x] ~~Cluster copy pulled from your GitHub repository~~ (your plan, 2026-12-09; in use by 2026-12-15). Its `run_info.txt` said `commit: unknown` until 0018: `run_test.sh` called `git -C`, which the cluster's git 1.8.3.1 lacks.
+- [x] ~~Cluster tools~~ (2026-12-15): git 1.8.3.1 and GCC 8.3. With git 1.8.3, `git pull origin main` does not update `origin/main`, so `git status` says "ahead" until a `git fetch`. GCC 8 keeps `std::filesystem` in `libstdc++fs`. `run_test.sh` and `tests/sph_check` work with both since 0018.
 - [x] ~~Review the baseline profiles, and fix the order of Round 1 from them~~ (0006, `docs/baseline-profiles.md`)
-- [ ] Optional: a multi-level test case (Bubble-wall, 3–4 levels) before patches touch multi-level code
+- [ ] **Bubble-wall test cases** (your request, 2026-12-15): `wall-small` for the Threadripper and `wall-medium` for the cluster, a fresh start (`Restart = false`, your preference), a few steps with a regrid. First check the 0008 build against the current one for identical output (Round 1 was checked on Bubble-Drop only), then profile. How the case differs from Bubble-Drop: `docs/bubble-wall.md`. Waiting for your reading of `inputs-Actual`.
 - [x] ~~Optional: a local build on Claude's side, to compile-check patches before sending them~~ (2026-12-09: GCC 13.3, OpenMPI 4.1.6, AMReX 24.11 with TinyProfiler, hypre 2.32.0, Eigen 3.4.0, Boost 1.83, Algoim). Memory here is capped at 6.3 GB, which `drop-small` exceeds, so local bitwise checks use a 48³ variant (blocking factor 16). Your runs remain the reference check.
 
 ## Round 1: single rank
@@ -53,12 +54,15 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R1-6** Per-step diagnostics: fuse the sweeps; continue the `ErrorFile` ODE from its last state (0.1 % at test size)
 - [ ] **R1-5** Cache the coarse/fine mask per level, rebuilt only at regrid (`makeFineMask`) (< 0.1 % at test size)
 - [ ] Hygiene: apply the conventions C1–C18 in every function a Round 1 patch touches
-- [ ] **R1-10** Spherical-harmonic modal analysis: 2.4 % on one rank, 29 % at np = 8 and 60 % at np = 96 after 0014 (133 s on one rank while the other ranks wait). Your decisions: bitwise identical output (2026-12-09), relaxed for the modes files by your decision of 2026-12-15 (distributed QR); `write_modes_i` is up to the user. Taken up on 2026-12-13, before R1-1b. Design note: `docs/r1-10-modal-analysis.md`.
+- [x] **R1-10** ~~Spherical-harmonic modal analysis~~ (0017, records in 0018): 2.4 % on one rank, 29 % at np = 8 and 60 % at np = 96 after 0014 (133 s on one rank while the other ranks wait); after 0017, 1.3 s on the slowest rank at np = 96 and the run 221.6 s → 90.6 s. Your decisions: bitwise identical output (2026-12-09), relaxed for the modes files by your decision of 2026-12-15 (distributed QR); `write_modes_i` is up to the user. Taken up on 2026-12-13, before R1-1b. Design note: `docs/r1-10-modal-analysis.md`.
   - [x] ~~Write up the current implementation and measure inside it~~ (2026-12-13): filling the matrix with Boost's harmonics is 81 % of a call, the QR 18 %
   - [x] ~~Rewrite the design note: the analysis first (why, what, how, with figures), then cost, then options~~ (2026-12-14, your request)
   - [x] ~~Your decision (section 8 of the design note)~~ (2026-12-15): a distributed QR with the mean radius subtracted, plus the shared-work harmonics; the serial method stays as `sph_method = serial`
-  - [x] ~~Implement it~~ (0017): `sph_method` (default `distributed`), `sph_dump_points`, `tests/sph_check`. Locally: flow output identical to 0014 at np = 1 and 2; with `serial` the modes files are identical byte for byte; the distributed files pass the check against a long-double solve (errors 1e-19 to 9e-18)
-  - [ ] Your checks of 0017 on the Threadripper (np = 1 and 8) and the cluster (np = 96): flow output identical to the p0014 runs, `sph_check` passes, `sph_method=serial` gives identical modes files; profiles
+  - [x] ~~Implement it~~ (0017): `sph_method` (default `distributed`), `sph_dump_points`, `tests/sph_check`. Locally: flow output identical to 0014 at np = 1 and 2; with `serial` the modes files are identical byte for byte; the distributed files pass the check against a long-double solve (errors 2e-22 to 9e-18 with the corrected check of 0018)
+  - [x] ~~Your checks of 0017 on the Threadripper (np = 1 and 8) and the cluster (np = 96)~~ (2026-12-15): flow output identical to the p0014 runs; `sph_method = serial` gives identical modes files; `sph_check` passes every call but the drop at t = 0, where its own reference was not accurate enough (fixed in 0018, design note section 12); 193 → 178.9 s (np = 1), 58.8 → 41.9 s (np = 8), 221.6 → 90.6 s (np = 96)
+  - [ ] Run the 0018 `tests/sph_check` on the same runs (no new simulation): every call should pass
+  - [ ] Later, your call: modes that describe the drop rather than the method (raise `N_modes`, or interpolate to several times more directions than unknowns; design note section 13.2). Changes the numerics; first: what are the modes used for?
+  - [ ] Only if `N_modes` grows to about 30 or more: a fast-transform design (NFSFT or a grid-based transform; design note section 13.1)
 - [x] ~~Memory report per step, min and max over the ranks~~ (0011, AMReX's `MemProfiler`; needs the AMReX install `build3d-tpmp`, `tests/README.md` section 1b)
 - [ ] Later (your call, 2026-12-11): detailed memory profiling, per rank and per allocation site
 - [ ] Re-check the order with one production-size profile (the test cases refine the whole domain; production refines a shell)
@@ -66,7 +70,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 ## Round 2: MPI
 
 - [ ] **R2-10** Halo-exchange budget: batch u/v/w, limit the depth, remove leftover barriers
-- [ ] **R2-11** Load balance of the interface work with AMReX's own tools. Not bitwise: it needs a tolerance check or a new baseline, your call.
+- [ ] **R2-11** Load balance of the interface work with AMReX's own tools. Not bitwise: it needs a tolerance check or a new baseline, your call. After 0017 it is the largest item at np = 96: `FillBoundary_finish` takes 14.8 s on average and up to 19.9 s of the 90.6 s run, and the interface work per rank ranges from 0.004 to 5.2 s (outer-layer sums) and from 0.02 to 4.3 s (level-set right-hand side).
 - [ ] **R2-12** Batch the scalar `Allreduce` calls. This includes the cache-counter reductions that still run on log steps although their log lines are commented out.
 - [x] **R2-13** ~~Spherical-harmonic modal analysis off the critical path~~: done with R1-10 in 0017 (distributed QR, no gather on one rank). Before 0017, one rank worked about 133 s while the other 95 waited (np = 96).
 - [ ] Profile at scale with `prof.sync_exchanges = 1` (an existing input; no effect on results), to separate waiting for the slowest rank from communication
@@ -93,6 +97,7 @@ Numbers as in the Round 0 study. Each needs your decision. Some fixes would chan
 - [ ] **B7** `last_plt` and `last_chk` are never initialized (`incFSI.H:267`) but are read after the loop
 - [ ] **B8** `lb.verbose = 1` prints nothing unless `lb.weighted = 1` (`incFSI_AMR.cpp:400`); fix the README or the code
 - [x] ~~**B9** The ErrorCheck columns of `Data.dat` (36–46) printed uninitialized memory in the first row~~: they now start at zero (0008, your choice, 2026-12-10). The columns are still written before `ErrorFile` computes them, so each row shows the previous step's values; that stays as it is.
+- [ ] **B10** `dist_TOL = dx[0]` (a length) is compared with intercept fractions (in cells) when a second intercept in a cell is dropped as too close (`incFSI_interface.cpp`, intercept search). "Too close" is 1/8 of a cell in `drop-small`, 1/4 in the 32³ tests, 1/16 in `drop-medium`. Decides which intercepts the ghost-fluid fits use, so a fix changes results (found 2026-12-15, `docs/r1-10-modal-analysis.md` section 13.3)
 
 ## Documentation
 

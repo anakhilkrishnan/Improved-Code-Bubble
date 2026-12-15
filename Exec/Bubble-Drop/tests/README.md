@@ -128,14 +128,15 @@ How the comparison works:
 - **Checkpoints** are always written in double precision. If their files differ, `compare_runs.sh` calls `tests/chk_diff.py` (needs Python 3 and numpy), which compares the data of every field FAB by FAB, bit for bit. Ranks that share a data file write in the order they become ready, so files can differ while the data are identical; that counts as identical. Valid cells and ghost cells are reported separately. You can also run it alone: `tests/chk_diff.py runs/<A>/Input runs/<B>/Input`.
 - **`Data.dat`** is written with 17 significant digits. On a difference the script lists the columns that differ. For Bubble-Drop (2 interfaces, `ErrorCheck = true`) the columns are: 1 time; 2–14 and 15–27 per interface (volume, equivalent radius, interface pressure, initial volume, initial interface pressure, volume change, centroid x, y, z, mean radius, radius deviation, max radius, min radius); 28 Poisson iterations; 29 system size; 30–31 `Max_P_Comp`, `Max_Vel_Comp` (from `ErrorInterface`); 32 Poisson tolerance; 33–35 dt, dt_adv, dt_diff; 36–46 ErrorCheck values (PB, R_i, R_o, then max and L2 errors of P, U, V, W); 47 kinetic energy; 48–50 min P, max P, max |U|; 51–54 min and max P per interface.
 - **Modes files** (`Output/modes/<name>.dat`, the modal analysis): compared byte for byte; on a difference the script counts the values that differ.
-- **Exit code:** 0 identical, 1 valid data differ, 2 missing, 3 only ghost cells, `Data.dat` or the modes files differ.
+- **Exit code:** 0 identical, 1 valid data differ, 2 missing, 3 only ghost cells, `Data.dat` or the modes files differ. Because the modes files differ between the two modal-analysis methods (exit 3), run several compares one after another rather than chained with `&&`, which stops at the first non-zero exit.
 
 ### 3b. The modal analysis (R1-10, since 0017)
 
-The default method (`sph_method = distributed`) prints the real modes as before but the small values differently, more accurately. Its files are checked against a long-double solve of the same points instead of byte for byte:
+The default method (`sph_method = distributed`) prints the real modes as before but the small values differently, more accurately. Its files are checked against a long-double solve of the same points instead of byte for byte. The long-double solve subtracts the mean radius first (since 0018; without it the reference itself was off by up to 7e-18, and the nearly spherical drop at t = 0 failed the check):
 
 ```bash
 tests/build_sph_check.sh        # once; on the Threadripper: EIGEN_DIR=... BOOST_DIR=... tests/build_sph_check.sh
+                                # (load the same compiler modules as for the solver; since 0018 no extra library is needed with GCC 8)
 tests/run_test.sh tests/inputs.drop-small 8 small-np8-p0017-dump sph_dump_points=1
 tests/sph_check runs/small-np8-p0017-dump/Output/modes/drop
 tests/sph_check runs/small-np8-p0017-dump/Output/modes/bubble
@@ -143,7 +144,7 @@ tests/sph_check runs/small-np8-p0017-dump/Output/modes/bubble
 
 - **What `sph_check` reports for each call:**
   - whether the rows equal Boost's, bit for bit;
-  - the largest error of the file's values against the long-double solve, beyond the rounding of the printed digits. It must be within 1e-10 times the shape's deviation from a sphere; locally it is 1e-19 to 1e-18;
+  - the largest error of the file's values against the long-double solve, beyond the rounding of the printed digits. It must be within 1e-10 times the shape's deviation from a sphere; locally it is 2e-23 to 1e-19 for the drop and up to 9e-18 for the bubble (a few hundred points);
   - the same error for the serial method, for comparison;
   - how many real modes print differently from the long-double solve (locally none).
 

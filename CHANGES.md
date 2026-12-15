@@ -323,3 +323,28 @@ Each entry gives:
   - **`N_modes = 20` (400 coefficients), np = 2:** the bubble (144–312 points) fell back to the serial method, with its file identical to a serial run's. The drop passed the check.
   - **`drop-small`, 2 steps, np = 2:** the analysis per call took 1.68 s on one rank with 0014, 0.55 s with `serial`, and 0.24 s on each rank with the default.
   - **The patch series applies with `git am` on a fresh clone.**
+
+## 0018: Record the checks of 0017; correct the reference of `sph_check`; test tools for the cluster's git and GCC (2026-12-15)
+
+- **Patch:** `0018-R1-10-records-sph-check-reference-cluster-tools.patch`
+- **Item:** R1-10 (records and check), Setup (cluster tools, Bubble-wall test cases), B10 (new)
+- **Files:**
+  - `Exec/Bubble-Drop/tests/sph_check.cc`, `Exec/Bubble-Drop/tests/run_test.sh`, `Exec/Bubble-Drop/tests/README.md`;
+  - `docs/r1-10-modal-analysis.md` (status and correction; sections 7, 8 and 10; new Part 5, sections 11–13), `docs/figures/r1-10-coefficients.png` (redrawn);
+  - `docs/round1-results.md`, `docs/memory-profiles.md` (section 5), `docs/bubble-wall.md` (new), `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **Your checks of 0017** (Threadripper `drop-small` np = 1 and 8, cluster `drop-medium` np = 96): the flow output is identical to the 0014 runs; with `sph_method = serial` the modes files are identical too. The run times: 193 → 178.9 s (np = 1), 58.8 → 41.9 s (np = 8), 221.6 → 90.6 s (np = 96); the modal analysis on its slowest rank: 17.1 → 3.2 s, 17.0 → 0.45 s, 132.8 → 1.3 s. At np = 96 the worst rank's peak memory dropped by 137 MB. Recorded in the R1-10 note (section 11), the results page and the memory page.
+  - **`sph_check` failed at t = 0 for the drop, on both machines; the fault was the check's.** Its long-double reference solved the fit on the radii as they are (about 7), and its own rounding moved the small coefficients by up to 7e-18. At t = 0 the drop is a sphere up to the cut points' error, so the limit (1e-10 times the deviation from a sphere) was below that. The reference now subtracts the mean radius first and adds it back to c₀: the same fit, accurate to about 1e-26.
+  - **The accuracy figures of the R1-10 note used the same reference.** Measured again: the distributed method's errors are 1e-23 to 4e-20, not about 1e-18 (10⁵ to 10⁶ times more accurate than the serial method, not 1,000 times). The serial method's figures and all conclusions stand. Sections 7, 8 and 10 and Figure 4 are corrected; section 12 explains.
+  - **`sph_check` lists its folder with POSIX `opendir`/`readdir`** instead of `std::filesystem`, which GCC 8 (the cluster's 8.3) keeps in a separate library: the check failed to link there.
+  - **`run_test.sh` no longer uses `git -C`,** which git 1.8.3 (the cluster's) lacks: the cluster's `run_info.txt` said `commit: unknown` and `local changes: 0 files`. Each git call now changes directory in a subshell, and writes "unknown" when git fails.
+  - **The questions after 0017** are recorded in section 13 of the R1-10 note: why a fast spherical harmonic transform gains nothing at `N_modes = 10`; what interpolating to a few directions would do (measured: the t = 0 modes are the cut points' own error, and the real drop has as much shape beyond degree 9 as within it, so the degree 0–9 values depend on the method by a few to tens of per cent).
+  - **B10 (new, not touched):** `dist_TOL = dx[0]` (a length) is compared with intercept fractions (in cells).
+  - **`docs/bubble-wall.md`:** how Bubble-wall differs from Bubble-Drop, before its test cases and profiles.
+  - **The R1-10 note no longer ends in an empty line** (the whitespace warning of `git am` on 0017).
+- **Effect on results:** none (no solver code touched).
+- **Checked by Claude:**
+  - **The failure, reproduced and fixed:** `drop-small`, one step at np = 2 with the 0017 build. The 0017 check fails the drop at t = 0 (7.0e-18 against 1.8e-18); the 0018 check passes it (3.5e-23). Two different subtracted values give references 1e-26 apart.
+  - **The 0018 check on every local 0017 run** (32³ variant, np = 1 and 2, `N_modes` = 10 and 20, and `drop-small` np = 2): every call passes, `--serial` included. It also works with a bare name (`sph_check drop` inside the folder) and gives exit 2 for a missing file.
+  - **`run_test.sh` with a stand-in git that refuses `-C`:** records the commit and the 2 changed files; the 0017 script under the same git gives `commit: unknown` and `0 files`, as on the cluster.
+  - **The patch series applies with `git am` on a fresh clone,** with no whitespace warnings.

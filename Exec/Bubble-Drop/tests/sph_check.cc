@@ -7,7 +7,10 @@
 //   1. builds the matrix rows twice, with SphHarmonicRows and with
 //      boost::math::spherical_harmonic, and checks that they agree bit for bit;
 //   2. fits the points with the serial method (pivoted QR in double, as leastSquares does)
-//      and, as a reference, with the same pivoted QR in long double;
+//      and, as a reference, with the same pivoted QR in long double, on r minus its mean
+//      (the mean added back to c0 afterwards: the same fit, since c0 multiplies a constant).
+//      Without that subtraction the long-double rounding of r ~ 7 alone moves the small
+//      coefficients by up to ~7e-18, more than a nearly spherical drop allows (0018);
 //   3. reads the line of <name>.dat with the same time and compares it:
 //      --serial   the line must equal the serial method's line character for character
 //                 (a run with sph_method = serial);
@@ -21,22 +24,24 @@
 // Build: tests/build_sph_check.sh (uses EIGEN_DIR and BOOST_DIR of the GNUmakefile).
 // The file ends in .cc, not .cpp: the solver's GNUmakefile compiles every .cpp under
 // Exec/Bubble-Drop into the solver, and this program has a main() of its own.
+// It lists the folder with POSIX opendir/readdir, not std::filesystem, which GCC 8 keeps
+// in a separate library (libstdc++fs).
 
 #include <SphHarmonicRows.H>
 #include <Eigen/Dense>
+
+#include <dirent.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
 #include <fstream>
 #include <map>
 #include <sstream>
 #include <string>
 #include <vector>
 
-namespace fs = std::filesystem;
 using MatL = Eigen::Matrix<long double, Eigen::Dynamic, Eigen::Dynamic>;
 using VecL = Eigen::Matrix<long double, Eigen::Dynamic, 1>;
 
@@ -64,8 +69,9 @@ int main (int argc, char **argv)
     }
     const std::string base = argv[1];
     const bool serialRun = (argc > 2 && std::string(argv[2]) == "--serial");
-    const fs::path dir = fs::path(base).parent_path();
-    const std::string name = fs::path(base).filename().string();
+    const std::string::size_type slash = base.rfind('/');
+    const std::string dir = (slash == std::string::npos) ? "." : (slash == 0 ? "/" : base.substr(0, slash));
+    const std::string name = (slash == std::string::npos) ? base : base.substr(slash + 1);
 
     // the modes file, by the time string at the start of each line
     std::map<std::string, std::vector<std::string>> lines;
@@ -90,12 +96,19 @@ int main (int argc, char **argv)
         }
     }
 
-    std::vector<fs::path> dumps;
-    for (const auto &e : fs::directory_iterator(dir.empty() ? fs::path(".") : dir))
+    // the points files next to it: <name>_points_<step>.bin
+    std::vector<std::string> dumps;
+    if (DIR *d = opendir(dir.c_str()))
     {
-        const std::string fn = e.path().filename().string();
-        if (fn.rfind(name + "_points_", 0) == 0 && e.path().extension() == ".bin")
-            dumps.push_back(e.path());
+        const std::string prefix = name + "_points_", ext = ".bin";
+        while (const dirent *e = readdir(d))
+        {
+            const std::string fn = e->d_name;
+            if (fn.size() > prefix.size() + ext.size() && fn.compare(0, prefix.size(), prefix) == 0 &&
+                fn.compare(fn.size() - ext.size(), ext.size(), ext) == 0)
+                dumps.push_back(fn);
+        }
+        closedir(d);
     }
     std::sort(dumps.begin(), dumps.end());
     if (dumps.empty())
@@ -105,8 +118,9 @@ int main (int argc, char **argv)
     }
 
     int failed = 0;
-    for (const fs::path &p : dumps)
+    for (const std::string &fn : dumps)
     {
+        const std::string p = dir + "/" + fn;
         std::ifstream in(p, std::ios::binary);
         char magic[8];
         int N = 0, L = 0;
@@ -120,7 +134,7 @@ int main (int argc, char **argv)
         in.read(reinterpret_cast<char *>(xyz.data()), sizeof(double) * xyz.size());
         if (!in || std::strncmp(magic, "SPHPTS1", 8) != 0)
         {
-            std::fprintf(stderr, "%s: not a points file of sph_dump_points\n", p.string().c_str());
+            std::fprintf(stderr, "%s: not a points file of sph_dump_points\n", p.c_str());
             return 2;
         }
         const int n = L * L;
@@ -151,7 +165,12 @@ int main (int argc, char **argv)
 
         // 2. the serial method (as leastSquares) and the long-double reference
         Eigen::VectorXd ser = Eigen::ColPivHouseholderQR<Eigen::MatrixXd>(B).solve(r);
-        VecL ref = MatL(B.cast<long double>()).colPivHouseholderQr().solve(VecL(r.cast<long double>()));
+        // reference: the same fit in long double, on r minus its mean (the mean added back to c0)
+        const VecL rL = r.cast<long double>();
+        const long double meanL = (N > 0) ? rL.mean() : 0.0L;
+        VecL ref = MatL(B.cast<long double>()).colPivHouseholderQr().solve(VecL(rL.array() - meanL));
+        if (n > 0)
+            ref[0] += meanL;
         double s2 = 0.0;
         for (int i = 0; i < N; i++)
         {
@@ -164,7 +183,7 @@ int main (int argc, char **argv)
         // 3. the line of the modes file with this time
         const std::string ts = fmt(t);
         auto it = lines.find(ts);
-        std::printf("%s (t = %s, %d points):", p.filename().string().c_str(), ts.c_str(), N);
+        std::printf("%s (t = %s, %d points):", fn.c_str(), ts.c_str(), N);
         if (!rowsSame)
         {
             std::printf(" ROWS DIFFER from Boost;");
