@@ -1,6 +1,6 @@
 # Round 1 results so far
 
-Status: 2026-12-15, after patch 0017 (recorded in 0018). Each records patch updates this page.
+Status: 2026-12-16, after patch 0019 (recorded in 0020): Bubble-Drop and, since 0020, Bubble-wall (sections 3 and 7). Each records patch updates this page.
 
 ## 1. In short
 
@@ -8,6 +8,7 @@ Status: 2026-12-15, after patch 0017 (recorded in 0018). Each records patch upda
   - A second agreed exception (R1-10, 0017): the modes files (`Output/modes/*.dat`) change at round-off level, because the modal analysis now uses a distributed least squares. All real modes print as before, and the values are more accurate than before. The flow output stays bitwise identical; `sph_method = serial` reproduces the old modes files byte for byte.
 - **Time.** A single-rank run takes about a third of the time it took at the start, about 2.9 times faster. An 8-rank run is 3 to 4 times faster. The 96-rank cluster run (`drop-medium`) is 3.0 times faster: 276 s → 90.6 s.
 - **Memory.** Locally, peak memory is a third lower than at the start. Patch 0014 alone saved 1.3 GB at np = 1 (`drop-small`) and about 190 MB per rank at np = 8. Patch 0017 lowered the worst rank's peak at np = 96 by 137 MB.
+- **Bubble-wall** (test cases since 0019, your runs of 2026-12-16): 1.7 times faster at np = 1, 1.3 times at np = 8, 1.5 times at np = 96 (182.4 s → 121.0 s). The output is identical to 0008's at np = 1 and 8 with `ghost.cut_fit_cache = 1`, and the default is identical to `ghost.cut_fit_cache = 0`. In this case hypre's solver takes 30–48 % of the run, and Round 1 does not touch it (section 7).
 - **Where it came from.** The interface fits now take a fifth of the time they took at the start: the outer-layer fits (R1-1) and the cut-cell fits (R1-3). The modal analysis (R1-10) went from 133 s on one rank, with the other 95 waiting, to about 1 s spread over all ranks. The work no patch has touched costs what it cost before.
 
 ## 2. Same machine, same sitting
@@ -23,7 +24,9 @@ Claude's machine, nothing else running. The 32³ variant of `drop-small` ran 4 s
 - **0008 is the baseline plus profiler regions and the B9 fix.** It has the same arithmetic and the same speed as the baseline.
 - **Both builds use TinyProfiler.** The 0008 build also pays for the per-cell profiler regions that 0012 switched off, a few percent of a run. A build without TinyProfiler never paid that, so its gain is slightly smaller.
 
-## 3. Your runs (Threadripper, `drop-small`)
+## 3. Your runs
+
+**Bubble-Drop** (`drop-small` on the Threadripper, `drop-medium` on the cluster):
 
 | ranks | baseline | 0009 | 0011 | 0013 | 0014 | 0017 |
 |---|---|---|---|---|---|---|
@@ -46,6 +49,17 @@ At np = 1 these regions took 119 s in the baseline run, 129 s in the 0009 run, a
   - **0014:** the interface fits went from 82 s to 29 s per rank, but the modal analysis still took 133 s on one rank while the other 95 waited: 60 % of the wall time.
   - **0017:** the modal analysis takes 1.3 s on the slowest rank, and the waiting it caused has gone (section 6).
 
+**Bubble-wall** (`wall-small` on the Threadripper, `wall-medium` on the cluster; `docs/bubble-wall.md`, section 5):
+
+| ranks | 0008 | 0019 | speed-up |
+|---|---|---|---|
+| 1 | 206.4 s | **121.0 s** | 1.7× |
+| 8 | 45.5 s | **34.9 s** | 1.3× |
+| 96 (`wall-medium`) | 182.4 s | **121.0 s** | 1.5× |
+
+- **The GMRES solve, untouched, takes the same time in each pair** to within 0.5 %, so these totals compare directly.
+- **The speed-up is smaller than in the drop** because hypre takes a larger share of this case. The interface velocity fits alone went from 119.6 to 35.1 s at np = 1, and from 100.9 to 42.8 s at np = 96.
+
 ## 4. Where the gain came from (np = 1)
 
 The baseline column is scaled by 1.70 to the speed of the 0014 run. "All passes" means the first pass after each interface move plus the later passes in the same step.
@@ -60,9 +74,11 @@ The baseline column is scaled by 1.70 to the speed of the 0014 run. "All passes"
 | Everything else | 176.8 s (with the modal analysis) | 104 s | 95.5 s | 95.5 s | not touched yet |
 | **Whole run** | **876.3 s** | **515 s** | **193.0 s** | **178.9 s** | |
 
+**A correction:** the pattern assignment after each interface move (`assignOuterFitPatterns`, 5.8 s in the 0017 run) belongs to the outer-layer fits, but this table counts it under "everything else". With it the outer-layer fits take 24.2 s in 0017, and everything else 89.7 s. Section 7 counts it with the outer-layer fits.
+
 "Everything else" costs about what it did before, within the yardstick's spread. That is the check that the scaling is fair. (At np = 1 the modal analysis runs on the only rank, so 0017 saves only its own cost there, 14 s; at np = 8 and 96 it also ends the waiting of the other ranks.)
 
-## 5. Memory (Threadripper, `drop-small`)
+## 5. Memory
 
 Values are min … max over the ranks. `VmRSS` is the memory held after step 8; `VmHWM` is the peak so far.
 
@@ -78,13 +94,16 @@ Values are min … max over the ranks. `VmRSS` is the memory held after step 8; 
 | np = 8, 0017, `sph_method = serial` | 710–772 MB per rank | 798–828 MB |
 | np = 96 `drop-medium`, 0014 (after step 12) | 428–607 MB per rank | 466–785 MB |
 | np = 96 `drop-medium`, 0017 (after step 12) | 430–592 MB per rank | 466–648 MB |
+| Bubble-wall, np = 1, 0008 → 0019 (`wall-small`) | 4,269 → 4,065 MB | 5,423 → 4,931 MB |
+| Bubble-wall, np = 8, 0008 → 0019 | 569–707 → 550–707 MB per rank | 704–809 → 580–766 MB |
+| Bubble-wall, np = 96, 0008 → 0019 (`wall-medium`, end of run) | 777–976 → 625–836 MB per rank | 825–994 → 655–870 MB |
 
 - **No memory log of the baseline at this size:** the memory report came with 0011.
 - **Locally the whole series saves a third** (section 2).
 - **R1-1 already saved memory** (32³: 2,559 → 2,067 MB). It replaced the per-cell outer-layer weights with weights per pattern.
 - **R1-10 (0017) changes nothing at `drop-small`** (the analysis's matrices, at most about 90 MB on one rank, are freed before the run's peak at the step-4 regrid), but at np = 96 it lowers the worst rank's peak by 137 MB: no rank holds all of the drop's points any more. The saving grows with the number of points.
 
-Details: `docs/memory-profiles.md`, sections 3 and 5.
+Details: `docs/memory-profiles.md`, sections 3, 5 and 6.
 
 ## 6. Where the time goes now (0017)
 
@@ -125,6 +144,30 @@ With 0014 the modal analysis took 17.0 s on one rank, and the other seven waited
 
 With 0014 the regrid took 30 s and the two checkpoints 12.6 s, mostly waiting for the analysis rank.
 
-**What stands out now:**
-- **np = 1 and 8:** the Poisson step and the cut-cell velocity fits, then the outer-layer weighted sums (R1-1b, next in Round 1).
+**What stands out now** (with Bubble-wall: section 7):
+- **np = 1 and 8:** the Poisson step and the cut-cell velocity fits, then the outer-layer weighted sums (R1-1b).
 - **np = 96: ranks waiting for each other at halo exchanges.** `FillBoundary_finish` takes 14.8 s on average and up to 19.9 s, inside the fits and the level set above. The interface work is spread very unevenly over the ranks: the outer-layer weighted sums take 0.004 s on some ranks and 5.2 s on others, the level-set right-hand side 0.02 s and 4.3 s. Ranks without interface work wait for those with it. Balancing that work is a Round 2 (MPI) item, and at this size the largest one.
+
+## 7. Both cases: where the time goes now, and what Round 1 can still reach (0019)
+
+Slowest rank's time for each item, as a share of the run. Bubble-wall: 0019; Bubble-Drop: 0017 (0018 and 0019 changed no solver code). "Outer-layer fits" counts the pattern assignment and the layer passes, waiting included. The items overlap with the waiting row.
+
+| | wall np = 1 | wall np = 8 | wall np = 96 | drop np = 1 | drop np = 8 | drop np = 96 |
+|---|---|---|---|---|---|---|
+| hypre's GMRES solve and setup | 43 % | 48 % | 30 % | 20 % | 24 % | 27 % |
+| Our Poisson code around hypre | 11 % | 8 % | 7 % | 6 % | 3 % | 5 % |
+| Cut-cell velocity fits | 14 % | 16 % | 24 % | 27 % | 34 % | 23 % |
+| Outer-layer fits | 14 % | 18 % | 16 % | 14 % | 13 % | 13 % |
+| Cut-cell pressure fits | 4 % | 3 % | 5 % | 8 % | 6 % | 5 % |
+| Level set | 4 % | 3 % | 6 % | 14 % | 11 % | 15 % |
+| Waiting at halo exchanges | – | 13 % | 20 % | – | 2 % | 22 % |
+
+**What each item still allows under the bitwise rule:**
+- **hypre** (`docs/poisson-hypre.md`): nothing in Round 1. Its arithmetic follows from what it receives, down to the order of the entries, the numbering and the partition. Its settings, the reuse schedule and the tolerance are numerical choices. The cluster's hypre is already optimised (no FMA, no fast-math), so a rebuild gains little.
+- **Our Poisson code** (R1-8): the assembly, the hand-over and the coarse/fine fill after the solve, at most about 20 % of the Poisson step.
+- **Cut-cell velocity fits:** what is left is the arithmetic of the factorizations (`docs/r1-3-cut-cell-fits.md`, section 5). The one large lever left would change round-off: the later passes could use stored weights instead of a solve with the stored factorization. Your call, not proposed.
+- **Outer-layer fits** (R1-1b): the weighted sums, plus about 12 % of each new-pattern fit (`docs/r1-1-outer-fit-pattern-reuse.md`, section 8). The new-pattern fits themselves are at the same floor as the cut-cell fits.
+- **Level set** (R1-9): large in the drop, small in the wall.
+- **Waiting at halo exchanges:** Round 2. Part of it, spreading the outer-layer work over the ranks, keeps results bitwise identical (R2-11b).
+
+**Proposed next** (`PROGRESS.md`; both items help both cases): R1-8, then R1-1b. Round 1's steps are getting smaller: each remaining item is worth about 4–11 % of a run. The larger gains are now in Round 2 (the waiting) and in the numerical choices listed above, which are yours to make.

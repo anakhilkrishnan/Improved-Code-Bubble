@@ -1,6 +1,6 @@
 # Bubble-wall: how it differs from Bubble-Drop, and its test cases
 
-Status: 2026-12-15, patch 0019: test cases added (`Exec/Bubble-wall/tests`), first local check done (section 4). Your runs of the test cases are next (`PROGRESS.md`, Setup).
+Status: 2026-12-16, patch 0020: your runs of the test cases recorded (sections 5–7). Test cases added in 0019 (`Exec/Bubble-wall/tests`, section 4).
 
 ## 1. Same code, different inputs
 
@@ -41,7 +41,7 @@ Everything else is the same: one bubble (`N_interfaces = 1`; the 24 other bubble
 2. **A wall.** The bottom face has no-slip velocity (Dirichlet) and zero-gradient pressure; the other faces are open (zero-gradient velocity, fixed pressure). The bubble starts at a distance of 1 from the wall (centre at height 2, radius 1) and grows, so cut cells come close to the boundary: stencils near the boundary that the drop case never reaches.
 3. **One interface.** A gas bubble at high pressure, not a bubble inside an oscillating drop. Viscosity (`Mu = 1e-2`) and surface tension (`SIGMA = 1.45e-3`) differ; the level-set reinitialisation does 10 iterations, not 20.
 4. **Switched off:** the modal analysis (`do_sph_modal_analysis = false`, so R1-10 does not matter here), vorticity tagging, the drop's pressure oscillation.
-5. **The same:** the GMRES–AMG settings, RK2, the stencils, the tagging layers.
+5. **The same:** the GMRES–AMG settings apart from the tolerance (1e-10 against the drop's 1e-12), RK2, the stencils (`stencil = 3`), the tagging layers.
 
 ## 4. The test cases (patch 0019)
 
@@ -67,7 +67,78 @@ The scripts are links to Bubble-Drop's; `Exec/Bubble-wall/tests/README.md` has t
 - **np = 1 against np = 2 differs at round-off level** (pressure by up to 1e-7, velocities by up to 5e-9), as on Bubble-Drop: the pressure solve stops at a relative tolerance of 1e-10, and a different split over the ranks takes a different path to it.
 - **Time and memory here** (not a benchmark: 2 cores, other work on the machine): 0008 66 s and 54 s, current 54 s and 36 s (np = 1 and 2); peak 2.3 GB at np = 1.
 
-## 5. Plan
+## 5. Your runs of 0019 (2026-12-16)
 
-- **Your runs of the test cases:** on the Threadripper the identical-output check of section 4 at np = 1 and 8 and the profiles; on the cluster the profiles of the 0008 build and the current one (`Exec/Bubble-wall/tests/README.md`).
-- **Then the profiles decide the next Round 1 items,** taking first the code that both cases spend time in (your rule of 2026-12-15). With 8 levels I expect more of the time in level-to-level work (fills, average-downs, regrids, the multi-level Poisson solve) than in Bubble-Drop; the profiles will tell.
+`wall-small` on the Threadripper at np = 1 and 8; `wall-medium` on the cluster at np = 96. "c0" and "c1" are the 0019 build with `ghost.cut_fit_cache = 0` and `1`.
+
+**Same results:**
+
+| comparison (checkpoints `InputR` at step 5 and `Input` at the end, `Data.dat`) | np = 1 | np = 8 | np = 96 |
+|---|---|---|---|
+| 0008 against c1 | **identical** | **identical** (data; FABs written in another order) | not run |
+| 0019 (default) against c0 | **identical** | **identical** (data; FABs written in another order) | not run |
+| 0008 against 0019 (default) | | | different at round-off level, as expected (below) |
+
+- **The warning "the two runs used different inputs files" is expected.** `run_test.sh` adds the `ghost.cut_fit_cache` line to the run's copy of the inputs.
+- **The cluster difference is the agreed exception R1-3b (0014).** The default now matches `ghost.cut_fit_cache = 0`, which differs from the old default by round-off. At step 5 / step 12 the largest differences are:
+  - pressure: 1.3e-7 / 2.4e-7 (on values from 1 to 77, so about 3e-9 relative);
+  - velocities: 4.8e-10 / 2.8e-10;
+  - level set: 4.9e-11 / 3.2e-10;
+  - `Data.dat`: the last digits.
+- **Why round-off reaches 1e-7 in the pressure:** the pressure solve stops at a relative tolerance of 1e-10. A different last bit in its right-hand side takes GMRES along a slightly different path to that tolerance. np = 1 against np = 2 differs by the same amount (section 4).
+- **At np = 96 the bitwise check against 0008 was not run.** The Threadripper checks with c1 cover the code at np = 1 and 8. If you want it at np = 96 too: a run with `ghost.cut_fit_cache=1`, compared with `wall-medium-np96-p0008-a`.
+
+**Time:**
+
+| ranks | 0008 | 0019 | c0 | c1 | speed-up |
+|---|---|---|---|---|---|
+| 1 (`wall-small`) | 206.4 s | **121.0 s** | 144.7 s | 135.7 s | 1.7× |
+| 8 (`wall-small`) | 45.5 s | **34.9 s** | 39.1 s | 37.3 s | 1.3× |
+| 96 (`wall-medium`) | 182.4 s | **121.0 s** | | | 1.5× |
+
+- **The totals compare directly.** The GMRES solve, which no patch has touched, takes the same time in each pair to within 0.5 % (42.1 / 42.2 s, 14.1 / 14.1 s, 27.1 / 27.0 s).
+- **Almost all of the gain is in the interface velocity fits:**
+  - np = 1: 119.6 → 35.1 s;
+  - np = 96: 100.9 → 42.8 s on the slowest rank. The outer layers went from about 60 to 19 s and the cut-cell first pass from 18.5 to 7.8 s per rank.
+- **At np = 1 the default (cached factorizations) is the fastest setting:** 24 s faster than no cache (c0) and 15 s faster than the old cached weights (c1).
+
+**Peak memory** (`VmHWM`; per rank, min–max):
+
+| ranks | 0008 | 0019 | c0 | c1 |
+|---|---|---|---|---|
+| 1 | 5,423 MB | **4,931 MB** | 3,955 MB | 5,378 MB |
+| 8 | 704–809 MB | **580–766 MB** | 456–638 MB | 644–820 MB |
+| 96 | 825–994 MB | **655–870 MB** | | |
+
+The cut-cell factorization cache holds about 0.9 GB at np = 1: after initialisation the run holds 3,323 MB, against 2,394 MB with c0. Details: `docs/memory-profiles.md`, section 6.
+
+## 6. Where the time goes (0019), next to Bubble-Drop (0017)
+
+Slowest rank's time for each item, as a share of the run. "Outer-layer fits" counts the pattern assignment after each move and the layer passes, waiting included. The items overlap with the waiting row.
+
+| | wall np = 1 | wall np = 8 | wall np = 96 | drop np = 1 | drop np = 8 | drop np = 96 |
+|---|---|---|---|---|---|---|
+| hypre's GMRES solve and setup | 43 % | 48 % | 30 % | 20 % | 24 % | 27 % |
+| Our Poisson code around hypre | 11 % | 8 % | 7 % | 6 % | 3 % | 5 % |
+| Cut-cell velocity fits | 14 % | 16 % | 24 % | 27 % | 34 % | 23 % |
+| Outer-layer fits | 14 % | 18 % | 16 % | 14 % | 13 % | 13 % |
+| Cut-cell pressure fits | 4 % | 3 % | 5 % | 8 % | 6 % | 5 % |
+| Level set | 4 % | 3 % | 6 % | 14 % | 11 % | 15 % |
+| Waiting at halo exchanges (`FillBoundary_finish`) | – | 13 % | 20 % | – | 2 % | 22 % |
+
+**What the wall case shows that the drop did not:**
+1. **hypre takes half the run on few ranks** and 30 % at np = 96. It is the numerical method itself, so the bitwise rule keeps it out of Round 1 (`docs/poisson-hypre.md`). Our own code around it is 7–11 %.
+2. **The outer-layer patterns hardly repeat.** The bubble grows, so almost every cell's neighbourhood changes at every step. Most of the pattern assignment is therefore computing new fits (`docs/r1-1-outer-fit-pattern-reuse.md`, section 8).
+3. **The ranks wait for those that hold the interface.** At np = 96 the waiting at halo exchanges averages 16.9 s and reaches 24.0 s; with 0008 it was 10.1 s and 14.3 s.
+   - Since R1-1 each rank does the outer-layer work of its own cells: pattern assignment takes 0 to 4.4 s per rank, the weighted sums 0.005 to 5.4 s.
+   - 0008 spread the outer-layer fits over all ranks (37–39 s on every rank). It did eight times more outer-layer work in total but kept the ranks even.
+   - Spreading the new-pattern fits and the sums again would keep results bitwise identical (R2-11b in `PROGRESS.md`).
+4. **The level set matters less:** 3–6 % against 11–15 % in the drop.
+5. **At np = 96, handing the matrix to hypre (4.3 s) costs more than building it (3.0 s).** hypre's `Assemble` exchanges entries between the ranks and waits for the slowest rank's assembly.
+
+## 7. What comes next
+
+In `PROGRESS.md`:
+- **Round 1, proposed:** R1-8 (our Poisson code around hypre), then R1-1b (the outer-layer weighted sums, with small trims to the new-pattern fits).
+- **Round 2:** R2-11b, spreading the outer-layer work over the ranks.
+- **Still open, your call:** `tag_region_max_level` (section 2).

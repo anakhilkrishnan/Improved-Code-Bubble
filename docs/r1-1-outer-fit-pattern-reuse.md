@@ -1,6 +1,6 @@
 # R1-1: reusing outer-layer fits by stencil pattern
 
-Status (2026-12-11): implemented in patch 0009 (`ghost.outer_fit_patterns`, default 1), option A. Checked bitwise at np = 1 and 8 on the Threadripper (section 6); np = 96 on the cluster still to do. Line numbers in sections 1–2 refer to the baseline snapshot `384edbf`.
+Status (2026-12-16): implemented in patch 0009 (`ghost.outer_fit_patterns`, default 1), option A; dictionary limit in 0013 (section 7). Checked bitwise at np = 1 and 8 on the Threadripper (section 6) and at np = 96 on the cluster (with 0014). Section 8 (patch 0020): Bubble-wall, where the patterns hardly repeat. Line numbers in sections 1–2 refer to the baseline snapshot `384edbf`.
 
 ## 1. What the outer-layer fits are
 
@@ -125,3 +125,44 @@ A 60-step local run (32³, np = 1, option A inputs, counting mode on, memory log
 
 - The extra fits cost about 2 s over 60 steps (0.4 % of the run).
 - `VmRSS` after 60 steps: 2,318 MB with the limit, 2,524 MB without. It still rose from 2,010 MB: around a change of pattern set, the old and the new patterns are both held for a few moves (the largest dictionary, 40,500), and the C library keeps freed memory for reuse instead of returning it, so `VmRSS` stays at that high-water mark. A limit of 1 lowers the largest dictionary after each move, but during the move that brings the new patterns both sets still exist, so I kept 8 as the default: it is safer for runs where several levels call the fits in turn.
+
+## 8. Bubble-wall: patterns that hardly repeat (patch 0020, 2026-12-16)
+
+**Counts.** Local runs of `wall-small` (6 levels, 8 steps, np = 2, counting mode on; sums over the ranks):
+- Each geometry has about 54,000 layer cells with about 19,000 distinct patterns, so one fit serves 2.8 cells on average.
+- At the first move of every step (Runge–Kutta stage 1), 15,000–19,000 of those patterns are new. At the second move they are 0–4,600, because the corrected interface lies close to the predicted one. In `drop-small` a move brings a few hundred.
+- Over the run that makes 155,797 fits for 17 geometries.
+- **Why:** the bubble grows (`P_interface0 = 100` against 1 around it). At every step the interface crosses cells somewhere in almost every layer cell's 7 × 7 × 7 neighbourhood. In the drop the interface moves little within a step, so most neighbourhoods stay as they were.
+
+**Cost.** On the Threadripper at np = 1 the pattern step (`assignOuterFitPatterns`) takes 11.7 s, 9.7 % of the run, against 5.8 s (3.2 %) in `drop-small`. Local timers put 88 % of it in computing new fits (8.8 of 10.0 s); reading the patterns takes 1.0 s and keeping the dictionary the rest.
+
+**One new fit** (local per-cell timers, 102 µs on Claude's machine):
+
+| part | time |
+|---|---|
+| Factorization of the reduced system (`leastSquares::factor`) | 36 µs |
+| Building the system, the QR that reduces the shared u and v columns, the weights | 46 µs |
+| A velocity solve whose result the pattern path never uses (`getSolutionVec`) | 6 µs |
+| The two scratch boxes and labels made for each pattern | 6 µs |
+| Stencil setup (`setOuterLayerData`) and the rest | 8 µs |
+
+- **The first two rows are the arithmetic that produces the stored weights.** As for the cut cells (`docs/r1-3-cut-cell-fits.md`, section 5), they cannot get cheaper without changing round-off.
+- **About 12 % can go:** the unused solve and the scratch boxes. Results stay bitwise identical, because the weights do not depend on either. This is folded into R1-1b.
+
+**The dictionary limit** (`ghost.outer_fit_pattern_keep`, section 7), 8 against 2. Local `wall-small` at np = 1; outputs compared bitwise:
+
+| keep | peak `VmRSS` | `VmRSS` after it settles | fits over the run (np = 2) | output |
+|---|---|---|---|---|
+| 8 (default) | 4.92 GB | 4.29 GB | 155,797 | |
+| 2 | 4.69 GB | 4.02 GB | 162,424 (+4 %) | identical |
+
+- **Keeping 2 saves about 0.25 GB at np = 1** in the wall, roughly 4 KB per pattern no longer held. It costs 4 % more fits, about 0.5 s on the Threadripper.
+- **In the drop the limit barely matters:** section 7 found limits of 1 and 8 within 2 % of each other in fits.
+- **The default stays 8 until you decide.**
+
+**Load balance.** Since 0009 each rank reads the patterns of its own cells and computes its own new fits, with no communication (section 4).
+- **In the drop that costs little,** with a few hundred new patterns per move.
+- **In the wall the new fits land on the ranks that hold the interface:**
+  - np = 8: pattern step 1.5 s on average, 2.4 s on the slowest rank;
+  - np = 96 (`wall-medium`): pattern step 0 to 4.4 s per rank, weighted sums 0.005 to 5.4 s per rank, with the other ranks waiting.
+- **0008 spread the fits over all ranks.** A rank with new patterns could hand them to helper ranks in the same way. The weights do not depend on which rank computes them, so results would stay bitwise identical. Recorded as R2-11b in `PROGRESS.md`.

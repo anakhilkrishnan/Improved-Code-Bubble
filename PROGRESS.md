@@ -24,13 +24,20 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 - [x] ~~Cluster tools~~ (2026-12-15): git 1.8.3.1 and GCC 8.3. With git 1.8.3, `git pull origin main` does not update `origin/main`, so `git status` says "ahead" until a `git fetch`. GCC 8 keeps `std::filesystem` in `libstdc++fs`. `run_test.sh` and `tests/sph_check` work with both since 0018.
 - [x] ~~Review the baseline profiles, and fix the order of Round 1 from them~~ (0006, `docs/baseline-profiles.md`)
 - [x] ~~**Bubble-wall test cases**~~ (your request, 2026-12-15; 0019): `wall-small` (6 levels, Threadripper) and `wall-medium` (8 levels as your runs, cluster), from your regular inputs, a fresh start, region tagging off (`Exec/Bubble-wall/tests`, `docs/bubble-wall.md`). Local check: 0008 and the current code give identical output (with `ghost.cut_fit_cache = 1`), and the default equals `ghost.cut_fit_cache = 0`, at np = 1 and 2 (5 levels, 4 steps with a regrid)
-  - [ ] Your runs: on the Threadripper the same check at np = 1 and 8, and the profiles; on the cluster the profiles of the 0008 build and the current one (`Exec/Bubble-wall/tests/README.md`). Then the next Round 1 items, taking first the code that both cases spend time in (your rule, 2026-12-15)
+  - [x] ~~Your runs~~ (2026-12-16, recorded in 0020; `docs/bubble-wall.md`, sections 5–6):
+    - Threadripper, `wall-small`, np = 1 and 8: 0008 against `ghost.cut_fit_cache=1` identical; the default against `ghost.cut_fit_cache=0` identical.
+    - Times: 206.4 → 121.0 s (np = 1) and 45.5 → 34.9 s (np = 8).
+    - Cluster, `wall-medium`, np = 96: 182.4 → 121.0 s. Different from 0008 at round-off level, the agreed R1-3b exception: pressure up to 2.4e-7, velocities up to 4.8e-10.
+    - The next Round 1 items follow below, taking first the code that both cases spend time in (your rule, 2026-12-15).
+  - [ ] Optional: the bitwise check at np = 96, `ghost.cut_fit_cache=1` against `wall-medium-np96-p0008-a`
   - [ ] `tag_region_max_level` (in your regular inputs) is not read by the code: at the initialisation of a fresh start the region is refined to every level. A limit is a small addition to the tagging and changes fresh starts only; your call (`docs/bubble-wall.md`, section 2)
 - [x] ~~Optional: a local build on Claude's side, to compile-check patches before sending them~~ (2026-12-09: GCC 13.3, OpenMPI 4.1.6, AMReX 24.11 with TinyProfiler, hypre 2.32.0, Eigen 3.4.0, Boost 1.83, Algoim). Memory here is capped at 6.3 GB, which `drop-small` exceeds, so local bitwise checks use a 48³ variant (blocking factor 16). Your runs remain the reference check.
 
 ## Round 1: single rank
 
-In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 4). Shares are of the single-rank run. Results so far, against the start: `docs/round1-results.md`.
+In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 4), revised on 2026-12-16 with the Bubble-wall profiles (`docs/round1-results.md`, section 7). Shares are of the single-rank run unless stated. Results so far, against the start: `docs/round1-results.md`.
+
+**Next, proposed 2026-12-16 (your call on the order): R1-8, then R1-1b.** Both help both cases. R1-8 is the larger of the two in Bubble-wall, your production case.
 
 - [x] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed (49.6 %).
   - [x] ~~Counting mode `ghost.outer_fit_pattern_stats = 1`~~ (0007). Local 48³ run, 2 steps: 125,056 outer-layer cells per geometry with only 28,040 distinct patterns (22 %); the next three geometries brought no new pattern, the fourth 520 (0.4 %).
@@ -47,9 +54,17 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~np = 8: whether the remote solves of setting 2 cost more than the weighted sums of setting 1~~: no, they cost less. Remote evaluation 8.70 → 7.80 s per rank; the weighted sums were limited by memory bandwidth at 8 ranks.
   - [x] ~~np = 96 on the cluster, all three settings~~ (2026-12-13): setting 2 fastest (232.6 → 221.6 s against setting 1; first pass 16.3 → 8.8 s per rank, later passes +8 %). Memory −56 to −77 MB per rank. Section 8 of the design note.
 - [x] ~~**R1-1c** (found with the memory log) Limit the outer-fit pattern dictionary: it grew with every pattern the interface ever produced~~ (0013, `ghost.outer_fit_pattern_keep`, default 8). Local 60 steps: 53,804 → 21,980 patterns, bitwise identical
-- [ ] **R1-1b** (found during R1-3) Outer-layer weighted sums (`FIVC_layer_work`, 6.5 % at np = 1 after 0009, 8.3 % after 0014): precompute each pattern's stencil offsets as plain array offsets per box; same products in the same order, bitwise identical
-- [ ] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 %)
-- [ ] **R1-8** Poisson assembly: fewer heap allocations, reused structures (1.8 %)
+  - [ ] Your call: a default of 2 instead of 8. In Bubble-wall the patterns hardly repeat: locally at np = 1, 2 holds about 0.25 GB less (peak 4.92 → 4.69 GB) for 4 % more fits, with identical output. In the drop, section 7 of the note found limits of 1 and 8 within 2 % of each other in fits (`docs/r1-1-outer-fit-pattern-reuse.md`, section 8)
+- [ ] **R1-8** Our Poisson code around hypre. The Round 0 study rated it at 1.8 %; it is now 11 % of Bubble-wall at np = 1, 8 % at np = 8 and 7 % at np = 96, and 6 %, 3 % and 5 % of Bubble-Drop. Write-up of the pressure solve: `docs/poisson-hypre.md`.
+  - [x] ~~Write up exactly what is solved, how, and what comes from hypre, before working around it~~ (your request, 2026-12-16; 0020)
+  - [ ] Measure the parts of the assembly, in a design note
+  - [ ] Build the same rows straight into the final arrays, with no heap-allocated stencil per row and no copies. hypre must receive the same matrix: the same numbering, the same entries in the same order within each row, the same values (`docs/poisson-hypre.md`, section 8)
+  - [ ] Keep the coarse/fine fill's list of ghost cells and weights (`fillBoundaryFine`, 1.2 s at np = 1 in the wall) and the coarse/fine masks until the next regrid
+  - [ ] Maybe: keep hypre's matrix object between solves while the partition is unchanged, if it is shown to give the same matrix entry for entry
+- [ ] **R1-1b** (found during R1-3) Outer-layer weighted sums: `FIVC_layer_work`, 8.3 % at np = 1 after 0014; in Bubble-wall 3.7 % (np = 1) and 4.6 % (np = 8).
+  - Precompute each pattern's stencil offsets as plain array offsets per box; same products in the same order, bitwise identical.
+  - With it, two trims to the new-pattern fits, which are most of the pattern step in Bubble-wall (9.7 % at np = 1): skip the velocity solve whose result is not used, and the two scratch boxes per pattern. About 12 % of each fit; the weights are unchanged (`docs/r1-1-outer-fit-pattern-reuse.md`, section 8).
+- [ ] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 %; in 0017 14 % of Bubble-Drop at np = 1 and 15 % at np = 96, but 3–6 % of Bubble-wall)
 - [ ] **R1-2** FillPatch: persistent temporaries, no redundant exchanges, in-place fill on level 0 (1 % at test size; larger at production size; needs a verify run)
 - [ ] **R1-4** Mask sweeps: label the layers from the band only; recompute coarse-level masks only where needed (list order kept)
 - [ ] **R1-7** Remove halo exchanges whose result is never used (exchanges 1.3 % at test size)
@@ -67,12 +82,19 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [ ] Only if `N_modes` grows to about 30 or more: a fast-transform design (NFSFT or a grid-based transform; design note section 13.1)
 - [x] ~~Memory report per step, min and max over the ranks~~ (0011, AMReX's `MemProfiler`; needs the AMReX install `build3d-tpmp`, `tests/README.md` section 1b)
 - [ ] Later (your call, 2026-12-11): detailed memory profiling, per rank and per allocation site
-- [ ] Re-check the order with one production-size profile (the test cases refine the whole domain; production refines a shell)
+- [ ] Re-check the order with one production-size profile (the drop test cases refine the whole domain; production refines a shell). Partly done: `wall-medium` has your production's 8 levels (2026-12-16), but a smaller bubble and a fresh start
 
 ## Round 2: MPI
 
 - [ ] **R2-10** Halo-exchange budget: batch u/v/w, limit the depth, remove leftover barriers
-- [ ] **R2-11** Load balance of the interface work with AMReX's own tools. Not bitwise: it needs a tolerance check or a new baseline, your call. After 0017 it is the largest item at np = 96: `FillBoundary_finish` takes 14.8 s on average and up to 19.9 s of the 90.6 s run, and the interface work per rank ranges from 0.004 to 5.2 s (outer-layer sums) and from 0.02 to 4.3 s (level-set right-hand side).
+- [ ] **R2-11** Load balance of the interface work with AMReX's own tools. Not bitwise: a new distribution of boxes changes hypre's partition (`docs/poisson-hypre.md`, section 8), so it needs a tolerance check or a new baseline, your call.
+  - After 0017 it is the largest item at np = 96: `FillBoundary_finish` takes 14.8 s on average and up to 19.9 s of the 90.6 s run. The interface work per rank ranges from 0.004 to 5.2 s (outer-layer sums) and from 0.02 to 4.3 s (level-set right-hand side).
+  - Bubble-wall, `wall-medium`, np = 96, 0019: the waiting takes 16.9 s on average and up to 24.0 s of the 121 s run.
+- [ ] **R2-11b** (new, 2026-12-16) Spread the outer-layer work over the ranks again, bitwise identical.
+  - Since R1-1 each rank computes the new-pattern fits and the weighted sums of its own cells. In Bubble-wall, where most patterns are new at every step, that work sits on the ranks that hold the interface. At np = 96 the pattern step takes 0 to 4.4 s per rank and the sums 0.005 to 5.4 s.
+  - 0008 spread the fits over all ranks: 37–39 s on every rank, eight times more work in total, but even. With 0008 the waiting was 10.1 s on average and 14.3 s at most.
+  - New patterns could go to helper ranks, as the remote evaluation does for the cut-cell fits. The weights do not depend on which rank computes them, so results stay identical.
+  - `docs/r1-1-outer-fit-pattern-reuse.md`, section 8.
 - [ ] **R2-12** Batch the scalar `Allreduce` calls. This includes the cache-counter reductions that still run on log steps although their log lines are commented out.
 - [x] **R2-13** ~~Spherical-harmonic modal analysis off the critical path~~: done with R1-10 in 0017 (distributed QR, no gather on one rank). Before 0017, one rank worked about 133 s while the other 95 waited (np = 96).
 - [ ] Profile at scale with `prof.sync_exchanges = 1` (an existing input; no effect on results), to separate waiting for the slowest rank from communication
@@ -81,7 +103,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 
 - [ ] **R3-13** Kernel hygiene in every `ParallelFor`. Mostly bitwise on CPU, so it can go in during Rounds 1–2.
 - [ ] **R3-14** GPU-friendly interface data: structure-of-arrays storage, scan-built lists, batched fits
-- [ ] **R3-15** Poisson on GPU: hypre CUDA build, device-side assembly, check the smoother choice
+- [ ] **R3-15** Poisson on GPU: hypre CUDA build, device-side assembly, check the smoother choice. The cluster's hypre 2.32.0 is built for CPU only: no OpenMP, no GPU, 32-bit integers, optimised and without FMA or fast-math (2026-12-16; `docs/poisson-hypre.md`, section 7). Threaded or GPU smoothing does not give the same arithmetic.
 - [ ] OpenMP AMReX build (`USE_OMP = TRUE`, `./configure` route), once the solver's loops are thread-safe
 - [ ] CUDA AMReX build (`USE_CUDA = TRUE`, `CUDA_ARCH` set for the card, `./configure` route)
 - [ ] Decide the Round 3 reproducibility bar: bitwise between GPU runs, and a tolerance against CPU
@@ -100,6 +122,8 @@ Numbers as in the Round 0 study. Each needs your decision. Some fixes would chan
 - [ ] **B8** `lb.verbose = 1` prints nothing unless `lb.weighted = 1` (`incFSI_AMR.cpp:400`); fix the README or the code
 - [x] ~~**B9** The ErrorCheck columns of `Data.dat` (36–46) printed uninitialized memory in the first row~~: they now start at zero (0008, your choice, 2026-12-10). The columns are still written before `ErrorFile` computes them, so each row shows the previous step's values; that stays as it is.
 - [ ] **B10** `dist_TOL = dx[0]` (a length) is compared with intercept fractions (in cells) when a second intercept in a cell is dropped as too close (`incFSI_interface.cpp`, intercept search). "Too close" is 1/8 of a cell in `drop-small`, 1/4 in the 32³ tests, 1/16 in `drop-medium`. Decides which intercepts the ghost-fluid fits use, so a fix changes results (found 2026-12-15, `docs/r1-10-modal-analysis.md` section 13.3)
+- [ ] **B11** `LinearSolver.abs_tol` is read but never passed to hypre (`HypreIJ`). Every inputs file sets 0, which is hypre's default, so nothing changes today; it would matter only if someone set it (found 2026-12-16)
+- [ ] **B12** A pressure solve that has not converged after `LinearSolver.max_iter` (30) iterations is accepted without a warning. If that solve used a kept AMG hierarchy, the code first retries once with a fresh one. The iteration count and residual go to `Data.dat` every step. Not a bug in the method; a warning would change no result (found 2026-12-16, `docs/poisson-hypre.md`, section 8)
 
 ## Documentation
 

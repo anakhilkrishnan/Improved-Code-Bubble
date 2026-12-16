@@ -365,3 +365,49 @@ Each entry gives:
   - **Bubble-wall built at 0008 and at the current code;** `wall-small` with `max_level = 4` (5 levels; 6 need more memory than this machine has) and 4 steps with the regrid at step 4, at np = 1 and 2: 0008 against the current code with `ghost.cut_fit_cache = 1` identical, the default against `ghost.cut_fit_cache = 0` identical, a repeat run identical (checkpoints and `Data.dat`, with `tests/compare_runs.sh` through the links).
   - **The inputs files differ from yours only in the lines listed in their headers** (checked with `diff`), apart from trailing spaces, which are removed.
   - **The patch applies with `git am` on a fresh clone,** with no whitespace warnings.
+
+## 0020: The Bubble-wall runs of 0019 recorded; the pressure solve and hypre written up; status (2026-12-16)
+
+- **Patch:** `0020-Bubble-wall-records-hypre-note-status.patch`
+- **Item:** Setup (Bubble-wall runs); R1-8 (write-up, re-rated); R1-1, R1-1b, R1-1c (Bubble-wall findings); R2-11, R2-11b (new); R3-15 (the cluster's hypre); B11, B12 (new)
+- **Files:**
+  - `docs/poisson-hypre.md` (new);
+  - `docs/bubble-wall.md` (status, section 3 item 5, new sections 5–7);
+  - `docs/round1-results.md` (Bubble-wall in sections 1, 3 and 5; a correction in section 4; new section 7);
+  - `docs/memory-profiles.md` (section 6), `docs/r1-1-outer-fit-pattern-reuse.md` (status, section 8);
+  - `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **Your Bubble-wall runs of 0019.**
+    - Threadripper, `wall-small`: at np = 1 and 8, 0008 is identical to 0019 with `ghost.cut_fit_cache=1`, and the default is identical to `ghost.cut_fit_cache=0`. Times 206.4 → 121.0 s (np = 1) and 45.5 → 34.9 s (np = 8).
+    - Cluster, `wall-medium`, np = 96: 182.4 → 121.0 s. Different from 0008 at round-off level (pressure up to 2.4e-7, velocities up to 4.8e-10): the agreed R1-3b exception, amplified to the pressure solve's tolerance.
+    - Peak memory 0.5 GB lower at np = 1, and 125–170 MB lower per rank at np = 96.
+  - **Where the time goes in both cases, and what Round 1 can still reach** (`docs/round1-results.md`, section 7).
+    - hypre's solver takes 30–48 % of Bubble-wall and 20–27 % of Bubble-Drop. The bitwise rule keeps it out of Round 1.
+    - The cut-cell and new-pattern fits are down to the arithmetic of their factorizations.
+    - Proposed next, both helping both cases: R1-8 (our Poisson code around hypre, now 7–11 % of Bubble-wall), then R1-1b.
+  - **The pressure solve written up** (your request; `docs/poisson-hypre.md`):
+    - what is solved, row by row, with counts for both test cases;
+    - how the unknowns are numbered, and one solve step by step with times;
+    - every hypre setting and where it comes from, and the AMG hierarchy hypre builds;
+    - the reuse of that hierarchy;
+    - what to know before working around it, and what Round 1 can change.
+    - The cluster's hypre 2.32.0 is CPU-only, with 32-bit integers, optimised, and has no FMA or fast-math.
+  - **Bubble-wall's outer-layer patterns hardly repeat** (`docs/r1-1-outer-fit-pattern-reuse.md`, section 8).
+    - The bubble grows, so 15,000–19,000 of about 19,000 patterns are new at every step.
+    - The new fits are 88 % of the pattern step, and about 12 % of each fit could go: an unused solve and scratch boxes. This is added to R1-1b.
+    - A dictionary limit of 2 instead of 8 holds 0.25 GB less at np = 1, with identical output. The default stays 8: your call.
+    - The new fits land on the ranks that hold the interface, which raises the waiting at np = 96. Spreading them again keeps results bitwise identical: R2-11b.
+  - **Corrections to what I said in the chat, now right in the docs:**
+    - The coarse/fine stencils of the Poisson assembly are cached between regrids; what recurs every solve is the coarse/fine fill after the solve.
+    - The outer-layer neighbourhoods are 7 × 7 × 7 (`stencil = 3`), not 9 × 9 × 9.
+    - `round1-results.md` section 4 had counted the pattern assignment (5.8 s in 0017) under "everything else".
+  - **B11 and B12 (new, not touched):**
+    - B11: `LinearSolver.abs_tol` is read but never passed to hypre; every inputs file sets 0, hypre's default.
+    - B12: a pressure solve that has not converged after 30 iterations is accepted without a warning.
+- **Effect on results:** none (no solver code touched).
+- **Checked by Claude:**
+  - **Matrix and AMG statistics, the reuse pattern, the split of hypre's setup and of the hand-over:** scratch builds of the 0019 code that only add printing and timers (not in the repository); `wall-small` with 2 and 4 steps and `drop-small` with 2 steps, np = 1.
+  - **Pattern counts and the cost of one new fit:** `wall-small` with the counting mode at np = 2, and a scratch build with the per-cell timers on.
+  - **Dictionary limit 2 against 8:** `wall-small` at np = 1, memory sampled every 2 s; the outputs are identical (`tests/compare_runs.sh`).
+  - **The cluster's hypre build:** your output of its `HYPRE_config.h` and of `objdump`/`nm` on `libHYPRE.a`, read against the local `-O2` build.
+  - **The patch series applies with `git am` on a fresh clone,** with no whitespace warnings.

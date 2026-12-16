@@ -82,3 +82,25 @@ Memory reports from the AMReX memory profiler (`build3d-tpmp`, patch 0011; `test
 - **At `drop-small` nothing changes beyond about 10 MB.** The matrices of the serial analysis (at most about 90 MB, on one rank) are freed before the run's peak, which comes at the regrid of step 4.
 - **At np = 96 the worst rank's peak drops by 137 MB** (785 → 648 MB). That confirms the guess of section 4: the highest peak was the analysis rank, holding all the drop's points. With 0017 no rank holds more than its own points and a 101 × 101 triangle.
 - **The ranks are still 40 % apart** (466 against 648 MB): AMReX's arrays alone differ by that much (99 against 141 MB), as with 0014.
+
+## 6. Bubble-wall, 0019 (2026-12-16)
+
+Your runs: `wall-small` on the Threadripper, `wall-medium` on the cluster. "c0" and "c1" are the 0019 build with `ghost.cut_fit_cache = 0` and `1`. The 0008 build reports only at the end, because the report after every step came with 0011.
+
+| run | `VmRSS` after initialisation | `VmRSS` at the last step | peak `VmHWM` | `Fab` high-water |
+|---|---|---|---|---|
+| `wall-small`, np = 1, 0008 | | 4,269 MB (end) | 5,423 MB | 1,813 MB |
+| `wall-small`, np = 1, 0019 | 3,323 MB | 4,065 MB | **4,931 MB** | 1,813 MB |
+| `wall-small`, np = 1, c0 | 2,394 MB | 3,184 MB | 3,955 MB | 1,813 MB |
+| `wall-small`, np = 1, c1 | 3,773 MB | 4,464 MB | 5,378 MB | 1,813 MB |
+| `wall-small`, np = 8, 0008 | | 569–707 MB (end) | 704–809 MB | 200–247 MB |
+| `wall-small`, np = 8, 0019 | 437–527 MB | 550–707 MB | **580–766 MB** | 200–247 MB |
+| `wall-small`, np = 8, c0 | 325–412 MB | 430–614 MB | 456–638 MB | 200–247 MB |
+| `wall-small`, np = 8, c1 | 494–583 MB | 621–752 MB | 644–820 MB | 200–247 MB |
+| `wall-medium`, np = 96, 0008 | | 777–976 MB (end) | 825–994 MB | 168–231 MB |
+| `wall-medium`, np = 96, 0019 | 498–667 MB | 625–836 MB | **655–870 MB** | 168–231 MB |
+
+- **0019 against 0008:** 0.5 GB less at np = 1, and 125–170 MB less per rank at np = 96. AMReX's arrays are the same.
+- **The cut-cell factorization cache** (R1-3b) holds about 0.9 GB at np = 1 (3,323 against 2,394 MB after initialisation) and about 110 MB per rank at np = 8. The old weights cache (c1) held about 1.4 GB at np = 1.
+- **Memory outside AMReX's arrays grows by about 1.4 GB at np = 1 in the first steps, with every setting** (0019: `VmRSS` minus the arrays goes from 1.7 GB after initialisation to 3.1 GB). Part of it is the outer-layer pattern dictionary filling up to its limit: a limit of 2 instead of 8 holds about 0.25 GB less (`docs/r1-1-outer-fit-pattern-reuse.md`, section 8). The rest is not yet attributed; it belongs to the detailed memory profiling in `PROGRESS.md`.
+- **`VmPeak` lies about 1.2 GB above `VmHWM` at np = 1** (6,135 against 4,931 MB). That is address space reserved but never touched. Most likely it is the GMRES vectors that hypre allocates at every solve: 62 vectors of the system's size, 1.3 GB at np = 1, of which only as many as the iterations are used (`docs/poisson-hypre.md`, section 8).
