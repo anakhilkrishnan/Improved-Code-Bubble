@@ -1,13 +1,13 @@
 # Progress
 
-The list of items to tackle, grouped by round. When an item is done it is ticked and struck through, with the `CHANGES.md` entry that did it. New items go at the end of their group. Items from the Round 0 study keep their numbers (`R1-1` … `R3-15`), so they match the study's ratings table.
+The list of items to tackle, grouped by round. When an item is done it is ticked and struck through, with the `CHANGES.md` entry that did it. New items go at the end of their group. Items from the Round 0 study (`docs/first-pass-optimization-study.md`) keep their numbers (`R1-1` … `R3-15`), so they match the study's ratings table.
 
 Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the same rank count, unless an item says otherwise and you have agreed to it.
 
 ## Setup
 
-- [x] ~~Round 0 study: ratings of every subroutine and the top 15 avenues~~ (project doc `first-pass-optimization-study.md`)
-- [x] ~~Round 0.5: portability conventions C1–C18 and performance overrides P1–P4~~ (project doc `round-0.5-portability-conventions.md`)
+- [x] ~~Round 0 study: ratings of every subroutine and the top 15 avenues~~ (`docs/first-pass-optimization-study.md`; a project doc until 0021)
+- [x] ~~Round 0.5: portability conventions C1–C18 and performance overrides P1–P4~~ (`docs/round-0.5-portability-conventions.md`; a project doc until 0021)
 - [x] ~~Regression and profiling test cases~~ (0001, 0003, 0004)
 - [x] ~~Profiling AMReX build `build3d-tp`~~ (0002; built by you)
 - [x] ~~Record of the optimizations already in the baseline~~ (0005, `docs/baseline-optimizations.md`)
@@ -70,7 +70,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R1-7** Remove halo exchanges whose result is never used (exchanges 1.3 % at test size)
 - [ ] **R1-6** Per-step diagnostics: fuse the sweeps; continue the `ErrorFile` ODE from its last state (0.1 % at test size)
 - [ ] **R1-5** Cache the coarse/fine mask per level, rebuilt only at regrid (`makeFineMask`) (< 0.1 % at test size)
-- [ ] Hygiene: apply the conventions C1–C18 in every function a Round 1 patch touches
+- [ ] Hygiene: apply the conventions C1–C18 (`docs/round-0.5-portability-conventions.md`) in every function a Round 1 patch touches
 - [x] **R1-10** ~~Spherical-harmonic modal analysis~~ (0017, records in 0018): 2.4 % on one rank, 29 % at np = 8 and 60 % at np = 96 after 0014 (133 s on one rank while the other ranks wait); after 0017, 1.3 s on the slowest rank at np = 96 and the run 221.6 s → 90.6 s. Your decisions: bitwise identical output (2026-12-09), relaxed for the modes files by your decision of 2026-12-15 (distributed QR); `write_modes_i` is up to the user. Taken up on 2026-12-13, before R1-1b. Design note: `docs/r1-10-modal-analysis.md`.
   - [x] ~~Write up the current implementation and measure inside it~~ (2026-12-13): filling the matrix with Boost's harmonics is 81 % of a call, the QR 18 %
   - [x] ~~Rewrite the design note: the analysis first (why, what, how, with figures), then cost, then options~~ (2026-12-14, your request)
@@ -129,4 +129,9 @@ Numbers as in the Round 0 study. Each needs your decision. Some fixes would chan
 
 - [ ] README: list every input of the earlier optimization pass, or point to `docs/baseline-optimizations.md`
 - [ ] README: remove or restore the folders it mentions that are not in the repository (`1bubble/`, `8bubble/`, the case subfolders, `docs/` design notes)
-- [ ] Add the design notes the code comments cite (`docs/design_*.md`, `docs/reproducibility.md`, `docs/solver_tuning_plan.md`), if you still have them
+- [ ] Add the notes that code comments of the earlier pass cite, if you still have them. Nine are not in the repository:
+  - `docs/design_outer_fit_cache.md` (`incFSI.H`, `ghostVelocity.H`), `docs/design_fit_distribute.md` (`incFSI.H`, `incFSI_interface.cpp`), `docs/design_outer_fit_remote.md` (`incFSI.H`);
+  - `docs/design_cut_fit_distribute.md` (`incFSI.H`, `incFSI_interface.cpp`), `docs/design_cut_fit_remote.md` (`incFSI.H`);
+  - `docs/optimizations.md` (`Interface.H`), `docs/reproducibility.md` (`incFSI_AMR.cpp`), `docs/solver_tuning_plan.md` (`HypreIJ.cpp`), `docs/theory_lsq.md` (`MLPoisson_solve.cpp`).
+  - The features of the earlier pass are written up from the code in `docs/baseline-optimizations.md`.
+- [x] ~~The Round 0 study and the Round 0.5 conventions in `docs/`, and an index of the notes (`docs/README.md`)~~ (0021)

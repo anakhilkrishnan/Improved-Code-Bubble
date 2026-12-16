@@ -411,3 +411,22 @@ Each entry gives:
   - **Dictionary limit 2 against 8:** `wall-small` at np = 1, memory sampled every 2 s; the outputs are identical (`tests/compare_runs.sh`).
   - **The cluster's hypre build:** your output of its `HYPRE_config.h` and of `objdump`/`nm` on `libHYPRE.a`, read against the local `-O2` build.
   - **The patch series applies with `git am` on a fresh clone,** with no whitespace warnings.
+
+## 0021: The Round 0 study and the Round 0.5 conventions in `docs/`; an index of the notes (2026-12-16)
+
+- **Patch:** `0021-Round-0-and-0.5-notes-in-docs-index.patch`
+- **Item:** Setup (Round 0 study, Round 0.5 conventions); Documentation
+- **Files:**
+  - `docs/first-pass-optimization-study.md`, `docs/round-0.5-portability-conventions.md`, `docs/README.md` (new);
+  - `docs/baseline-optimizations.md` (section 7, item 4);
+  - `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **The two notes that set out the rounds were only project docs** (your note, 2026-12-16).
+    - The Round 0 study defines every item, R1-1 … R3-15, and the bugs B1–B7.
+    - The Round 0.5 conventions are what Round 1's hygiene item applies.
+    - Both are now in `docs/`, with their text unchanged. Each starts with a status note: what has been done since, what the profiles measured differently, and which parts are out of date. In the conventions, the study's path is the only change.
+  - **`docs/README.md`** lists every note with one line on what it holds.
+  - **The notes cited by code comments of the earlier pass:** nine are not in the repository, against the three named before. `PROGRESS.md` now lists all nine, with the files that cite them.
+  - **Checked against the project:** the other nine notes match their project copies, except that the project copy of `baseline-optimizations.md` lacked the line 0014 added; the project copy is now updated.
+- **Effect on results:** none (no solver code touched).
+- **Checked by Claude:** every `docs/…` path cited in the repository exists, except the nine above; every figure the notes link to exists; the patch series applies with `git am` on a fresh clone, with no whitespace warnings.

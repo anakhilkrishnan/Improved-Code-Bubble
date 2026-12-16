@@ -160,6 +160,6 @@ The cost of a box is: cells + `band_weight` × (refinement ratio)³ × (coarse c
 1. The README lists 5 inputs. The pass added about 20 more (section 5), and several of them are on by default.
 2. `lb.verbose` prints only together with `lb.weighted = 1` (section 4).
 3. The README says all optimizations "change results only at round-off level". AMG reuse and fixed numbering change the pressure at the solver-tolerance level. That is 1e-12 relative here, close to round-off but not the same thing.
-4. Code comments cite design notes that are not in the bundle: `docs/design_*.md`, `docs/reproducibility.md`, `docs/solver_tuning_plan.md`. If you still have them, adding them to the repo would help.
+4. Code comments cite design notes that are not in the bundle: five `docs/design_*.md` notes, `docs/optimizations.md`, `docs/reproducibility.md`, `docs/solver_tuning_plan.md` and `docs/theory_lsq.md` (the full list with the citing files: `PROGRESS.md`, Documentation). If you still have them, adding them to the repo would help.
 5. The log lines for cache counters, verify results and AMG status are commented out. The MPI reductions that feed them still run on every log step (`cutFitCacheLog`; `incFSI_interface.cpp:2094–2097`).
 6. Version numbers (README: AMReX 24.05, hypre 2.30; makefile: 24.11, 2.32). This is already in the Round 0 bug list.
