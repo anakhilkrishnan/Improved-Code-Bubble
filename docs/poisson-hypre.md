@@ -1,6 +1,8 @@
 # The pressure Poisson solve and its use of hypre
 
-What the code solves for the pressure, how it builds and solves the system, and what it takes from hypre. This describes the code as it stands after patch 0019; nothing here changes it. Written for patch 0020 (2026-12-16). Sections 1–7 describe; section 8 lists what is worth knowing before Round 1 touches anything around hypre; section 9 sorts the possible changes by whether they keep results bitwise identical; section 10 corrects two things I said earlier.
+What the code solves for the pressure, how it builds and solves the system, and what it takes from hypre. This describes the code as it stood after patch 0019; nothing here changes it. Written for patch 0020 (2026-12-16). Sections 1–7 describe; section 8 lists what is worth knowing before Round 1 touches anything around hypre; section 9 sorts the possible changes by whether they keep results bitwise identical; section 10 corrects two things I said earlier.
+
+**Since then (patch 0022, R1-8):** the rows are built in place, the coarse/fine masks and the fill list are kept until the next regrid, and the counting pass before the hand-over is gone. The matrix hypre receives is the same, bit for bit, so sections 3–7 still describe what is solved and how hypre solves it. The times of section 6 are the old code's. What changed, how to couple AMReX and hypre well, and the new times: `docs/r1-8-amrex-hypre-guide.md`.
 
 **Where the numbers come from.**
 - Times: your Threadripper profiles at np = 1 of `wall-small` (0019, 121 s) and `drop-small` (0017, 178.9 s), 17 solves each.
@@ -213,6 +215,8 @@ Bitwise identical (Round 1):
 - **How hypre is compiled:** checked on the cluster (section 7). It is optimised, with no FMA and no fast-math, so there is nothing to gain here.
 
 Together these are at most about 20 % of the Poisson step (about 13 of 66.7 s in the wall). The other 80 % is hypre's own work.
+
+**Done in 0022 (R1-8):** the assembly, the counting pass, `fillBoundaryFine` and the `CFMask` rebuild, all bitwise identical. Locally they halved (7.8 → 3.7 s in a 9-solve `wall-small` run). Keeping hypre's matrix object turned out not to work: after `Initialize` on an assembled matrix, hypre can only change entries that exist, and the pattern changes at every stage (`docs/r1-8-amrex-hypre-guide.md`, sections A4 and B).
 
 Not bitwise identical: these are numerical changes, for you to decide, and Round 1 leaves them alone.
 - AMG settings (aggressive coarsening, interpolation, P_max, smoother).

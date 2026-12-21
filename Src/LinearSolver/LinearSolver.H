@@ -15,6 +15,7 @@ Date: Wed Mar 31 19:27:22 2021
 
 // #include <amrexMesh.H>
 #include <MLTraverseIndex.H>
+#include <IJRowBuffer.H>
 #include <AMReX_MultiFab.H>
 #include <CFMask.H>
 
@@ -81,6 +82,9 @@ public:
 	virtual void set_x_Val(int *row_id, amrex::Real *values) = 0;
 	virtual void set_b_Val(int *row_id, amrex::Real *values) = 0;
 	virtual void assembleSystem() = 0;
+	//! R1-8: a solver that takes its rows from an IJRowBuffer returns it; rows can then be built in place
+	//! (docs/r1-8-amrex-hypre-guide.md). nullptr: use set_A_Val/set_A_Row, set_x_Val and set_b_Val.
+	virtual IJRowBuffer *rowBuffer() { return nullptr; }
 
 	int getSystemSize()
 	{

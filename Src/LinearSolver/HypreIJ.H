@@ -62,13 +62,16 @@ public:
 
 	/**************************** functions *********************************/
 
-	//! set 1 row at a time
-	//! (rows are buffered and handed to HYPRE in one call in assembleSystem())
+	//! set 1 row at a time: set_A_Val (or set_A_Row), then set_x_Val, then set_b_Val, which ends the row.
+	//! The rows go into the same buffer as rows built in place (rowBuffer()) and reach HYPRE in one call
+	//! in assembleSystem().
 	virtual void set_A_Val(int *ncols, int *row_id, int *col_id, amrex::Real *values);
 	virtual void set_A_Row(int row_id, const std::vector<std::pair<int, double>> &entries);
 	virtual void set_x_Val(int *row_id, amrex::Real *values);
 	virtual void set_b_Val(int *row_id, amrex::Real *values);
 	virtual void assembleSystem();
+	//! R1-8: this rank's rows, to be built in place (docs/r1-8-amrex-hypre-guide.md)
+	virtual IJRowBuffer *rowBuffer() override { return &rows_; }
 
 	void setSolver(solver sid) { ls_solver_ = sid; }
 
@@ -121,13 +124,9 @@ protected:
 	int amg_reuse_extra_its_ = 3;
 	bool amgCacheValid() const;
 
-	//! buffered matrix rows and vector entries, in the order they were set
-	std::vector<HYPRE_Int> A_ncols_;
-	std::vector<HYPRE_BigInt> A_rows_;
-	std::vector<HYPRE_BigInt> A_cols_;
-	std::vector<HYPRE_Complex> A_vals_;
-	std::vector<HYPRE_BigInt> x_rows_, b_rows_;
-	std::vector<HYPRE_Complex> x_vals_, b_vals_;
+	//! R1-8: this rank's matrix rows and vector entries, in the order they were set, in HYPRE's IJ layout
+	IJRowBuffer rows_;
+	amrex::Real pending_x_ = 0.0;   //! set_x_Val of the row begun by set_A_Val, until set_b_Val ends it
 
 	/************************************************************************/
 

@@ -37,7 +37,7 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 
 In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 4), revised on 2026-12-16 with the Bubble-wall profiles (`docs/round1-results.md`, section 7). Shares are of the single-rank run unless stated. Results so far, against the start: `docs/round1-results.md`.
 
-**Next, proposed 2026-12-16 (your call on the order): R1-8, then R1-1b.** Both help both cases. R1-8 is the larger of the two in Bubble-wall, your production case.
+**Next: R1-1b** (proposed 2026-12-16). R1-8 went first, your choice of 2026-12-21; it is in 0022, with your runs to come.
 
 - [x] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed (49.6 %).
   - [x] ~~Counting mode `ghost.outer_fit_pattern_stats = 1`~~ (0007). Local 48³ run, 2 steps: 125,056 outer-layer cells per geometry with only 28,040 distinct patterns (22 %); the next three geometries brought no new pattern, the fourth 520 (0.4 %).
@@ -55,12 +55,18 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~np = 96 on the cluster, all three settings~~ (2026-12-13): setting 2 fastest (232.6 → 221.6 s against setting 1; first pass 16.3 → 8.8 s per rank, later passes +8 %). Memory −56 to −77 MB per rank. Section 8 of the design note.
 - [x] ~~**R1-1c** (found with the memory log) Limit the outer-fit pattern dictionary: it grew with every pattern the interface ever produced~~ (0013, `ghost.outer_fit_pattern_keep`, default 8). Local 60 steps: 53,804 → 21,980 patterns, bitwise identical
   - [ ] Your call: a default of 2 instead of 8. In Bubble-wall the patterns hardly repeat: locally at np = 1, 2 holds about 0.25 GB less (peak 4.92 → 4.69 GB) for 4 % more fits, with identical output. In the drop, section 7 of the note found limits of 1 and 8 within 2 % of each other in fits (`docs/r1-1-outer-fit-pattern-reuse.md`, section 8)
-- [ ] **R1-8** Our Poisson code around hypre. The Round 0 study rated it at 1.8 %; it is now 11 % of Bubble-wall at np = 1, 8 % at np = 8 and 7 % at np = 96, and 6 %, 3 % and 5 % of Bubble-Drop. Write-up of the pressure solve: `docs/poisson-hypre.md`.
+- [x] **R1-8** ~~Our Poisson code around hypre~~ (0022; your runs to come). It was 11 % of Bubble-wall at np = 1, 8 % at np = 8 and 7 % at np = 96, and 6 %, 3 % and 5 % of Bubble-Drop (the Round 0 study had rated it at 1.8 %).
+  - Locally (`wall-small` with 5 levels, np = 1): our code around hypre 7.8 → 3.7 s, the Poisson step −11 %, the run −8 %; the drop's Poisson step −20 %.
+  - hypre receives the same arrays, bit for bit, in every solve (checked by checksums at np = 1 and 2, wall and drop); output identical.
+  - Guide and record: `docs/r1-8-amrex-hypre-guide.md`. Write-up of the pressure solve: `docs/poisson-hypre.md`.
   - [x] ~~Write up exactly what is solved, how, and what comes from hypre, before working around it~~ (your request, 2026-12-16; 0020)
-  - [ ] Measure the parts of the assembly, in a design note
-  - [ ] Build the same rows straight into the final arrays, with no heap-allocated stencil per row and no copies. hypre must receive the same matrix: the same numbering, the same entries in the same order within each row, the same values (`docs/poisson-hypre.md`, section 8)
-  - [ ] Keep the coarse/fine fill's list of ghost cells and weights (`fillBoundaryFine`, 1.2 s at np = 1 in the wall) and the coarse/fine masks until the next regrid
-  - [ ] Maybe: keep hypre's matrix object between solves while the partition is unchanged, if it is shown to give the same matrix entry for entry
+  - [x] ~~Measure the parts of the assembly, in a design note~~ (0022; guide, section B1)
+  - [x] ~~Build the same rows straight into the final arrays, with no heap-allocated stencil per row and no copies~~ (0022, `IJRowBuffer`): the same numbering, the same entries in the same order within each row, the same values
+  - [x] ~~Keep the coarse/fine fill's list of ghost cells and weights (`fillBoundaryFine`) and the coarse/fine masks until the next regrid~~ (0022): `fillBoundaryFine` 1.86 → 0.17 s locally
+  - [x] ~~Maybe: keep hypre's matrix object between solves~~: not possible while the matrix pattern changes, which it does at every stage (hypre can then only change existing entries; guide, section A4)
+  - [x] ~~Found on the way: a `BoxArray::contains` call per cell was 80 % of computing the coarse/fine interpolation weights after a regrid~~ (0022): one `intersections` call per ghost cell; the regrid work 1.3–1.5 → 0.52 s at the start
+  - [ ] Your runs of 0022 (guide, Part C): Threadripper `wall-small` and `drop-small` at np = 1 and 8, cluster `wall-medium` and `drop-medium` at np = 96, against your 0019 and 0017 runs, with profiles and memlogs
+  - [ ] Later, if it pays: the rest of the work after a regrid (`computeCoarseWts` allocates three small `FArrayBox`es per ghost cell, `getGhostStencil` merges linearly); 0.3–0.5 s per regrid here
 - [ ] **R1-1b** (found during R1-3) Outer-layer weighted sums: `FIVC_layer_work`, 8.3 % at np = 1 after 0014; in Bubble-wall 3.7 % (np = 1) and 4.6 % (np = 8).
   - Precompute each pattern's stencil offsets as plain array offsets per box; same products in the same order, bitwise identical.
   - With it, two trims to the new-pattern fits, which are most of the pattern step in Bubble-wall (9.7 % at np = 1): skip the velocity solve whose result is not used, and the two scratch boxes per pattern. About 12 % of each fit; the weights are unchanged (`docs/r1-1-outer-fit-pattern-reuse.md`, section 8).
@@ -69,7 +75,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R1-4** Mask sweeps: label the layers from the band only; recompute coarse-level masks only where needed (list order kept)
 - [ ] **R1-7** Remove halo exchanges whose result is never used (exchanges 1.3 % at test size)
 - [ ] **R1-6** Per-step diagnostics: fuse the sweeps; continue the `ErrorFile` ODE from its last state (0.1 % at test size)
-- [ ] **R1-5** Cache the coarse/fine mask per level, rebuilt only at regrid (`makeFineMask`) (< 0.1 % at test size)
+- [ ] **R1-5** Cache the coarse/fine mask per level, rebuilt only at regrid (`makeFineMask`) (< 0.1 % at test size). The Poisson solve's masks are kept since 0022 (R1-8); the other call sites still rebuild theirs
 - [ ] Hygiene: apply the conventions C1–C18 (`docs/round-0.5-portability-conventions.md`) in every function a Round 1 patch touches
 - [x] **R1-10** ~~Spherical-harmonic modal analysis~~ (0017, records in 0018): 2.4 % on one rank, 29 % at np = 8 and 60 % at np = 96 after 0014 (133 s on one rank while the other ranks wait); after 0017, 1.3 s on the slowest rank at np = 96 and the run 221.6 s → 90.6 s. Your decisions: bitwise identical output (2026-12-09), relaxed for the modes files by your decision of 2026-12-15 (distributed QR); `write_modes_i` is up to the user. Taken up on 2026-12-13, before R1-1b. Design note: `docs/r1-10-modal-analysis.md`.
   - [x] ~~Write up the current implementation and measure inside it~~ (2026-12-13): filling the matrix with Boost's harmonics is 81 % of a call, the QR 18 %
@@ -82,6 +88,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [ ] Only if `N_modes` grows to about 30 or more: a fast-transform design (NFSFT or a grid-based transform; design note section 13.1)
 - [x] ~~Memory report per step, min and max over the ranks~~ (0011, AMReX's `MemProfiler`; needs the AMReX install `build3d-tpmp`, `tests/README.md` section 1b)
 - [ ] Later (your call, 2026-12-11): detailed memory profiling, per rank and per allocation site
+- [ ] (new, 2026-12-21; your call) Return freed heap memory to the system after the Poisson hand-over (`malloc_trim(0)`, glibc). The C library keeps freed heap memory under arrays allocated later, and how much depends on the order of allocations: locally at np = 1 the 0021 code peaked at 2,124 MB and 0022 at 2,168 MB, both 2,078–2,082 MB with the trim. One line, but it acts on the whole program, and its time cost needs a pair of runs (`docs/r1-8-amrex-hypre-guide.md`, section B5)
 - [ ] Re-check the order with one production-size profile (the drop test cases refine the whole domain; production refines a shell). Partly done: `wall-medium` has your production's 8 levels (2026-12-16), but a smaller bubble and a fresh start
 
 ## Round 2: MPI

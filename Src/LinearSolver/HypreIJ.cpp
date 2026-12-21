@@ -1,6 +1,9 @@
 #include "HypreIJ.H"
 #include <AMReX_ParmParse.H>
 
+#include <algorithm>
+#include <cstddef>
+
 #include <GlobalVariables.H>
 
 namespace mycode
@@ -43,6 +46,9 @@ namespace
         long n_setups = 0, n_reused = 0, n_fallbacks = 0;
     };
     AMGReuseCache amg_cache;
+
+    //! R1-8: number of matrix entries this rank set in the previous solve (room reserved for the next one)
+    std::size_t nnz_hint = 0;
 
     void destroyAMGPrecond()
     {
@@ -157,33 +163,31 @@ HypreIJ::~HypreIJ()
 
 void HypreIJ::set_A_Val(int *ncols, int *row_id, int *col_id, amrex::Real *values)
 {
-    A_ncols_.push_back(*ncols);
-    A_rows_.push_back(*row_id);
-    A_cols_.insert(A_cols_.end(), col_id, col_id + *ncols);
-    A_vals_.insert(A_vals_.end(), values, values + *ncols);
+    //! the entries as given, without merging (as before R1-8); the row stays open until set_b_Val
+    rows_.beginRow(*row_id);
+    for (int q = 0; q < *ncols; q++)
+    {
+        rows_.push(col_id[q], values[q]);
+    }
 }
 
 void HypreIJ::set_A_Row(int row_id, const std::vector<std::pair<int, double>> &entries)
 {
-    A_ncols_.push_back(static_cast<HYPRE_Int>(entries.size()));
-    A_rows_.push_back(row_id);
+    rows_.beginRow(row_id);
     for (const auto &e : entries)
     {
-        A_cols_.push_back(e.first);
-        A_vals_.push_back(e.second);
+        rows_.push(e.first, e.second);
     }
 }
 
-void HypreIJ::set_x_Val(int *row_id, amrex::Real *values)
+void HypreIJ::set_x_Val(int *, amrex::Real *values)
 {
-    x_rows_.push_back(*row_id);
-    x_vals_.push_back(*values);
+    pending_x_ = *values;
 }
 
-void HypreIJ::set_b_Val(int *row_id, amrex::Real *values)
+void HypreIJ::set_b_Val(int *, amrex::Real *values)
 {
-    b_rows_.push_back(*row_id);
-    b_vals_.push_back(*values);
+    rows_.endRow(pending_x_, *values);
 }
 
 void HypreIJ::getVecVal(void *x, int nrows, int *row_id, amrex::Real *values)
@@ -215,15 +219,11 @@ void HypreIJ::preAssembleSystem()
     Vec_x = HYPREVec_x;
     Vec_b = HYPREVec_b;
 
-    int nlocal = iupper - ilower + 1;
-    A_ncols_.reserve(nlocal);
-    A_rows_.reserve(nlocal);
-    A_cols_.reserve(7 * nlocal);
-    A_vals_.reserve(7 * nlocal);
-    x_rows_.reserve(nlocal);
-    x_vals_.reserve(nlocal);
-    b_rows_.reserve(nlocal);
-    b_vals_.reserve(nlocal);
+    //! R1-8: room for the entries of this rank's rows: 7 per row at first, then an eighth more than last time.
+    //! The count grows a little from solve to solve as the interface grows; an array that outgrows its room is
+    //! copied into one twice as large, whose fresh pages then cost a page fault each.
+    const std::size_t nlocal = static_cast<std::size_t>(iupper - ilower + 1);
+    rows_.reset(ilower, iupper, std::max(7 * nlocal, nnz_hint + nnz_hint / 8));
 }
 
 void HypreIJ::assembleSystem()
@@ -236,6 +236,7 @@ void HypreIJ::assembleSystem()
     //! hypre.diag_offd_sizes = 1 (default): give HYPRE the on-rank (diag) and off-rank (offd) size of every row, so
     //! SetValues writes straight into the ParCSR arrays instead of an auxiliary matrix that Assemble converts.
     //! Every row is set once, with its diagonal first, so both paths give the same rows (same order, diagonal first).
+    //! R1-8: the sizes were counted while the rows were built (IJRowBuffer::endRow).
     static int diag_offd = -1;
     if (diag_offd == -1)
     {
@@ -245,30 +246,19 @@ void HypreIJ::assembleSystem()
     }
     if (diag_offd)
     {
-        const HYPRE_BigInt iupper = ilower + nlocal - 1;
-        std::vector<HYPRE_Int> diag_sizes(nlocal, 0), offd_sizes(nlocal, 0);
-        size_t c = 0;
-        for (size_t r = 0; r < A_rows_.size(); r++)
-        {
-            const HYPRE_BigInt lr = A_rows_[r] - ilower;
-            AMREX_ALWAYS_ASSERT(lr >= 0 && lr < nlocal);
-            for (int q = 0; q < A_ncols_[r]; q++, c++)
-            {
-                if (A_cols_[c] >= ilower && A_cols_[c] <= iupper) diag_sizes[lr]++;
-                else offd_sizes[lr]++;
-            }
-        }
-        HYPRE_IJMatrixSetDiagOffdSizes(HYPREMat_A, diag_sizes.data(), offd_sizes.data());
+        HYPRE_IJMatrixSetDiagOffdSizes(HYPREMat_A, rows_.diagSizes(), rows_.offdSizes());
     }
     else
     {
         std::vector<HYPRE_Int> row_sizes(nlocal, 0);
-        for (size_t r = 0; r < A_rows_.size(); r++)
+        const HYPRE_BigInt *rows = rows_.rows();
+        const HYPRE_Int *ncols = rows_.ncols();
+        for (HYPRE_Int r = 0; r < rows_.nRows(); r++)
         {
-            HYPRE_BigInt lr = A_rows_[r] - ilower;
+            HYPRE_BigInt lr = rows[r] - ilower;
             if (lr >= 0 && lr < nlocal)
             {
-                row_sizes[lr] += A_ncols_[r];
+                row_sizes[lr] += ncols[r];
             }
         }
         HYPRE_IJMatrixSetRowSizes(HYPREMat_A, row_sizes.data());
@@ -276,19 +266,13 @@ void HypreIJ::assembleSystem()
     HYPRE_IJMatrixInitialize(HYPREMat_A);
 
     //! all rows in one call, in the order they were set
-    HYPRE_IJMatrixSetValues(HYPREMat_A, static_cast<HYPRE_Int>(A_rows_.size()), A_ncols_.data(),
-                            A_rows_.data(), A_cols_.data(), A_vals_.data());
-    HYPRE_IJVectorSetValues(HYPREVec_x, static_cast<HYPRE_Int>(x_rows_.size()), x_rows_.data(), x_vals_.data());
-    HYPRE_IJVectorSetValues(HYPREVec_b, static_cast<HYPRE_Int>(b_rows_.size()), b_rows_.data(), b_vals_.data());
+    HYPRE_IJMatrixSetValues(HYPREMat_A, rows_.nRows(), rows_.ncols(), rows_.rows(), rows_.cols(), rows_.vals());
+    HYPRE_IJVectorSetValues(HYPREVec_x, rows_.nRows(), rows_.rows(), rows_.xvals());
+    HYPRE_IJVectorSetValues(HYPREVec_b, rows_.nRows(), rows_.rows(), rows_.bvals());
 
-    std::vector<HYPRE_Int>().swap(A_ncols_);
-    std::vector<HYPRE_BigInt>().swap(A_rows_);
-    std::vector<HYPRE_BigInt>().swap(A_cols_);
-    std::vector<HYPRE_Complex>().swap(A_vals_);
-    std::vector<HYPRE_BigInt>().swap(x_rows_);
-    std::vector<HYPRE_Complex>().swap(x_vals_);
-    std::vector<HYPRE_BigInt>().swap(b_rows_);
-    std::vector<HYPRE_Complex>().swap(b_vals_);
+    //! HYPRE now holds its own copy: free ours before the solve, which needs the memory
+    nnz_hint = rows_.nEntries();
+    rows_.release();
 
     HYPRE_IJMatrixAssemble(HYPREMat_A);
     HYPRE_IJVectorAssemble(HYPREVec_x);

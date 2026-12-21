@@ -430,3 +430,44 @@ Each entry gives:
   - **Checked against the project:** the other nine notes match their project copies, except that the project copy of `baseline-optimizations.md` lacked the line 0014 added; the project copy is now updated.
 - **Effect on results:** none (no solver code touched).
 - **Checked by Claude:** every `docs/…` path cited in the repository exists, except the nine above; every figure the notes link to exists; the patch series applies with `git am` on a fresh clone, with no whitespace warnings.
+
+## 0022: R1-8, our code around hypre: rows built in place, grid-only data kept until regrid; a guide to coupling AMReX and hypre (2026-12-21)
+
+- **Patch:** `0022-R1-8-Poisson-assembly-in-place-AMReX-hypre-guide.patch`
+- **Item:** R1-8 (your go-ahead, 2026-12-21)
+- **Files:**
+  - `Src/LinearSolver/IJRowBuffer.H` (new);
+  - `Src/LinearSolver/HypreIJ.H`, `HypreIJ.cpp`, `LinearSolver.H`;
+  - `Src/MLPoisson/MLPoisson.H`, `MLPoisson.cpp`, `MLPoisson_solve.cpp`;
+  - `docs/r1-8-amrex-hypre-guide.md` (new), `docs/poisson-hypre.md` (status note, section 9), `docs/README.md`;
+  - `PROGRESS.md`, `CHANGES.md`.
+- **What and why** (details: `docs/r1-8-amrex-hypre-guide.md`, Part B):
+  - **Rows built in place.**
+    - Before, every matrix row was built in a heap-allocated `Stencil`, then copied into the hand-over arrays.
+    - Every coarse/fine ghost stencil was copied out of its cache at each use.
+    - The coarse rows next to a finer level made nine more temporary `Stencil`s per face.
+    - Now each row is built directly in the arrays handed to hypre (`IJRowBuffer`). Entries are merged by the old rule, with a hash lookup once a row has more than 16 entries. Cached ghost stencils are used by reference.
+  - **The six faces of a cell** are one loop over a table, in the old order (W, S, F, E, N, B), with every arithmetic step as before.
+  - **The counting pass before `HYPRE_IJMatrixSetDiagOffdSizes` is gone:** each row is counted while it is built. Room for the entries is reserved from the previous solve plus an eighth.
+  - **Kept until the next regrid:** the coarse/fine masks of the solve, and the list of ghost cells `fillBoundaryFine` fills (with pointers to their cached weights).
+  - **After a regrid, the coarse/fine interpolation weights** test grid membership against the few boxes near each ghost cell (one `intersections` call), not with up to 14 `BoxArray::contains` calls. The weights are computed exactly as before.
+  - **`HypreIJ`'s `set_A_Val`/`set_A_Row`, `set_x_Val`, `set_b_Val`** still work; they fill the same buffer.
+  - **Hygiene in the touched functions:**
+    - the four input checks (`LinearSolver.hypre_inputs_check`) end with `amrex::Abort` instead of `exit(1)` (C16);
+    - the profiler regions `MLPoisson::getGhostStencil()` and `MLPoisson::computeCoarseWts()`, called once per coarse/fine ghost cell, are off by default (C17, `INCFSI_CELL_PROFILE`). Their time now shows in `MLPoisson::solve()_assemble`.
+    - New region: `MLPoisson::fbfCells()_build`, once per regrid.
+  - **`docs/r1-8-amrex-hypre-guide.md`** (your request): how to couple AMReX to hypre well, written for anyone doing it, with every claim about either library checked in its source (hypre 2.32.0, AMReX 24.11). Then what R1-8 changed, gained and how it was checked, and what you need to run.
+- **Effect on results:** none. hypre receives the same arrays, bit for bit, in every solve.
+- **Checked by Claude:**
+  - **Matrix checksums**, in scratch builds of the 0021 code and of 0022, of everything handed to hypre (rows, column counts, columns, values, x, b, diag and offd sizes), for every solve on every rank. All identical:
+    - `wall-small` (5 levels, 4 steps with a regrid) at np = 1 and 2;
+    - the 32³ drop at np = 1 and 2;
+    - `wall-small` (4 levels) at np = 2 with `poisson.index_cache = 0` and with `hypre.amg_reuse = 0`.
+  - **Output:** identical in all of these, with `hypre.diag_offd_sizes = 0` as well (checkpoints, `Data.dat`, modes files).
+  - **Time, local, np = 1, back-to-back pairs:**
+    - `wall-small`: our code around hypre 7.8 → 3.7 s, the Poisson step 37.9 → 33.6 s (−11 %), the run 57.4 → 53.0 s (−8 %);
+    - drop: the Poisson step 6.5 → 5.1 s (−22 %).
+  - **Peak memory, `wall-small` at np = 1:** 2,124 → 2,168 MB.
+    - Traced: it is freed heap memory kept by the C library, which depends on the order of allocations. R1-8 itself keeps about 6 MB more (masks, fill list).
+    - With `malloc_trim` after the hand-over both peak at 2,078–2,082 MB; proposed as a separate item, your call.
+  - **The patch series** applies with `git am` on a fresh clone, with no whitespace warnings from 0022.

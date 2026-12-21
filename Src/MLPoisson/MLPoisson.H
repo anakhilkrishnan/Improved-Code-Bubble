@@ -22,6 +22,7 @@ Date: Fri Jan 22 10:58:21 2021
 #include <InterceptData.H>
 #include <defs.H>
 #include <LinearSolver.H>
+#include <IJRowBuffer.H>
 
 #include <map>
 
@@ -93,7 +94,8 @@ private:
 	void addGhostContro
 	(
 		const amrex::IntVect &gcell,			/// the cut cell
-		Stencil &st,							/// st to which wts need to be added
+		IJRowBuffer &row,						/// the row to which the weights are added (R1-8)
+		amrex::Real &source,					/// the row's right-hand side
 		amrex::Array4<int const> const &cellid, /// the traverse index data
 		const amrex::Real &fact,				/// scale factor
 		const InterceptData &icpt,				/// intercept data @ cut cell (to get computed wts)
@@ -132,6 +134,13 @@ private:
 	 *  get the coefficients when on fine level and nbr is on corser level  
 	 * 
 	 */
+public:
+    //! R1-8: one c/f ghost cell filled by fillBoundaryFine (defined in MLPoisson.cpp)
+    struct FbfCell;
+private:
+    //! R1-8: the c/f ghost cells of fine level ilev that fillBoundaryFine fills, per local box; kept until the next regrid
+    const std::vector<std::vector<FbfCell>> &fbfCells(int ilev, const amrex::Box &domain);
+
     mycode::Stencil getGhostStencil
     (
         int flevel,

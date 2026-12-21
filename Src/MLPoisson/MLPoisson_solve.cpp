@@ -8,6 +8,7 @@
 #include <GlobalVariables.H>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <unordered_map>
 
@@ -30,6 +31,8 @@ namespace
         amrex::Vector<std::unique_ptr<amrex::iMultiFab>> crse, fine;   //! getTrIndex(lev, lev - 1), getTrIndex(lev, lev + 1)
         //! c/f ghost stencils (getGhostStencil) of this numbering, per [fine level][fine/coarse row][dir][side], by cell
         std::vector<std::unordered_map<std::uint64_t, Stencil>> gst;
+        //! R1-8: the coarse/fine masks of these grids (built at the first solve after the cache is rebuilt)
+        amrex::Vector<CFMask> cfmask;
         bool registered = false;
         long builds = 0, reuses = 0;
     };
@@ -40,12 +43,59 @@ namespace
         tr_cache.crse.clear();
         tr_cache.fine.clear();
         tr_cache.gst.clear();
+        tr_cache.cfmask.clear();
         tr_cache.tri.reset();
         tr_cache.grids.clear();
         tr_cache.grid_ids.clear();
         tr_cache.dmaps.clear();
         tr_cache.registered = false;
     }
+
+    //! R1-8: a scratch row of (column, value) entries and a right-hand side, with the arithmetic of mycode::Stencil
+    //! (add: add to the entry of the same column, else append; addRow = Stencil::operator+=; divide = operator/).
+    //! Used for the faces next to the finer level; its capacity is kept from row to row.
+    struct SparseRow
+    {
+        std::vector<int> cols;
+        std::vector<amrex::Real> vals;
+        amrex::Real source = 0.0;
+
+        void assign(const Stencil &st)
+        {
+            const auto &e = st.getColEntry();
+            cols.resize(e.size());
+            vals.resize(e.size());
+            for (std::size_t q = 0; q < e.size(); q++)
+            {
+                cols[q] = e[q].first;
+                vals[q] = e[q].second;
+            }
+            source = st.getSource();
+        }
+        void add(int col, amrex::Real v)
+        {
+            for (std::size_t q = 0; q < cols.size(); q++)
+            {
+                if (cols[q] == col)
+                {
+                    vals[q] += v;
+                    return;
+                }
+            }
+            cols.push_back(col);
+            vals.push_back(v);
+        }
+        void addRow(const SparseRow &r)
+        {
+            for (std::size_t q = 0; q < r.cols.size(); q++) add(r.cols[q], r.vals[q]);
+            source += r.source;
+        }
+        void divide(amrex::Real d)
+        {
+            for (auto &v : vals) v /= d;
+            source /= d;
+        }
+    };
 
     //! unique 64-bit key of a cell index (|i|, |j|, |k| < 2^20)
     inline std::uint64_t cellKey(const amrex::IntVect &iv)
@@ -58,7 +108,8 @@ namespace
 void MLPoisson::addGhostContro
 (
     const amrex::IntVect &gcell,            /// the cut cell
-    Stencil &st,                            /// st to which wts need to be added
+    IJRowBuffer &row,                       /// the row to which the weights are added
+    amrex::Real &source,                    /// the row's right-hand side
     amrex::Array4<int const> const &cellid, /// the traverse index data
     const amrex::Real &fact,                /// scale factor
     const InterceptData &icpt,              /// intercept data @ cut cell (to get computed wts)
@@ -73,7 +124,7 @@ void MLPoisson::addGhostContro
     //! set the rhs contro from interpolation wts corresponding to cut pts
     for (int i = 0; i < icpt.n_intercepts; i++)
     {
-        st.addToSource(-icpt.Interpolation_weights[i] * icpt.P[i] * fact);
+        source += -icpt.Interpolation_weights[i] * icpt.P[i] * fact;
     }
 
     int i = icpt.n_intercepts;
@@ -84,7 +135,7 @@ void MLPoisson::addGhostContro
         //! the coverage array gives the same answer as ba.contains for every cell (iv is within stencil_ + 1 of vbx)
         if (mask(iv) == 1 && (cover ? (*cover)(iv) != 0 : (vbx.contains(iv) || ba.contains(iv))))
         {
-            st.addToColEntry(cellid(iv), icpt.Interpolation_weights[i] * fact);
+            row.add(cellid(iv), icpt.Interpolation_weights[i] * fact);
             i++;
         }
     }
@@ -187,6 +238,7 @@ void MLPoisson::solve(amrex::Real Time)
             tr_cache.crse.resize(nlevels);
             tr_cache.fine.resize(nlevels);
             tr_cache.gst.assign(static_cast<size_t>(nlevels) * 12, {});
+            tr_cache.cfmask.clear();
             for (int lev = 0; lev < nlevels; lev++)
             {
                 if (lev > 0) tr_cache.crse[lev] = tr_cache.tri->getTrIndex(lev, lev - 1);
@@ -230,14 +282,22 @@ void MLPoisson::solve(amrex::Real Time)
     global_sys_size = tridx.getWorldSize();
     BL_PROFILE_VAR_STOP(bl_tridx);
 
-    //! c/f ghost stencil: from the cache of this numbering (same numbers as getGhostStencil computes again), else computed.
-    //! row_lev = level of the row being assembled (the fine level for a fine row, the coarse level for a coarse row)
+    //! c/f ghost stencil: from the cache of this numbering (same numbers as getGhostStencil computes again), else computed
+    //! into gst_scratch. row_lev = level of the row being assembled (the fine level for a fine row, the coarse level for a
+    //! coarse row). R1-8: returns a reference, not a copy; it stays valid until the next call, and every caller has used
+    //! it by then.
     const bool gst_cache = (tridx_p == tr_cache.tri.get());
+    mycode::Stencil gst_scratch;
     auto ghostStencil = [&](int row_lev, int flev, int clev, int dir, int side, const amrex::IntVect &gcell,
                             const amrex::BoxArray &fgrid, const amrex::Box &fdomain,
-                            amrex::Array4<int const> const &cell_id_f, amrex::Array4<int const> const &cell_id_c) -> mycode::Stencil
+                            amrex::Array4<int const> const &cell_id_f, amrex::Array4<int const> const &cell_id_c)
+        -> const mycode::Stencil &
     {
-        if (!gst_cache) return getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c);
+        if (!gst_cache)
+        {
+            gst_scratch = getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c);
+            return gst_scratch;
+        }
         const int ctx = (row_lev == flev) ? 0 : 1;
         auto &m = tr_cache.gst[((flev * 2 + ctx) * 3 + dir) * 2 + side];
         const std::uint64_t key = cellKey(gcell);
@@ -250,10 +310,27 @@ void MLPoisson::solve(amrex::Real Time)
     };
 
     BL_PROFILE_VAR("MLPoisson::solve()_cfmask", bl_cfmask);
-    amrex::Vector<CFMask> cfmask_(nlevels);
+    //! R1-8: the coarse/fine masks depend only on the grids and distribution maps. With the cached numbering they are
+    //! kept in the cache until the next regrid (the cache is emptied when the grids change), else built for this solve.
+    amrex::Vector<CFMask> cfmask_local;
+    amrex::Vector<CFMask> *cfmask_p = &cfmask_local;
+    if (gst_cache)
+    {
+        if (static_cast<int>(tr_cache.cfmask.size()) != nlevels)
+        {
+            tr_cache.cfmask = amrex::Vector<CFMask>(nlevels);   //! (CFMask can be neither copied nor moved)
+            for (int ilev = 0; ilev < nlevels; ilev++) tr_cache.cfmask[ilev].define(ilev, *geom_, *grid_, *dmap_);
+        }
+        cfmask_p = &tr_cache.cfmask;
+    }
+    else
+    {
+        cfmask_local = amrex::Vector<CFMask>(nlevels);
+        for (int ilev = 0; ilev < nlevels; ilev++) cfmask_local[ilev].define(ilev, *geom_, *grid_, *dmap_);
+    }
+    amrex::Vector<CFMask> &cfmask_ = *cfmask_p;
     for (int ilev = 0; ilev < nlevels; ilev++)
     {
-        cfmask_[ilev].define(ilev, *geom_, *grid_, *dmap_);
         sys_size_lev[ilev] = tridx.getLevSize(ilev);
     }
     BL_PROFILE_VAR_STOP(bl_cfmask);
@@ -279,6 +356,19 @@ void MLPoisson::solve(amrex::Real Time)
     }
 
     BL_PROFILE_VAR_STOP(bl_create);
+
+    //! R1-8: every row is built in place in the arrays that go to hypre (IJRowBuffer, docs/r1-8-amrex-hypre-guide.md)
+    IJRowBuffer *rb_p = solver ? solver->rowBuffer() : nullptr;
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rb_p != nullptr, "MLPoisson: the linear solver gives no row buffer (hypre only)");
+    IJRowBuffer &rb = *rb_p;
+
+    //! the six faces of a cell, in the order the rows have always been built: W, S, F (low side in x, y, z), then
+    //! E, N, B (high side). Face f has direction f % 3 and side f / 3; boundary_funcs[f] is its boundary value.
+    static const char *const invalid_bc[6] = {"AMG MLPoisson : invalid bc left", "AMG MLPoisson : invalid bc bottom",
+                                              "AMG Poisson : invalid bc front",  "AMG MLPoisson : invalid bc right",
+                                              "AMG MLPoisson : invalid bc top",  "AMG Poisson : invalid bc back"};
+    //! scratch rows for the faces covered by the finer level (capacity kept from row to row)
+    SparseRow flux, phi_g;
 
     int n_pinned = 0;   //! rows pinned on this rank (singular systems)
     BL_PROFILE_VAR("MLPoisson::solve()_assemble", bl_assemble);
@@ -310,6 +400,8 @@ void MLPoisson::solve(amrex::Real Time)
             F_coeff *= scale_fact;
             B_coeff *= scale_fact;
             amrex::Real P_coeff = -(E_coeff + W_coeff + N_coeff + S_coeff + F_coeff + B_coeff);
+            //! the coefficient of each face, in face order
+            const amrex::Real face_coeff[6] = {W_coeff, S_coeff, F_coeff, E_coeff, N_coeff, B_coeff};
 
             amrex::Array4<int const> mask;
             amrex::IArrayBox mask_fab;
@@ -395,14 +487,14 @@ void MLPoisson::solve(amrex::Real Time)
                     }
                 }
                 //! add the ghost contribution of cut cell gcell for every interface that has it
-                auto add_cut_cell = [&](Stencil &st, const amrex::IntVect &gcell, const amrex::Real &coeff)
+                auto add_cut_cell = [&](amrex::Real &source, const amrex::IntVect &gcell, const amrex::Real &coeff)
                 {
                     for (size_t s = 0; s < icpt_map.size(); s++)
                     {
                         auto itr = icpt_map[s].find(cellKey(gcell));
                         if (itr != icpt_map[s].end())
                         {
-                            addGhostContro(gcell, st, cellid, coeff, *itr->second, mask, ba_lev, bx, cover_p);
+                            addGhostContro(gcell, rb, source, cellid, coeff, *itr->second, mask, ba_lev, bx, cover_p);
                         }
                     }
                 };
@@ -412,598 +504,129 @@ void MLPoisson::solve(amrex::Real Time)
                 {
                     if (mask(i, j, k) == 1 && cfmask(i,j,k) != CFMask::covered)
                     {
-                        amrex::IntVect diag_iv(AMREX_D_DECL(i, j, k));
-                        amrex::IntVect bottom_iv(AMREX_D_DECL(i, j - 1, k));
-                        amrex::IntVect left_iv(AMREX_D_DECL(i - 1, j, k));
-                        amrex::IntVect right_iv(AMREX_D_DECL(i + 1, j, k));
-                        amrex::IntVect top_iv(AMREX_D_DECL(i, j + 1, k));
-                        amrex::IntVect front_iv(AMREX_D_DECL(i, j, k - 1));
-                        amrex::IntVect back_iv(AMREX_D_DECL(i, j, k + 1));
-                        
-                        int P = cellid(i, j, k);
-                        int W = cellid(i - 1, j, k);
-                        int S = cellid(i, j - 1, k);
-                        int F = cellid(i, j, k - 1);
-                        int E = cellid(i + 1, j, k);
-                        int N = cellid(i, j + 1, k);
-                        int B = cellid(i, j, k + 1);
+                        const amrex::IntVect diag_iv(AMREX_D_DECL(i, j, k));
+                        const int P = cellid(i, j, k);
 
-                        /// create Stencil object
-                        /// this is done to simplify setup Matrix row entries when we have cut cell with too many wts
-                        Stencil st;
-                        st.reserve(7);
-
-                        /// P_coeff
-                        st.push_back_colEntry(P, P_coeff);
+                        //! the row of cell P: its diagonal entry first, then one face after the other. Entries of the
+                        //! same column are added up (IJRowBuffer::add), in the order of the faces.
+                        rb.beginRow(P);
+                        rb.push(P, P_coeff);
 
                         /// scale rhs by h^2
-                        st.setSource(rhs(i, j, k) * scale_fact);
-                        st.setRowId(P);
+                        amrex::Real source = rhs(i, j, k) * scale_fact;
 
-                        //! W_coeff
+                        for (int f = 0; f < 6; f++)
                         {
-                            /// W outside domain
-                            if (i - 1 < domain.smallEnd(0))
+                            const int dir = f % 3;
+                            const bool hi_side = (f >= 3);
+                            const amrex::Real &coeff = face_coeff[f];
+                            amrex::IntVect nb(diag_iv);
+                            nb.shift(dir, hi_side ? 1 : -1);
+
+                            //! the neighbour is outside the domain: boundary condition
+                            if (hi_side ? (nb[dir] > domain.bigEnd(dir)) : (nb[dir] < domain.smallEnd(dir)))
                             {
-                                amrex::Real x = prob_lo[0];
-                                amrex::Real y = prob_lo[1] + dx[1] * (j + 0.5);
-                                amrex::Real z = prob_lo[2] + dx[2] * (k + 0.5);
-                                amrex::Real P_b = boundary_funcs[0](x, y, z, Time);
-                                if (lobc[0] == amrex::LinOpBCType::Neumann)
+                                //! the point on the boundary face
+                                amrex::Real xb[AMREX_SPACEDIM];
+                                for (int d = 0; d < AMREX_SPACEDIM; d++)
                                 {
-                                    /// P_w = P_p - dx * P_b
-                                    st.addToColEntry(P, W_coeff);
-                                    st.addToSource(P_b * dx[0] * W_coeff);
+                                    xb[d] = (d == dir) ? (hi_side ? prob_hi[d] : prob_lo[d])
+                                                       : prob_lo[d] + dx[d] * (diag_iv[d] + 0.5);
                                 }
-                                else if (lobc[0] == amrex::LinOpBCType::Dirichlet)
+                                amrex::Real P_b = boundary_funcs[f](xb[0], xb[1], xb[2], Time);
+                                const amrex::LinOpBCType bc = hi_side ? hibc[dir] : lobc[dir];
+                                if (bc == amrex::LinOpBCType::Neumann)
+                                {
+                                    /// low side: P_w = P_p - dx * P_b; high side: P_e = P_p + dx * P_b
+                                    rb.add(P, coeff);
+                                    if (hi_side) source += -P_b * dx[dir] * coeff;
+                                    else         source += P_b * dx[dir] * coeff;
+                                }
+                                else if (bc == amrex::LinOpBCType::Dirichlet)
                                 {
                                     /// P_w = 2*P_b - P_p
-                                    st.addToColEntry(P, -W_coeff);
-                                    st.addToSource(-2.0 * P_b * W_coeff);
+                                    rb.add(P, -coeff);
+                                    source += -2.0 * P_b * coeff;
                                 }
                                 else
                                 {
-                                    amrex::Abort("AMG MLPoisson : invalid bc left");
+                                    amrex::Abort(invalid_bc[f]);
                                 }
                             }
 
-                            //! W is out of this level grid
-                            //! as i-1 is not out of domain but left cell is outside grid
-                            //! => coarse mesh @ left ... lev/lev-1 bndry
-                            else if (!in_grid(left_iv))
+                            //! the neighbour is inside the domain but outside this level's grids:
+                            //! coarse/fine boundary with level ilev - 1. Its ghost value is a combination
+                            //! of coarse and fine cells (getGhostStencil); flux on the face = phi_p - phi_g
+                            else if (!in_grid(nb))
                             {
-                                int dir = 0, side = 0;
-                                mycode::Stencil gst = ghostStencil(ilev, ilev, ilev - 1, dir, side, left_iv,
-                                                                      (*grid_)[ilev], domain, cellid, cell_id_crse);
-
-                                //! flux on west face = phi_p - phi_g
-                                //! => 1/dx^2 * (phi_g)
-                                st += gst * W_coeff;
+                                const mycode::Stencil &gst = ghostStencil(ilev, ilev, ilev - 1, dir, hi_side ? 1 : 0, nb,
+                                                                          (*grid_)[ilev], domain, cellid, cell_id_crse);
+                                //! (row += gst * coeff)
+                                for (const auto &e : gst.getColEntry())
+                                {
+                                    rb.add(e.first, e.second * coeff);
+                                }
+                                source += gst.getSource() * coeff;
                             }
 
-                            //! W is covered by fine mesh
-                            //! lev/lev+1 bndry
-                            else if (cfmask(left_iv) == CFMask::covered )
+                            //! the neighbour is covered by the finer level: coarse/fine boundary with level ilev + 1.
+                            //! The flux on this face is the average of the fluxes on the 4 fine faces.
+                            else if (cfmask(nb) == CFMask::covered)
                             {
-                                int dir = 0, side = 1;
+                                const int side = hi_side ? 0 : 1;
                                 const amrex::Real *dxf = (*geom_)[ilev + 1].CellSize();
-                                //! get 4 ghost fine cells at coarse cell W face
+                                //! the 4 fine cells of this coarse cell next to the face; their neighbours across
+                                //! the face are fine cells inside nb
                                 amrex::Box fbox(diag_iv, diag_iv);
                                 fbox.refine(2);
-
                                 amrex::IntVect lo(fbox.smallEnd()), hi(fbox.bigEnd());
-                                hi.shift(dir, -1);
-                                amrex::Box ffbox(lo, hi); // box with 4 cells at coarse cell face
+                                if (hi_side) lo.shift(dir, 1);
+                                else         hi.shift(dir, -1);
+                                amrex::Box ffbox(lo, hi);
 
-                                //! iterate over these 4 cells to get fluxes
-                                amrex::Vector<mycode::Stencil> phi_g(4);
+                                //! phi_g[n] = ghost stencil of fine cell n minus its fine neighbour (flux = phi_g - phi_nb),
+                                //! summed as ((phi_g[0] + phi_g[1]) + phi_g[2]) + phi_g[3]
                                 int n = 0;
-                                for (amrex::BoxIterator bit(ffbox); bit.ok(); ++bit)
+                                for (amrex::BoxIterator bit(ffbox); bit.ok(); ++bit, ++n)
                                 {
                                     amrex::IntVect gcell = bit(); // fine ghost cell
-                                    phi_g[n] = ghostStencil(ilev, ilev + 1, ilev, dir, side, gcell,
-                                                               (*grid_)[ilev+1], (*geom_)[ilev + 1].Domain(), 
-                                                               cell_id_fine, cellid);
-
-                                    gcell.shift(dir, -1);                                   
-                                    phi_g[n].addToColEntry(cell_id_fine(gcell), -1.0);
-                                    n++;
+                                    const mycode::Stencil &g = ghostStencil(ilev, ilev + 1, ilev, dir, side, gcell,
+                                                                            (*grid_)[ilev + 1], (*geom_)[ilev + 1].Domain(),
+                                                                            cell_id_fine, cellid);
+                                    gcell.shift(dir, hi_side ? 1 : -1);
+                                    SparseRow &pg = (n == 0) ? flux : phi_g;
+                                    pg.assign(g);
+                                    pg.add(cell_id_fine(gcell), -1.0);
+                                    if (n > 0) flux.addRow(phi_g);
                                 }
 
-                                //! get avg flux at west face
-                                mycode::Stencil Flux = (phi_g[0] + phi_g[1] + phi_g[2] + phi_g[3]) / (4.0 * dxf[0]);
+                                //! average flux on the face
+                                flux.divide(4.0 * dxf[dir]);
 
-                                //! as coeff corresponding to col P contains -2*W_coeff
-                                //! remove W_coeff as W cell is not present
-                                st.addToColEntry(P, W_coeff);
+                                //! the P entry holds -2 coeff for this direction: remove one coeff, as the
+                                //! neighbour cell itself is not used
+                                rb.add(P, coeff);
 
-                                //! add flux contro of W
-                                st += Flux * (-scale_fact / dx[0]);
+                                //! add the flux (here the -ve sign is due to the fine face flux)
+                                const amrex::Real fm = -scale_fact / dx[dir];
+                                for (std::size_t q = 0; q < flux.cols.size(); q++)
+                                {
+                                    rb.add(flux.cols[q], flux.vals[q] * fm);
+                                }
+                                source += flux.source * fm;
                             }
 
-                            //! W is cutcell
-                            else if (mask(i - 1, j, k) == 2)
+                            //! the neighbour is a cut cell: the intercept data is specific to each interface,
+                            //! add the contribution from each interface that has this cut cell
+                            else if (mask(nb) == 2)
                             {
-                                //! the intercept data is specific to each interface:
-                                //! add the contribution from each interface that has this cut cell
-                                add_cut_cell(st, left_iv, W_coeff);
+                                add_cut_cell(source, nb, coeff);
                             }
 
-                            /// W is regular cell
+                            //! the neighbour is a regular cell
                             else
                             {
-                                st.addToColEntry(W, W_coeff);
-                            }
-                        }
-
-                        //! S coeff
-                        {
-                            /// S out
-                            if (j - 1 < domain.smallEnd(1))
-                            {
-                                amrex::Real x = prob_lo[0] + dx[0] * (i + 0.5);
-                                amrex::Real y = prob_lo[1];
-                                amrex::Real z = prob_lo[2] + dx[2] * (k + 0.5);
-                                amrex::Real P_b = boundary_funcs[1](x, y, z, Time);
-                                if (lobc[1] == amrex::LinOpBCType::Neumann)
-                                {
-                                    /// P_s = P_p - P_b * dy
-                                    st.addToColEntry(P, S_coeff);
-                                    st.addToSource(P_b * dx[1] * S_coeff);
-                                }
-                                else if (lobc[1] == amrex::LinOpBCType::Dirichlet)
-                                {
-                                    /// P_s = 2.0*P_b - P_p
-                                    st.addToColEntry(P, -S_coeff);
-                                    st.addToSource(-2.0 * P_b * S_coeff);
-                                }
-                                else
-                                {
-                                    amrex::Abort("AMG MLPoisson : invalid bc bottom");
-                                }
-                            }
-
-                            //! S is out of this level grid
-                            //! as j-1 is not out of domain but bottom cell is outside grid
-                            //! => coarse mesh @ bottom ... lev/lev-1 bndry
-                            else if (!in_grid(bottom_iv))
-                            {
-                                int dir = 1, side = 0;
-                                mycode::Stencil gst = ghostStencil(ilev, ilev, ilev - 1, dir, side, bottom_iv,
-                                                                  (*grid_)[ilev], domain, cellid, cell_id_crse);
-
-                                st += gst * S_coeff;
-                            }
-
-                            //! S is covered by fine mesh
-                            //! lev/lev+1 bndry
-                            else if (cfmask(bottom_iv) == CFMask::covered)
-                            {
-                                int dir = 1, side = 1;
-                                const amrex::Real *dxf = (*geom_)[ilev + 1].CellSize();
-                                //! get 4 ghost fine cells at coarse cell W face
-                                amrex::Box fbox(diag_iv, diag_iv);
-                                fbox.refine(2);
-
-                                amrex::IntVect lo(fbox.smallEnd()), hi(fbox.bigEnd());
-                                hi.shift(dir, -1);
-                                amrex::Box ffbox(lo, hi); // box with 4 cells at coarse cell face
-
-                                //! iterate over these 4 cells to get fluxes
-                                amrex::Vector<mycode::Stencil> phi_g(4);
-                                int n = 0;
-                                for (amrex::BoxIterator bit(ffbox); bit.ok(); ++bit)
-                                {
-                                    amrex::IntVect gcell = bit(); // fine ghost cell
-                                    phi_g[n] = ghostStencil(ilev, ilev + 1, ilev, dir, side, gcell,
-                                                               (*grid_)[ilev+1], (*geom_)[ilev + 1].Domain(), 
-                                                               cell_id_fine, cellid);
-
-                                    //! flux = phi_g - phi_p
-                                    //! so subtract controution correspondng to nbr fine cell
-                                    gcell.shift(dir, -1);                                   
-                                    phi_g[n].addToColEntry(cell_id_fine(gcell), -1.0);
-                                    n++;
-                                }
-
-                                //! get avg flux at west face
-                                mycode::Stencil Flux = (phi_g[0] + phi_g[1] + phi_g[2] + phi_g[3]) / (4.0 * dxf[1]);
-
-                                //! as coeff corresponding to col P contains -2*S_coeff
-                                //! remove S_coeff as S cell is not present
-                                st.addToColEntry(P, S_coeff);
-
-                                //! add flux contro of S
-                                st += Flux * (-scale_fact / dx[1]);
-                            }
-
-                            //! S is cut cell
-                            else if (mask(i, j - 1, k) == 2)
-                            {
-                                /// find the interceptData corresponding to S
-                                add_cut_cell(st, bottom_iv, S_coeff);
-                            }
-
-                            //! S is regular cell
-                            else
-                            {
-                                st.addToColEntry(S, S_coeff);
-                            }
-                        }
-
-                        //! F coeff
-                        {
-                            /// F out
-                            if (k - 1 < domain.smallEnd(2))
-                            {
-                                amrex::Real x = prob_lo[0] + dx[0] * (i + 0.5);
-                                amrex::Real y = prob_lo[1] + dx[1] * (j + 0.5);
-                                amrex::Real z = prob_lo[2];
-                                amrex::Real P_b = boundary_funcs[2](x, y, z, Time);
-                                if (lobc[2] == amrex::LinOpBCType::Neumann)
-                                {
-                                    /// P_s = P_p - P_b * dy
-                                    st.addToColEntry(P, F_coeff);
-                                    st.addToSource(P_b * dx[2] * F_coeff);
-                                }
-                                else if (lobc[2] == amrex::LinOpBCType::Dirichlet)
-                                {
-                                    /// P_s = 2.0*P_b - P_p
-                                    st.addToColEntry(P, -F_coeff);
-                                    st.addToSource(-2.0 * P_b * F_coeff);
-                                }
-                                else
-                                {
-                                    amrex::Abort("AMG Poisson : invalid bc front");
-                                }
-                            }
-
-                            //! F is out of this level grid
-                            //! as k-1 is not out of domain but front cell is outside grid
-                            //! => coarse mesh @ front ... lev/lev-1 bndry
-                            else if (!in_grid(front_iv))
-                            {
-                                int dir = 2, side = 0;
-                                mycode::Stencil gst = ghostStencil(ilev, ilev, ilev - 1, dir, side, front_iv,
-                                                                      (*grid_)[ilev], domain, cellid, cell_id_crse);
-
-                                st += gst * F_coeff;
-                            }
-                        
-                            //! F is covered by fine mesh
-                            //! lev/lev+1 bndry
-                            else if (cfmask(front_iv) == CFMask::covered)
-                            {
-                                int dir = 2, side = 1;
-                                const amrex::Real *dxf = (*geom_)[ilev + 1].CellSize();
-                                //! get 4 ghost fine cells at coarse cell W face
-                                amrex::Box fbox(diag_iv, diag_iv);
-                                fbox.refine(2);
-
-                                amrex::IntVect lo(fbox.smallEnd()), hi(fbox.bigEnd());
-                                hi.shift(dir, -1);
-                                amrex::Box ffbox(lo, hi); // box with 4 cells at coarse cell face
-
-                                //! iterate over these 4 cells to get fluxes
-                                amrex::Vector<mycode::Stencil> phi_g(4);
-                                int n = 0;
-                                for (amrex::BoxIterator bit(ffbox); bit.ok(); ++bit)
-                                {
-                                    amrex::IntVect gcell = bit(); // fine ghost cell
-                                    phi_g[n] = ghostStencil(ilev, ilev + 1, ilev, dir, side, gcell,
-                                                            (*grid_)[ilev+1], (*geom_)[ilev + 1].Domain(), 
-                                                            cell_id_fine, cellid);
-
-                                    //! flux = phi_g - phi_p
-                                    //! so subtract controution correspondng to nbr fine cell
-                                    gcell.shift(dir, -1);                                   
-                                    phi_g[n].addToColEntry(cell_id_fine(gcell), -1.0);
-                                    n++;
-                                }
-
-                                //! get avg flux at west face
-                                mycode::Stencil Flux = (phi_g[0] + phi_g[1] + phi_g[2] + phi_g[3]) / (4.0 * dxf[2]);
-
-                                //! as coeff corresponding to col P contains -2*F_coeff
-                                //! remove F_coeff as F cell is not present
-                                st.addToColEntry(P, F_coeff);
-
-                                //! add flux contro of S
-                                st += Flux * (-scale_fact / dx[2]);
-                            }
-
-                            //! F is cutcell
-                            else if (mask(i, j, k - 1) == 2)
-                            {
-                                add_cut_cell(st, front_iv, F_coeff);
-                            }
-
-                            //! F is regular cell
-                            else
-                            {
-                                st.addToColEntry(F, F_coeff);
-                            }
-                        }
-
-                        //! E coeff
-                        {
-                            // E outside domain
-                            if (i + 1 > domain.bigEnd(0))
-                            {
-                                amrex::Real x = prob_hi[0];
-                                amrex::Real y = prob_lo[1] + dx[1] * (j + 0.5);
-                                amrex::Real z = prob_lo[2] + dx[2] * (k + 0.5);
-                                amrex::Real P_b = boundary_funcs[3](x, y, z, Time);
-                                if (hibc[0] == amrex::LinOpBCType::Neumann)
-                                {
-                                    /// P_E = P_b * dx + P_p
-                                    st.addToColEntry(P, E_coeff);
-                                    st.addToSource(-P_b * dx[0] * E_coeff);
-                                }
-                                else if (hibc[0] == amrex::LinOpBCType::Dirichlet)
-                                {
-                                    /// P_E = 2.0*P_b - P_p
-                                    st.addToColEntry(P, -E_coeff);
-                                    st.addToSource(-2.0 * P_b * E_coeff);
-                                }
-                                else
-                                {
-                                    amrex::Abort("AMG MLPoisson : invalid bc right");
-                                }
-                            }
-                            
-                            //! E is out of this level grid
-                            //! as i+1 is not out of domain but right cell is outside grid
-                            //! => coarse mesh @ right ... lev/lev-1 bndry
-                            else if (!in_grid(right_iv))
-                            {
-                                int dir = 0, side = 1;
-                                mycode::Stencil gst = ghostStencil(ilev, ilev, ilev - 1, dir, side, right_iv,
-                                                                      (*grid_)[ilev], domain, cellid, cell_id_crse);
-
-                                st += gst * E_coeff;
-                            }
-
-                            //! E is covered by fine mesh
-                            //! lev/lev+1 bndry
-                            else if (cfmask(right_iv) == CFMask::covered)
-                            {
-                                int dir = 0, side = 0;
-                                const amrex::Real *dxf = (*geom_)[ilev + 1].CellSize();
-                                //! get 4 ghost fine cells at coarse cell W face
-                                amrex::Box fbox(diag_iv, diag_iv);
-                                fbox.refine(2);
-
-                                amrex::IntVect lo(fbox.smallEnd()), hi(fbox.bigEnd());
-                                lo.shift(dir, 1);
-                                amrex::Box ffbox(lo, hi); // box with 4 cells at coarse cell face
-                            
-                                //! iterate over these 4 cells to get fluxes
-                                amrex::Vector<mycode::Stencil> phi_g(4);
-                                int n = 0;
-                                for (amrex::BoxIterator bit(ffbox); bit.ok(); ++bit)
-                                {
-                                    amrex::IntVect gcell = bit(); // fine ghost cell
-
-                                    phi_g[n] = ghostStencil(ilev, ilev + 1, ilev, dir, side, gcell,
-                                                               (*grid_)[ilev+1], (*geom_)[ilev + 1].Domain(), 
-                                                               cell_id_fine, cellid);
-
-                                    gcell.shift(dir, 1);
-                                    phi_g[n].addToColEntry(cell_id_fine(gcell), -1.0);
-                                    n++;
-                                }
-
-                                //! get avg flux at west face
-                                mycode::Stencil Flux = (phi_g[0] + phi_g[1] + phi_g[2] + phi_g[3]) / (4.0 * dxf[0]);
-                                
-                                //! as coeff corresponding to col P contains -2*E_coeff
-                                //! remove E_coeff as E cell is not present
-                                st.addToColEntry(P, E_coeff);
-
-                                //! add flux contro of E
-                                //! here -ve sign is due to fine face flux 
-                                st += Flux * (-scale_fact / dx[0]);
-                            }
-
-                            //! E is cut cell
-                            else if (mask(i + 1, j, k) == 2)
-                            {
-                                /// find the interceptData corresponding to E
-                                add_cut_cell(st, right_iv, E_coeff);
-                            }
-
-                            /// E is regular cell
-                            else
-                            {
-                                st.addToColEntry(E, E_coeff);
-                            }
-                        }
-
-                        /// N coeff
-                        {
-                            // N out
-                            if (j + 1 > domain.bigEnd(1))
-                            {
-                                amrex::Real x = prob_lo[0] + dx[0] * (i + 0.5);
-                                amrex::Real y = prob_hi[1];
-                                amrex::Real z = prob_lo[2] + dx[2] * (k + 0.5);
-                                amrex::Real P_b = boundary_funcs[4](x, y, z, Time);
-                                if (hibc[1] == amrex::LinOpBCType::Neumann)
-                                {
-                                    /// P_n = P_b * dy + P_p
-                                    st.addToColEntry(P, N_coeff);
-                                    st.addToSource(-P_b * dx[1] * N_coeff);
-                                }
-                                else if (hibc[1] == amrex::LinOpBCType::Dirichlet)
-                                {
-                                    /// P_n = 2.0 * P_b - P_p
-                                    st.addToColEntry(P, -N_coeff);
-                                    st.addToSource(-2.0 * P_b * N_coeff);
-                                }
-                                else
-                                {
-                                    amrex::Abort("AMG MLPoisson : invalid bc top");
-                                }
-                            }
-
-                            //! N is out of this level grid
-                            //! as j+1 is not out of domain but top cell is outside grid
-                            //! => coarse mesh @ top ... lev/lev-1 bndry
-                            else if (!in_grid(top_iv))
-                            {
-                                int dir = 1, side = 1;
-                                mycode::Stencil gst = ghostStencil(ilev, ilev, ilev - 1, dir, side, top_iv,
-                                                                  (*grid_)[ilev], domain, cellid, cell_id_crse);
-
-                                st += gst * N_coeff;  
-                            }
-
-                            //! N is covered by fine mesh
-                            //! lev/lev+1 bndry
-                            else if (cfmask(top_iv) == CFMask::covered)
-                            {
-                                int dir = 1, side = 0;
-                                const amrex::Real *dxf = (*geom_)[ilev + 1].CellSize();
-                                //! get 4 ghost fine cells at coarse cell W face
-                                amrex::Box fbox(diag_iv, diag_iv);
-                                fbox.refine(2);
-
-                                amrex::IntVect lo(fbox.smallEnd()), hi(fbox.bigEnd());
-                                lo.shift(dir, 1);
-                                amrex::Box ffbox(lo, hi); // box with 4 cells at coarse cell face
-                            
-                                //! iterate over these 4 cells to get fluxes
-                                amrex::Vector<mycode::Stencil> phi_g(4);
-                                int n = 0;
-                                for (amrex::BoxIterator bit(ffbox); bit.ok(); ++bit)
-                                {
-                                    amrex::IntVect gcell = bit(); // fine ghost cell
-
-                                    phi_g[n] = ghostStencil(ilev, ilev + 1, ilev, dir, side, gcell,
-                                                               (*grid_)[ilev+1], (*geom_)[ilev + 1].Domain(), 
-                                                               cell_id_fine, cellid);
-
-                                    gcell.shift(dir, 1);
-                                    phi_g[n].addToColEntry(cell_id_fine(gcell), -1.0);
-                                    n++;
-                                }
-
-                                //! get avg flux at west face
-                                mycode::Stencil Flux = (phi_g[0] + phi_g[1] + phi_g[2] + phi_g[3]) / (4.0 * dxf[1]);
-                                
-                                //! as coeff corresponding to col P contains -2*N_coeff
-                                //! remove N_coeff as N cell is not present
-                                st.addToColEntry(P, N_coeff);
-
-                                //! add flux contro of N
-                                st += Flux * (-scale_fact / dx[1]);
-                            }
-
-                            //! N is cut cell
-                            else if (mask(i, j + 1, k) == 2)
-                            {
-                                /// find the interceptData corresponding to N
-                                add_cut_cell(st, top_iv, N_coeff);
-                            }
-
-                            /// N is regular cell
-                            else
-                            {
-                                st.addToColEntry(N, N_coeff);
-                            }
-                        }
-
-                        /// B_coeff
-                        {
-                            // B out
-                            if (k + 1 > domain.bigEnd(2))
-                            {
-                                amrex::Real x = prob_lo[0] + dx[0] * (i + 0.5);
-                                amrex::Real y = prob_lo[1] + dx[1] * (j + 0.5);
-                                amrex::Real z = prob_hi[2];
-                                amrex::Real P_b = boundary_funcs[5](x, y, z, Time);
-                                if (hibc[2] == amrex::LinOpBCType::Neumann)
-                                {
-                                    /// P_B = P_b * dz + P_p
-                                    st.addToColEntry(P, B_coeff);
-                                    st.addToSource(-P_b * dx[2] * B_coeff);
-                                }
-                                else if (hibc[2] == amrex::LinOpBCType::Dirichlet)
-                                {
-                                    /// P_B = 2.0 * P_b - P_p
-                                    st.addToColEntry(P, -B_coeff);
-                                    st.addToSource(-2.0 * P_b * B_coeff);
-                                }
-                                else
-                                {
-                                    amrex::Abort("AMG Poisson : invalid bc back");
-                                }
-                            }
-
-                            //! B is out of this level grid
-                            //! as k+1 is not out of domain but back cell is outside grid
-                            //! => coarse mesh @ back ... lev/lev-1 bndry
-                            else if (!in_grid(back_iv))
-                            {
-                                int dir = 2, side = 1;
-                                mycode::Stencil gst = ghostStencil(ilev, ilev, ilev - 1, dir, side, back_iv,
-                                                                      (*grid_)[ilev], domain, cellid, cell_id_crse);
-
-                                st += gst * B_coeff;
-                            }
-
-                            //! B is covered by fine mesh
-                            //! lev/lev+1 bndry
-                            else if (cfmask(back_iv) == CFMask::covered)
-                            {
-                                int dir = 2, side = 0;
-                                const amrex::Real *dxf = (*geom_)[ilev + 1].CellSize();
-                                //! get 4 ghost fine cells at coarse cell W face
-                                amrex::Box fbox(diag_iv, diag_iv);
-                                fbox.refine(2);
-
-                                amrex::IntVect lo(fbox.smallEnd()), hi(fbox.bigEnd());
-                                lo.shift(dir, 1);
-                                amrex::Box ffbox(lo, hi); // box with 4 cells at coarse cell face
-                                
-                                //! iterate over these 4 cells to get fluxes
-                                amrex::Vector<mycode::Stencil> phi_g(4);
-                                int n = 0;
-                                for (amrex::BoxIterator bit(ffbox); bit.ok(); ++bit)
-                                {
-                                    amrex::IntVect gcell = bit(); // fine ghost cell
-
-                                    phi_g[n] = ghostStencil(ilev, ilev + 1, ilev, dir, side, gcell,
-                                                            (*grid_)[ilev+1], (*geom_)[ilev + 1].Domain(), 
-                                                            cell_id_fine, cellid);
-
-                                    gcell.shift(dir, 1);
-                                    phi_g[n].addToColEntry(cell_id_fine(gcell), -1.0);
-                                    n++;
-                                }
-
-                                //! get avg flux at west face
-                                mycode::Stencil Flux = (phi_g[0] + phi_g[1] + phi_g[2] + phi_g[3]) / (4.0 * dxf[2]);
-
-                                //! as coeff corresponding to col P contains -2*B_coeff
-                                //! remove B_coeff as B cell is not present
-                                st.addToColEntry(P, B_coeff);
-
-                                //! add flux contro of N
-                                st += Flux * (-scale_fact / dx[2]);
-                            }
-
-                            //! B is cutcell
-                            else if (mask(i, j, k + 1) == 2)
-                            {
-                                add_cut_cell(st, back_iv, B_coeff);
-                            }
-                            
-                            /// N is regular cell
-                            else
-                            {
-                                st.addToColEntry(B, B_coeff);
+                                rb.add(cellid(nb), coeff);
                             }
                         }
 
@@ -1012,52 +635,42 @@ void MLPoisson::solve(amrex::Real Time)
                                                   : (P == 0);
                         if (singular_ && pin_here)
                         {
+                            //! pinned row: identity, x = its current value, b = 0
                             n_pinned++;
-                            int row = cellid(i, j, k);
-                            amrex::Real b_val = 0.0;
-                            amrex::Real x_val = phi(i, j, k);
-
-                            int cols[] = {P};
-                            double values[] = {1.0};
-                            int nnz = 1;
-
-                            solver->set_A_Val(&nnz, &row, cols, values);
-                            solver->set_x_Val(&row, &x_val);
-                            solver->set_b_Val(&row, &b_val);
+                            rb.clearRow();
+                            rb.push(P, 1.0);
+                            rb.endRow(phi(i, j, k), 0.0);
                         }
                         else
                         {
-                            int row = cellid(i, j, k);
-                            amrex::Real b_val = st.getSource();
-                            amrex::Real x_val = phi(i, j, k);
-
-                            const auto &entries = st.getColEntry();
+                            const amrex::Real b_val = source;
+                            const amrex::Real x_val = phi(i, j, k);
 
                             //! check inputs for valid values
                             if (hypre_inputs_check)
                             {
-                                for (auto &&e : entries)
+                                const std::size_t nent = rb.rowSize();
+                                for (std::size_t q = 0; q < nent; q++)
                                 {
-                                    const amrex::Real v = e.second;
+                                    const amrex::Real v = rb.rowVals()[q];
                                     if (std::isnan(v) || std::isinf(v))
                                     {
                                         ERROR_LOG << "MLPoisson::solve:\ninf/nan in A"
                                                   << "\tlev:" << ilev << "\t"
                                                   << "\tcell:" << diag_iv << "\n";
-                                        exit(1);
+                                        amrex::Abort("MLPoisson::solve: inf/nan in A (details in ErrorLog)");
                                     }
                                 }
 
-                                for (auto &&e : entries)
+                                for (std::size_t q = 0; q < nent; q++)
                                 {
                                     //! (col indices are ints: they cannot be inf/nan)
-                                    const int c = e.first;
-                                    if (c < 0)
+                                    if (rb.rowCols()[q] < 0)
                                     {
                                         ERROR_LOG << "MLPoisson::solve:\n-ve col index"
                                                   << "\tlev:" << ilev << "\t"
                                                   << "\tcell:" << diag_iv << "\n";
-                                        exit(1);
+                                        amrex::Abort("MLPoisson::solve: negative column index (details in ErrorLog)");
                                     }
                                 }
 
@@ -1066,7 +679,7 @@ void MLPoisson::solve(amrex::Real Time)
                                     ERROR_LOG << "MLPoisson::solve:\ninf/nan in b"
                                               << "\tlev:" << ilev << "\t"
                                               << "\tcell:" << diag_iv << "\n";
-                                    exit(1);
+                                    amrex::Abort("MLPoisson::solve: inf/nan in b (details in ErrorLog)");
                                 }
 
                                 if (std::isnan(x_val) || std::isinf(x_val))
@@ -1074,26 +687,20 @@ void MLPoisson::solve(amrex::Real Time)
                                     ERROR_LOG << "MLPoisson::solve:\ninf/nan in x"
                                               << "\tlev:" << ilev << "\t"
                                               << "\tcell:" << diag_iv << "\n";
-                                    exit(1);
+                                    amrex::Abort("MLPoisson::solve: inf/nan in x (details in ErrorLog)");
                                 }
                             }
 
-                            solver->set_A_Row(row, entries);
-                            solver->set_x_Val(&row, &x_val);
-                            solver->set_b_Val(&row, &b_val);
+                            rb.endRow(x_val, b_val);
                         }
                     }
                     else if (number_all && cfmask(i, j, k) != CFMask::covered)
                     {
-                        //! non-fluid cell (inside the interface / cut cell): decoupled identity row
-                        int row = cellid(i, j, k);
-                        amrex::Real zero = 0.0;
-                        int cols[] = {row};
-                        double values[] = {1.0};
-                        int nnz = 1;
-                        solver->set_A_Val(&nnz, &row, cols, values);
-                        solver->set_x_Val(&row, &zero);
-                        solver->set_b_Val(&row, &zero);
+                        //! non-fluid cell (inside the interface / cut cell): decoupled identity row, x = 0, b = 0
+                        const int row = cellid(i, j, k);
+                        rb.beginRow(row);
+                        rb.push(row, 1.0);
+                        rb.endRow(0.0, 0.0);
                     }
                 });
             }
