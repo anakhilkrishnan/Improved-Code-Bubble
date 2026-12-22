@@ -632,3 +632,15 @@ Each entry gives:
   - **OpenMP, 2 threads per rank:** drop np = 1 and 2, wall np = 1, on 24.11 and on 26.04: identical.
   - **Without OpenMP:** both solvers build on both versions; drop np = 1 (24.11) and wall np = 2 (26.04) identical.
   - **The scripts:** `shellcheck` clean; the threaded path, the stops and the choice of references tested with a stand-in solver linked with and without OpenMP.
+
+## 0032: Notes: what the other libraries need for OpenMP and GPU (2026-12-22)
+
+- **Commit:** "Notes: what the other libraries need for OpenMP and GPU", on `main`
+- **Item:** Round 3, the OpenMP build (your question, 2026-12-22: do the other libraries need OpenMP versions?)
+- **Files:** `docs/r3-openmp.md` (status, sections 1, 3 and 5 point to the new section 8); `PROGRESS.md` (step 5); `CHANGES.md`.
+- **What and why:**
+  - **Only AMReX and hypre need builds of their own.** Eigen, Boost.Math and Algoim are header-only: they run on threads when the solver's loop around them does, and need only be safe to call from several threads. Eigen 3.3 and later is; Boost.Math's spherical harmonics keep no shared state; the Algoim reinitialisation keeps only constant tables and is not called in your runs (`LS_Reinit.use_FMM = false`). MPI needs no rebuild: only the main thread calls it, outside threaded loops.
+  - **hypre's threads change results with the thread count:** smoother 6 splits each rank's rows into one block per thread, with Jacobi between blocks (`parcsr_ls/par_relax.c`), and GMRES's inner products are summed by thread (`seq_mv/vector.c`). So steps 2–3 keep your current hypre, without OpenMP, and its threaded build is measured with step 4; taking it would be a change discussed beforehand.
+  - **For the GPU:** Eigen's dynamic-size matrices cannot run in GPU kernels (the fits need fixed-size matrices or our own small solves, R3-14); Boost.Math runs only when a level is made and in the modal analysis, so it can stay on the CPU; your AMG settings are all on hypre's list of GPU options.
+- **Effect on results:** none (no solver code touched).
+- **Checked by Claude:** in the sources: hypre 2.32.0 (`par_relax.c`, `vector.c`, `par_amg.c` for the default smoothing order, the manual's GPU options), Algoim (`hocp.hpp` and what it includes), AMReX 24.11 and 26.04 (`AMReX_ParallelDescriptor.cpp`: `MPI_Init` unless built for `MPI_THREAD_MULTIPLE`), and the solver's inputs (`hypre.bamg_*`, `LS_Reinit.use_FMM`) and calls.

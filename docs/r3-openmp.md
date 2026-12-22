@@ -1,6 +1,6 @@
 # Round 3, part 1: the OpenMP build
 
-Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done here (0031, section 7) and waits for your run; the rule of section 4 is decided.
+Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done here (0031, section 7) and waits for your run; the rule of section 4 is decided. What the other libraries need: section 8 (0032).
 
 ## 1. What OpenMP will change, and what it will not
 
@@ -24,7 +24,7 @@ Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top p
 
 **A gain you get for free:** at np = 96, 20–22 % of the run is waiting for the few ranks that hold the interface. Threads give those ranks more cores for exactly that work.
 
-**hypre is the open question.** It takes 30–48 % of the Bubble-wall runs. The cluster's hypre has no OpenMP, so in a threaded build it would run on one thread per rank: with fewer ranks it would get slower. hypre can be built with OpenMP, but its threaded AMG often scales less well than its MPI version. This is measured in step 5 before a final mix of ranks and threads is chosen.
+**hypre is the open question.** It takes 30–48 % of the Bubble-wall runs. The cluster's hypre has no OpenMP, so in a threaded build it would run on one thread per rank: with fewer ranks it would get slower. hypre can be built with OpenMP, but its threaded AMG often scales less well than its MPI version, and its threads change results with the thread count (section 8). This is measured in step 5 before a final mix of ranks and threads is chosen. The other libraries need no OpenMP build of their own (section 8).
 
 ## 2. Where the code stands (current `main`)
 
@@ -54,7 +54,7 @@ The level-set code (R1-9) is already in the threaded form, apart from the tiling
    - fills, boundary conditions, masks, and whatever the profiles show next.
 3. **The rest of the per-step work,** until the share left on one thread is small.
 4. **The mix of ranks and threads, and larger boxes:** for example 48 × 1, 8 × 6, 4 × 12 and 2 × 24 per node, with `max_grid_size` 32 and 64. Memory and halo traffic are measured here.
-5. **hypre with OpenMP,** against hypre on one thread per rank.
+5. **hypre with OpenMP,** against hypre on one thread per rank, measured together with step 4 (section 8). Until then the solver links the hypre you have, without OpenMP.
 
 The GPU build follows. The kernels of steps 2–3 are the GPU kernels; the fits go through the pattern dictionary and batched solves (rule P2), and hypre gets its CUDA build (R3-15).
 
@@ -85,7 +85,7 @@ grep -c fopenmp build3d-memprof-omp/lib/pkgconfig/amrex.pc          # expect 1 o
 
 - **If the first `grep` shows other settings,** send me its output before building.
 - **The objects of the OpenMP build go to their own folder** (`tmp_build_dir/o/...OMP...`), so `build3d-memprof` is not touched.
-- **hypre stays as it is for now:** without OpenMP, called by one thread per rank. Its OpenMP build is step 5.
+- **hypre stays as it is for now:** without OpenMP, called by one thread per rank. Its OpenMP build is step 5 (section 8).
 - **On the cluster** the same, from the AMReX 24.11 source folder, with `build3d-tp-mem` → `build3d-tp-mem-omp`. Not needed before the cluster runs.
 
 To build the solver against it, point the `AMREX` line of your `build-local.sh` at `build3d-memprof-omp`. Until step 1 is confirmed, keep a copy of the old line to switch back.
@@ -112,3 +112,30 @@ To build the solver against it, point the `AMREX` line of your `build-local.sh` 
 
 - **What runs on threads so far:** AMReX's own copies, fills and interpolations, which are threaded inside the library, and the 5 regions above. The solver's own loops come in step 2. This 2-core machine cannot say what that gains: the same 1-thread drop run took 33 s once and 40 s another time. Your Threadripper runs will show it.
 - **The test tools take a thread count** (section 6), and a threaded run is compared with the 1-thread run of the same patch.
+
+## 8. The other libraries: what each needs (2026-12-22)
+
+Only AMReX and hypre are compiled libraries that the solver links. The others are header-only: their code is compiled into the solver's own files, so it runs on threads exactly when the solver's loop around it does. What they need is to be safe when several threads call them at once.
+
+| library | what the solver uses it for | OpenMP build | GPU build |
+|---|---|---|---|
+| AMReX | everything | its own install, `USE_OMP = TRUE` (section 5) | its own install, `USE_CUDA = TRUE` |
+| hypre | the Poisson solve: 30–48 % of the wall runs | its own install, `--with-openmp`; changes results with the thread count (below) | its own install, `--with-cuda` (R3-15) |
+| Eigen | the least-squares fits | nothing to build. Its own threading is off (0031); the solver's threads each call it on their own matrices, which Eigen 3.3 and later allow with no set-up | its dynamic-size matrices (`MatrixXd`, `VectorXd`, `HouseholderQR`) allocate memory and cannot run inside a GPU kernel: fixed-size matrices or our own small solves (R3-14) |
+| Boost.Math | spherical harmonics: the initial shape when a level is made, and the modal analysis | nothing to build; plain functions that keep no shared state | stays on the CPU: neither runs every step |
+| Algoim | the level-set reinitialisation only with `LS_Reinit.use_FMM = true`; your inputs set `false`, so your runs never call it | nothing to build; the part used keeps only constant tables | CPU only, if ever turned on |
+| MPI (OpenMPI) | halo exchanges, reductions, hypre's messages | nothing to rebuild. AMReX starts MPI with `MPI_Init`; only the main thread calls MPI, outside threaded loops. Steps 2–3 keep every MPI call outside threaded loops | |
+| the compiler's OpenMP runtime | | comes with GCC (`libgomp`), 8.3 on the cluster included | |
+
+**Eigen's version:** 3.3 or later needs no set-up for calls from several threads. An older Eigen needs one call, `Eigen::initParallel()`, at start-up. The local one is 3.4.0.
+
+**hypre's threads change results with the thread count.** Two places in hypre 2.32.0's source:
+- **The smoother.** Your inputs set `hypre.bamg_smoother = 6`: Gauss-Seidel within a rank, Jacobi across ranks. With T threads, hypre splits each rank's rows into T blocks, one per thread, and uses Jacobi between the blocks too (`parcsr_ls/par_relax.c`, the branch `num_threads > 1`, which splits rows with `hypre_partition1D`). So each thread count gives a slightly different smoother, not only a different order of sums: the GMRES iterations can change, and the answer changes within the solver's tolerance (1e-10 relative in the wall, 1e-12 in the drop).
+- **The sums in GMRES.** hypre's inner products are summed by thread (`seq_mv/vector.c`, an OpenMP `reduction`), so their order depends on the thread count: round-off.
+
+What follows:
+- **Steps 2–3 keep the hypre you have,** without OpenMP. hypre then runs on one thread per rank, the compares at several threads stay exact, and with the number of ranks unchanged hypre's time does not change.
+- **Steps 4 and 5 are measured together.** With fewer ranks and no threads in hypre, hypre gets fewer cores: at 8 ranks × 6 threads per node instead of 48 ranks, hypre would run on 8 cores of 48. A second hypre, built with `--with-openmp` beside the current one, is measured there: whether it gives identical results at 1 thread (expected, since one thread takes the same path; to be run), how far results and iteration counts move at several threads, and its time against ranks.
+- **Taking hypre's threads would be one of the commits discussed beforehand** (section 4), your call then. If its iteration counts grow with the thread count, the smoother is the setting to look at, again your call.
+
+**For the GPU build,** your AMG settings (PMIS coarsening 8, extended+e interpolation 18, smoother 6, lexicographic order) are all on hypre's list of options that run on GPUs (hypre's manual, "GPU-supported Options"). The GPU smoother does different arithmetic from the CPU one, so results change there too (R3-15).

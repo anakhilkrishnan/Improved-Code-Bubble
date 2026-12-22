@@ -141,7 +141,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **Step 2, the heavy loops, in profile order:** cut-cell fits; outer-layer fits; level set; our Poisson code; fills, boundary conditions and masks. One commit each, each run at 1 and several threads
 - [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small
 - [ ] **Step 4, ranks × threads per node and larger boxes** (`max_grid_size` 32 and 64): memory and halo traffic measured. Changes results at round-off (box layout), within the Round 3 bar
-- [ ] **Step 5, hypre with OpenMP,** against hypre on one thread per rank
+- [ ] **Step 5, hypre with OpenMP,** against hypre on one thread per rank, measured with step 4 (note, section 8). Until then the solver links your current hypre: its threads change results with the thread count (its smoother splits each rank's rows by thread), so taking them is a change to discuss beforehand. Eigen, Boost.Math and Algoim are header-only and need no OpenMP build; MPI needs no rebuild
 - [x] ~~**Your call:** the working rule for results with threads~~ (your decision, 2026-12-22; note, section 4): results stay identical, except in commits discussed beforehand where a change is expected
 
 - [ ] **R3-13** Kernel hygiene in every `ParallelFor`. Mostly bitwise on CPU, so it can go in during Rounds 1–2.
