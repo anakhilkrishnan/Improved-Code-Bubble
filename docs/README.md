@@ -29,5 +29,6 @@ What is planned and what is done: `PROGRESS.md`. Every patch: `CHANGES.md`. How 
 | `r1-9-level-set.md` | R1-9: the level-set code (tube, transport, reinitialisation) in kernel form, with its working values per tube cell |
 | `poisson-hypre.md` | R1-8: the pressure solve, and what comes from hypre |
 | `r1-8-amrex-hypre-guide.md` | R1-8: how to couple AMReX to hypre well (a guide for anyone doing it), and what R1-8 changed, gained and how it was checked |
+| `r3-openmp.md` | Round 3, part 1: the OpenMP build. What threads will and will not change (ghost cells, memory, time, hypre), the steps, a rule for results with threads, how to build and run |
 
 Code comments of the earlier pass cite further notes that are not in the repository (`PROGRESS.md`, Documentation).

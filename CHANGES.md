@@ -600,3 +600,18 @@ Each entry gives:
   - **Against the start of Round 1:** the drop at np = 1 is now 3.3 times faster (515 → 156.4 s).
 - **Effect on results:** none (no solver code touched).
 - **Checked by Claude:** the times and memory figures were read from your files by script (the profile rows and the memory-log lines), not copied by hand.
+
+## 0030: Round 3 first: the OpenMP plan (2026-12-22)
+
+- **Commit:** "Round 3 first: the OpenMP plan", on `main`
+- **Item:** Round 3, "The OpenMP build"
+- **Files:** new `docs/r3-openmp.md`; `docs/README.md` (one row); `PROGRESS.md` (the priority, the OpenMP steps); `CHANGES.md`.
+- **What and why:** your decision of 2026-12-22: the OpenMP build, then the GPU build, before the rest of Round 1 and the cluster runs. The note says what threads will and will not change:
+  - **Ghost cells belong to boxes, not ranks.** With `Nghost = 5` a 32³ box stores 2.26 cells per valid cell, a 64³ box 1.55. The saving comes with larger boxes, which threads make affordable.
+  - **Per-rank memory goes down with fewer ranks** (MPI, hypre's setup, AMReX's caches, the pattern dictionary's copies).
+  - **Time goes down only for threaded loops.** Today 4 of 124 box loops are tiled, so the heavy loops are threaded first, in profile order, and the ranks × threads mix changes after that.
+  - **hypre** (30–48 % of the wall runs) has no OpenMP in your builds: measured in step 5.
+
+  It also gives the steps, a proposed working rule for results with threads (your call), how to build AMReX with OpenMP on the Threadripper, and how to bind cores.
+- **Effect on results:** none (no solver code touched).
+- **Checked by Claude:** the counts were read from the source by script; an OpenMP AMReX's `amrex.pc` carries `-fopenmp` (AMReX's `Make.rules` writes `CXXFLAGS` into it, and `USE_OMP = TRUE` adds `-fopenmp` there), so the `GNUmakefile` needs no change.

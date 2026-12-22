@@ -40,7 +40,7 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 
 In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 4), revised on 2026-12-16 with the Bubble-wall profiles (`docs/round1-results.md`, section 7). Shares are of the single-rank run unless stated. Results so far, against the start: `docs/round1-results.md`.
 
-**Next: the cluster runs at np = 96** of both cases with the current `main`, R1-1b and R1-9 together (your plan, 2026-12-22). R1-9 (0026, 0027) is recorded in 0029, R1-1b (0024, 0025) in 0026, R1-8 (0022) in 0023. The Round 1 items left are each 1–4 % of a run (`docs/round1-results.md`, section 7); what comes after R1-9 is your call: those items in kernel form, or the OpenMP build first (Round 3).
+**Since 2026-12-22 (your decision): Round 3 first, the OpenMP build and then the GPU build** (Round 3 below; `docs/r3-openmp.md`). The Round 1 items left (each 1–4 % of a run, `docs/round1-results.md`, section 7) are parked; each is written in the threaded form when Round 3 reaches its code. The cluster runs of R1-1b and R1-9 at np = 96 wait. R1-9 (0026, 0027) is recorded in 0029, R1-1b (0024, 0025) in 0026, R1-8 (0022) in 0023.
 
 - [x] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed (49.6 %).
   - [x] ~~Counting mode `ghost.outer_fit_pattern_stats = 1`~~ (0007). Local 48³ run, 2 steps: 125,056 outer-layer cells per geometry with only 28,040 distinct patterns (22 %); the next three geometries brought no new pattern, the fourth 520 (0.4 %).
@@ -133,11 +133,20 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - **GPU nodes:** 2 A100 80 GB per node (double precision at full rate), 2 MPI ranks per node. Target: CUDA.
 - **With this bar, hypre may be rebuilt with OpenMP or CUDA:** the cluster's current hypre has neither, and at a fixed core count fewer MPI ranks would otherwise leave hypre on fewer cores. The smoother choice on GPU (the current hybrid Gauss-Seidel does not run there) remains a numerical decision for you (R3-15).
 - **Order:** R1-9 and the remaining Round 1 and 2 items are written in the Round 3 form (convention list in `docs/round-0.5-portability-conventions.md`) wherever that keeps the CPU path bitwise identical; the switch to OpenMP or CUDA builds comes after.
+- **Since 2026-12-22, Round 3 is the top priority** (your decision): the OpenMP build first, then CUDA. You expect large savings in memory and time, with fewer ghost cells and less halo traffic. The plan and what to expect: `docs/r3-openmp.md` (the ghost-cell saving comes with larger boxes, which threads make affordable; time falls only for threaded code; hypre is the open question).
+
+**The OpenMP build** (`docs/r3-openmp.md`, section 3):
+- [ ] **Step 1, ground work:** an AMReX with OpenMP on the Threadripper (you; section 5) and later on the cluster; the OpenMP build at 1 thread identical to today's on AMReX 24.11 and 26.04; `run_test.sh` and the test script take a thread count and set the core binding; the 5 existing OpenMP regions checked
+- [ ] **Step 2, the heavy loops, in profile order:** cut-cell fits; outer-layer fits; level set; our Poisson code; fills, boundary conditions and masks. One commit each, each run at 1 and several threads
+- [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small
+- [ ] **Step 4, ranks × threads per node and larger boxes** (`max_grid_size` 32 and 64): memory and halo traffic measured. Changes results at round-off (box layout), within the Round 3 bar
+- [ ] **Step 5, hypre with OpenMP,** against hypre on one thread per rank
+- [ ] **Your call:** the working rule for results with threads (`docs/r3-openmp.md`, section 4). Proposed: the thread count must not change results, except at sums named in the commit that changes them
 
 - [ ] **R3-13** Kernel hygiene in every `ParallelFor`. Mostly bitwise on CPU, so it can go in during Rounds 1–2.
 - [ ] **R3-14** GPU-friendly interface data: structure-of-arrays storage, scan-built lists, batched fits. The level set's tube lists and reinitialisation values are done (R1-9, 0026)
 - [ ] **R3-15** Poisson on GPU: hypre CUDA build, device-side assembly, check the smoother choice. The cluster's hypre 2.32.0 is built for CPU only: no OpenMP, no GPU, 32-bit integers, optimised and without FMA or fast-math (2026-12-16; `docs/poisson-hypre.md`, section 7). Threaded or GPU smoothing does not give the same arithmetic.
-- [ ] OpenMP AMReX build (`USE_OMP = TRUE`, `./configure` route), once the solver's loops are thread-safe
+- [ ] OpenMP AMReX build (`USE_OMP = TRUE`, `./configure` route): Threadripper first (step 1 above), the cluster later
 - [ ] CUDA AMReX build (`USE_CUDA = TRUE`, `CUDA_ARCH` set for the card, `./configure` route)
 - [x] ~~Decide the Round 3 reproducibility bar~~: agreement to round-off with the CPU code where threads or GPUs change the order of operations (your decision, 2026-12-22, above)
 
