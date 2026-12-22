@@ -110,5 +110,5 @@ To build the solver against it, point the `AMREX` line of your `build-local.sh` 
 | AMReX 26.04 with OpenMP (built like yours), 1 and 2 threads | drop np = 1 and 2 × 2 threads, wall np = 1 × 2 threads | identical |
 | without OpenMP, AMReX 24.11 and 26.04 | drop np = 1 (24.11), wall np = 2 (26.04); both solvers built on both | identical |
 
-- **At 2 threads the runs were already a little faster** (drop 40 → 33 s, wall 61 → 54 s here): AMReX's own copies, fills and interpolations are threaded inside the library. Only these and the 5 regions above use threads so far; the solver's own loops come in step 2.
+- **What runs on threads so far:** AMReX's own copies, fills and interpolations, which are threaded inside the library, and the 5 regions above. The solver's own loops come in step 2. This 2-core machine cannot say what that gains: the same 1-thread drop run took 33 s once and 40 s another time. Your Threadripper runs will show it.
 - **The test tools take a thread count** (section 6), and a threaded run is compared with the 1-thread run of the same patch.
