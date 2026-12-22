@@ -174,7 +174,7 @@ For Bubble-Drop, then Bubble-wall, one step after the other:
 3. **Rename** each run's `profile.txt` to `profile-<drop|wall>-np<np>-p<N>.txt` and its `memlog` to `memlog-<drop|wall>-np<np>-p<N>`.
 4. **Compare** each run with the newest earlier run of the same case and rank count. The result goes into the run folder as `compare-<drop|wall>-np<np>-p<N>-vs-p<M>.txt`.
 
-At the end it prints a summary: the compare verdicts, the TinyProfiler totals, and hypre's solve as the speed check, each next to the earlier run's. It also copies everything to send back into `Exec/results-p<N>/`.
+At the end it prints a summary: the compare verdicts, the TinyProfiler totals, and hypre's solve as the speed check, each next to the earlier run's. It also copies everything to send back into `Exec/results-p<N>/`. That folder is tracked by git (about 300 kB of text per patch): commit and push it, and the results reach Claude through the repository. The script prints the command at the end.
 
 How it decides:
 - **N** is the newest entry of `CHANGES.md`, the patch just applied. `--patch NNNN` sets another.

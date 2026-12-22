@@ -14,7 +14,8 @@
 #               (tests/compare_runs.sh); the result is saved in the run folder as
 #               compare-<drop|wall>-np<np>-p<N>-vs-p<M>.txt
 # At the end it prints a summary and copies the files to send back (profiles, memlogs,
-# compares, the summary) into Exec/results-p<N>/.
+# compares, the summary) into Exec/results-p<N>/. That folder is tracked by git: commit and
+# push it to share the results (the command is printed at the end).
 #
 # N is the newest patch entry in CHANGES.md, i.e. the patch just applied with git am.
 # The earlier run used for the compare is the newest finished run whose folder name ends
@@ -313,4 +314,7 @@ cat "$results/summary-p$patch.txt"
 echo
 echo "Files to send back, all in ${results#$root/}/:"
 ls -1 "$results" | sed 's/^/  /'
+echo
+echo "To share them through the repository:"
+echo "  (cd $root && git add ${results#$root/} && git commit -m \"Threadripper results of patch $patch\" && git push)"
 exit 0

@@ -584,3 +584,4 @@ Each entry gives:
   - the stops: a failed build, a build that writes no new `run.exe`, a run folder that exists already, bad options;
   - `shellcheck` finds nothing.
 - **Follow-up, same day:** the build script is `build-local.sh`, the name of your file (your commit `6a339e8` for the script; the notes since the next commit). From this point on, changes reach you as commits pushed to `main` instead of patch files.
+- **Follow-up, same day:** `Exec/results-p<N>/` is tracked by git now (it was ignored like `runs/`, which holds gigabytes of checkpoints; a results folder is about 300 kB of text). You commit and push it after a test; the script prints the command at the end.
