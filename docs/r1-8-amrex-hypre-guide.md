@@ -1,6 +1,6 @@
 # Coupling AMReX to hypre: a practical guide, and what R1-8 changed
 
-Status: 2026-12-21, patch 0022 (R1-8). Part A is a guide for anyone who hands a linear system built on AMReX data to hypre. Part B records what R1-8 changed in incFSI, what it was measured to gain here, and how it was checked. Part C lists what you need to run.
+Status: 2026-12-22, patch 0022 (R1-8); your runs of 0022 recorded in 0023 (section B7). Part A is a guide for anyone who hands a linear system built on AMReX data to hypre. Part B records what R1-8 changed in incFSI, what it was measured to gain here and on your machines, and how it was checked. Part C lists what you ran.
 
 **How this note relates to `docs/poisson-hypre.md`.** That note describes exactly what incFSI solves for the pressure and how (the matrix row by row, the numbering, the solver settings). This one says how to do such a coupling well, using incFSI as the worked example.
 
@@ -294,9 +294,9 @@ Back-to-back pairs on this machine, np = 1, TinyProfiler inclusive times; the ma
 
 The Poisson step is 20 % shorter. In the drop it is a smaller share of the run, so the whole run gains about 1.4 s, within this machine's noise. TinyProfiler gathers regions that add up to less than 1 % of the run into "Other" (`tiny_profiler.print_threshold`, default 1), which is where the new `fillBoundaryFine` went.
 
-**At your sizes I expect:**
-- **Bubble-wall at np = 1:** our code around hypre was 11 % of the run (`docs/poisson-hypre.md`, section 1), so the run should shorten by about 5–6 %.
-- **At np = 8 and 96:** that share was 8 % and 7 %, so less.
+**What I expected at your sizes, and what came out** (section B7):
+- **Expected for Bubble-wall at np = 1:** the run 5–6 % shorter, because our code around hypre was 11 % of the run and halved here.
+- **Measured:** 2.2 % shorter. Our code around hypre lost a fifth there, not half. On your machine the grid lookups that R1-8 removed cost about 1 µs each, against about 6 µs here, so the work after each regrid was already small there (B7). The estimate took this machine's split of the time for yours; it should have been checked against your profile's split first.
 
 ## B5. Memory, here
 
@@ -312,7 +312,7 @@ The Poisson step is 20 % shorter. In the drop it is a smaller share of the run, 
   - With `malloc_trim(0)` after the hand-over, the old code peaked at 2,078 MB and the new at 2,082 MB.
   - Putting the per-row arrays in one block moved the peak to 2,216 MB, so that version was not kept.
 
-**Your memlogs at np = 1, 8 and 96 will show what this does at your sizes.** If the peak matters, returning freed memory to the system after each hand-over is a one-line, program-wide change. It is proposed in `PROGRESS.md` as a separate item, your call.
+**At your sizes** (section B7) the peaks moved by −15 to +23 MB, and the masks kept until the regrid account for most of it. Returning freed memory to the system after each hand-over (`malloc_trim`, proposed in `PROGRESS.md`) is therefore not worth a program-wide change; I suggest dropping that item (your call).
 
 ## B6. Not done, and why
 
@@ -325,10 +325,57 @@ The Poisson step is 20 % shorter. In the drop it is a smaller share of the run, 
 - **`LinearSolver::getSolution`** (0.1–0.2 s): it gathers the solution box by box with a temporary row list; left alone.
 - **Reading inputs per solve:** `HypreIJ::init` and `BoomerAMGPreconditioner` read `ParmParse` at every solve (convention C14). Cheap; left for a hygiene pass.
 - **hypre's own hand-over** (`SetValues`, `Assemble`, about 1.3 s here): not ours to change.
+- **Building hypre's matrix arrays directly** (considered after your runs, B7): writing the ParCSR arrays ourselves would skip the IJ hand-over, at most 2.6 s per rank on average at np = 96 (`wall-medium`). Part of that time is hypre's own communication setup inside `Assemble`, which a direct build would still need, and the arrays would have to match hypre's internal layout exactly to stay bitwise identical, relying on hypre internals rather than its documented interface. Not pursued.
+- **Keeping the row buffers between solves** (considered after your runs): each solve first touches about 260 MB of fresh memory at `wall-small` np = 1. Keeping it would save part of the 0.4 s of row building per solve, for about 5 % more peak memory at np = 1, and almost nothing at np = 96, where each rank builds a ninety-sixth of the rows. Not pursued.
 
 ---
 
+## B7. Your runs of 0022 (2026-12-22)
+
+**Same results, everywhere:** `tests/compare_runs.sh` reported IDENTICAL for every run (at np = 8 and 96 the checkpoint files differ only in the order of the FABs):
+
+| case | against | np = 1 | np = 8 | np = 96 (cluster, `-medium`) |
+|---|---|---|---|---|
+| Bubble-wall | your 0019 runs | identical | identical | identical |
+| Bubble-Drop | your 0017 runs | identical, modes files too | identical, modes files too | identical, modes files too |
+
+The drop comparisons at np = 8 and 96 warned that the two runs used different inputs files. The test inputs in the repository have not changed since 0008, so the difference is in the copies made for those runs; the identical output shows it does not touch the case.
+
+**Time, slowest rank** (TinyProfiler; "our code" is the assembly with the work after each regrid, the hand-over and `fillBoundaryFine`):
+
+| case | our code around hypre | Poisson step | hypre's GMRES solve (yardstick) | whole run |
+|---|---|---|---|---|
+| wall, np = 1 | 12.96 → 10.09 s (−22 %) | 66.68 → 63.85 s (−4.2 %) | 42.17 → 42.21 s | 121.0 → 118.3 s (−2.2 %) |
+| wall, np = 8 | 2.70 → 1.94 s (−28 %) | 19.60 → 19.34 s | 14.10 → 14.24 s | 34.9 → 34.8 s |
+| wall, np = 96 | 8.88 → 6.06 s (−32 %) | 45.37 → 41.95 s (−7.5 %) | 27.03 → 27.04 s | 121.0 → 115.6 s (−4.5 %) |
+| drop, np = 1 | 10.20 → at most 6.71 s (−34 %) | 49.07 → 45.55 s (−7.2 %) | 31.59 → 31.63 s | 178.9 → 175.3 s (−2.0 %) |
+| drop, np = 8 | 1.47 → 1.06 s (−28 %) | 12.37 → 11.96 s | 9.15 → 9.14 s | 41.9 → 41.8 s |
+| drop, np = 96 | 5.11 → 3.49 s (−32 %) | 29.79 → 27.73 s (−6.9 %) | 19.89 → 19.20 s | 90.6 → 89.6 s (−1.1 %) |
+
+- **The parts, slowest rank:** the assembly lost 24 % (wall, np = 1) to 36 %; the hand-over lost up to a quarter at np = 8 and 96 and nothing at np = 1; `fillBoundaryFine` about half. In the drop at np = 1 `fillBoundaryFine` fell below the profiler's cut-off for "Other" (0.14 s), hence "at most".
+- **hypre's solve is the same in each pair** within 1 %, except in the drop at np = 96 (−3.5 %). R1-8 hands hypre the same matrix, so that difference comes from the cluster (other nodes, other traffic), and it makes the drop's np = 96 totals less certain than the others.
+- **At np = 96 the Poisson step lost more than our code did** (wall: −3.4 s against −2.8 s): hypre's setup also shrank, 8.91 → 7.83 s. Its first collective step makes every rank wait for the slowest one's assembly, so a faster slowest rank shortens everyone's setup.
+- **Why less than here at np = 1.** The work after each regrid was 0.86 s in your 0019 wall run, against 2.5 s here: your machine answers the grid lookups R1-8 removed in about 1 µs, this one in about 6 µs. What R1-8 saved on your machines is mostly the row building, about a fifth to a third per solve.
+- **Our code around hypre is now** 8.5 %, 5.6 % and 5.2 % of the wall runs (np = 1, 8, 96; it was 10.7 %, 7.8 % and 7.3 %), and 3.8 %, 2.5 % and 3.9 % of the drop runs (was 5.7 %, 3.5 % and 5.6 %).
+- **What remains:** row building, about 0.4 s per solve for 2.68 million rows at wall np = 1, and the hand-over, 2.65 s per rank on average at wall np = 96. Both were weighed and not pursued (B6).
+
+**Peak memory (`VmHWM`, per rank min–max where np > 1):**
+
+| case | before | 0022 | AMReX's own arrays (`Fab`) |
+|---|---|---|---|
+| wall, np = 1 | 4,931 MB | 4,954 MB | +14 MB (1,602 → 1,616) |
+| wall, np = 8 | 580–766 MB | 567–785 MB | +2 MB per rank |
+| wall, np = 96 (end of run) | 655–870 MB | 649–862 MB | +1 MB per rank |
+| drop, np = 1 | 5,832 MB | 5,844 MB | +11 MB (1,449 → 1,460) |
+| drop, np = 8 | 793–817 MB | 796–819 MB | +1 MB per rank |
+| drop, np = 96 (after step 12) | 466–648 MB | 467–633 MB | +1 MB per rank |
+
+- **The masks kept until the next regrid are counted with AMReX's arrays,** which grew by those 1–14 MB. In the drop at np = 1 they are the whole change in the peak.
+- **The rest is the C library's held memory,** about 9 MB in the wall at np = 1, as found here (B5). At np = 96 the worst rank's peak went down.
+
 # Part C. What to run
+
+Done (2026-12-22): every run below came out identical; the results are in B7.
 
 Results should be **bitwise identical** to your runs of 0019 (Bubble-wall) and 0017 (Bubble-Drop): no solver code changed between those patches and 0021.
 

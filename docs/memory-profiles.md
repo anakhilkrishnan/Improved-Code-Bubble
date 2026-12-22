@@ -104,3 +104,23 @@ Your runs: `wall-small` on the Threadripper, `wall-medium` on the cluster. "c0" 
 - **The cut-cell factorization cache** (R1-3b) holds about 0.9 GB at np = 1 (3,323 against 2,394 MB after initialisation) and about 110 MB per rank at np = 8. The old weights cache (c1) held about 1.4 GB at np = 1.
 - **Memory outside AMReX's arrays grows by about 1.4 GB at np = 1 in the first steps, with every setting** (0019: `VmRSS` minus the arrays goes from 1.7 GB after initialisation to 3.1 GB). Part of it is the outer-layer pattern dictionary filling up to its limit: a limit of 2 instead of 8 holds about 0.25 GB less (`docs/r1-1-outer-fit-pattern-reuse.md`, section 8). The rest is not yet attributed; it belongs to the detailed memory profiling in `PROGRESS.md`.
 - **`VmPeak` lies about 1.2 GB above `VmHWM` at np = 1** (6,135 against 4,931 MB). That is address space reserved but never touched. Most likely it is the GMRES vectors that hypre allocates at every solve: 62 vectors of the system's size, 1.3 GB at np = 1, of which only as many as the iterations are used (`docs/poisson-hypre.md`, section 8).
+
+## 7. 0022: R1-8, our Poisson code around hypre (2026-12-22)
+
+Your runs: `wall-small` and `drop-small` on the Threadripper, `wall-medium` and `drop-medium` on the cluster. Against 0019 (wall) and 0017 (drop), which changed no solver code since.
+
+| run | `VmRSS` at the last step | peak `VmHWM` | `Fab` now (high-water) |
+|---|---|---|---|
+| `wall-small`, np = 1, 0019 → 0022 | 4,065 → 3,940 MB | 4,931 → 4,954 MB | 1,602 → 1,616 MB (1,813 → 1,827) |
+| `wall-small`, np = 8, 0019 → 0022 | 550–707 → 507–722 MB | 580–766 → 567–785 MB | 177–219 → 179–221 MB (200–247 → 202–249) |
+| `wall-medium`, np = 96, 0019 → 0022 | 625–836 → 620–830 MB | 655–870 → 649–862 MB | 88–153 → 89–154 MB (168–231 → 169–232) |
+| `drop-small`, np = 1, 0017 → 0022 | 5,373 → 5,385 MB | 5,832 → 5,844 MB | 1,449 → 1,460 MB (1,985 → 1,996) |
+| `drop-small`, np = 8, 0017 → 0022 | 710–772 → 710–773 MB | 793–817 → 796–819 MB | 181 → 182 MB (248 → 249) |
+| `drop-medium`, np = 96, 0017 → 0022 | 430–592 → 430–590 MB | 466–648 → 467–633 MB | 99–141 → 100–142 MB (191 → 192) |
+
+(`VmRSS` at step 8 for `-small`, step 12 for `-medium`.)
+
+- **R1-8 keeps the coarse/fine masks of the pressure solve until the next regrid.** The masks are AMReX arrays, so they show in `Fab`: 11–14 MB at np = 1, 1–2 MB per rank at np = 8 and 96.
+- **In the drop at np = 1 that is the whole change in the peak** (+12 MB). In the wall at np = 1 the peak rose by 23 MB: the masks plus about 9 MB of freed heap memory that the C library keeps, as found locally (`docs/r1-8-amrex-hypre-guide.md`, section B5).
+- **At np = 96 the worst rank's peak went down** by 8 MB (wall) and 15 MB (drop).
+- **Returning freed memory to the system after each hand-over** (`malloc_trim`) would win at most those few MB here; I suggest dropping that item (`PROGRESS.md`, your call).

@@ -1,6 +1,6 @@
 # Bubble-wall: how it differs from Bubble-Drop, and its test cases
 
-Status: 2026-12-16, patch 0020: your runs of the test cases recorded (sections 5–7). Test cases added in 0019 (`Exec/Bubble-wall/tests`, section 4).
+Status: 2026-12-22, patch 0023: your runs of 0022 recorded (section 8). Your runs of the test cases with 0019 in sections 5–7 (patch 0020). Test cases added in 0019 (`Exec/Bubble-wall/tests`, section 4).
 
 ## 1. Same code, different inputs
 
@@ -139,6 +139,22 @@ Slowest rank's time for each item, as a share of the run. "Outer-layer fits" cou
 ## 7. What comes next
 
 In `PROGRESS.md`:
-- **Round 1, proposed:** R1-8 (our Poisson code around hypre), then R1-1b (the outer-layer weighted sums, with small trims to the new-pattern fits).
+- **Round 1:** R1-8 (our Poisson code around hypre) done in 0022 (section 8); R1-1b (the outer-layer weighted sums, with small trims to the new-pattern fits) in 0024, your runs to come; then R1-9.
 - **Round 2:** R2-11b, spreading the outer-layer work over the ranks.
 - **Still open, your call:** `tag_region_max_level` (section 2).
+
+## 8. Your runs of 0022 (2026-12-22)
+
+R1-8 (our Poisson code around hypre); details and the drop's numbers: `docs/r1-8-amrex-hypre-guide.md`, section B7.
+
+- **Output identical to your 0019 runs** at np = 1, 8 (Threadripper) and 96 (`wall-medium`, cluster); at np = 8 and 96 only the order of the FABs in the checkpoint files differs.
+- **Time** (slowest rank; the GMRES solve agrees within 1 % in each pair):
+
+| ranks | our code around hypre | Poisson step | whole run |
+|---|---|---|---|
+| 1 (`wall-small`) | 12.96 → 10.09 s | 66.68 → 63.85 s | 121.0 → 118.3 s (−2.2 %) |
+| 8 (`wall-small`) | 2.70 → 1.94 s | 19.60 → 19.34 s | 34.9 → 34.8 s |
+| 96 (`wall-medium`) | 8.88 → 6.06 s | 45.37 → 41.95 s | 121.0 → 115.6 s (−4.5 %) |
+
+- **np = 96 gained most:** hypre's setup also shrank (8.91 → 7.83 s), because every rank waits there for the slowest rank's assembly.
+- **Peak memory:** 4,931 → 4,954 MB at np = 1, 580–766 → 567–785 MB at np = 8, 655–870 → 649–862 MB at np = 96 (`docs/memory-profiles.md`, section 7).

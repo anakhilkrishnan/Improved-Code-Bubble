@@ -471,3 +471,17 @@ Each entry gives:
     - Traced: it is freed heap memory kept by the C library, which depends on the order of allocations. R1-8 itself keeps about 6 MB more (masks, fill list).
     - With `malloc_trim` after the hand-over both peak at 2,078–2,082 MB; proposed as a separate item, your call.
   - **The patch series** applies with `git am` on a fresh clone, with no whitespace warnings from 0022.
+
+## 0023: Records of your 0022 runs (R1-8) (2026-12-22)
+
+- **Patch:** `0023-Records-of-the-0022-runs.patch`
+- **Item:** R1-8, "Your runs of 0022"
+- **Files:** `docs/r1-8-amrex-hypre-guide.md` (status, B4, B5, B6, new B7, Part C), `docs/round1-results.md`, `docs/memory-profiles.md` (new section 7), `docs/bubble-wall.md` (new section 8), `docs/poisson-hypre.md`, `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **Your runs of 0022:** Threadripper `wall-small` and `drop-small` at np = 1 and 8, cluster `wall-medium` and `drop-medium` at np = 96, against your 0019 and 0017 runs. All identical; the drop's modes files too.
+  - **Time:** our code around hypre −22 to −34 % on the slowest rank. Whole runs: wall −2.2 % at np = 1 and −4.5 % at np = 96, drop −2.0 % and −1.1 %; noise at np = 8. At np = 96 hypre's setup also shrank, because every rank waits there for the slowest one's assembly.
+  - **A correction:** the guide's section B4 expected the wall run at np = 1 to shorten by 5–6 %; it shortened by 2.2 %. The lookups R1-8 removed take about 1 µs on your machine against 6 µs on mine. B4 now says so.
+  - **Memory:** the masks R1-8 keeps until the regrid add 1–14 MB to AMReX's arrays; peaks moved by −15 to +23 MB. The `malloc_trim` item is not worth a program-wide change; I suggest dropping it (your call).
+  - **Weighed and not pursued** (guide, B6): building hypre's matrix arrays directly, and keeping the row buffers between solves.
+- **Effect on results:** none (no solver code touched).
+- **Checked by:** Claude, from your profiles, memlogs and `compare_runs.sh` outputs.
