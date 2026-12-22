@@ -9,7 +9,7 @@ Two short runs of your regular Bubble-wall setup (the inputs you sent on 2026-12
 
 Both start fresh (`Restart = false`) and switch the region tagging off: your runs tag the region only at the initialisation, and `tag_region_max_level` is not read by the code, so a fresh start would refine the whole region to the finest level until the first regrid (`docs/bubble-wall.md`). The levels then follow the bubble from the start, as in your runs after their first regrid. The modal analysis is off, as in your runs.
 
-The scripts (`run_test.sh`, `compare_runs.sh`, `chk_diff.py`, `memlog_to_csv.py`, `slurm_test.sh`) are links to those in `Exec/Bubble-Drop/tests`; how to build, run, compare and what to send back is in `Exec/Bubble-Drop/tests/README.md`. Everything there applies here, run from `Exec/Bubble-wall` instead of `Exec/Bubble-Drop`.
+The scripts (`run_test.sh`, `compare_runs.sh`, `chk_diff.py`, `memlog_to_csv.py`, `slurm_test.sh`) are links to those in `Exec/Bubble-Drop/tests`; how to build, run, compare and what to send back is in `Exec/Bubble-Drop/tests/README.md`. Everything there applies here, run from `Exec/Bubble-wall` instead of `Exec/Bubble-Drop`. On the Threadripper, `Exec/test_this_patch_on_threadripper.sh` builds, runs and compares both cases in one go (section 5 there).
 
 ## Build
 
