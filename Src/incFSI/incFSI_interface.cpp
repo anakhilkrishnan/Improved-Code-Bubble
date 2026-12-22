@@ -2325,8 +2325,16 @@ void incFSI::FillInVelocityComponents(int lev)
             {
                 entries.assign(Index_Additional_Layers[outer].size(), OuterFitEntry());
             }
-            //! R1-1b: offsets of the stencil block cells in this box's U (for the pattern weights)
-            if (use_patterns) ghostVelocity::outerFitOffsetTable(stencil_, U[lev].const_array(mfi), fit_tab);
+            //! R1-1b: offsets of the stencil block cells in this box's U, and U's component stride (for the pattern
+            //! weights), read from element addresses at the box's first valid cell
+            amrex::Long fit_ns = 0;
+            if (use_patterns)
+            {
+                const amrex::Box vbx = mfi.validbox();
+                const amrex::IntVect c0 = vbx.smallEnd();
+                ghostVelocity::outerFitOffsetTable(stencil_, U[lev].const_array(mfi), c0, fit_tab);
+                fit_ns = Vel.ptr(c0[0], c0[1], c0[2], 1) - Vel.ptr(c0[0], c0[1], c0[2], 0);
+            }
             for (size_t n = 0; n < Index_Additional_Layers[outer].size(); n++)
             {
                 auto &cell = Index_Additional_Layers[outer][n];
@@ -2345,7 +2353,7 @@ void incFSI::FillInVelocityComponents(int lev)
                                      Vel.contains(cell[0] + stencil_, cell[1] + stencil_, cell[2] + stencil_));
                         const size_t nn = Index_Additional_Layers[outer].size();
                         prefetchPattern(n + 1 < nn ? entries[n + 1].pat : nullptr, n + 2 < nn ? entries[n + 2].pat : nullptr);
-                        ghostVelocity::applyCachedFitPattern(Vel.ptr(cell, 0), Vel.nstride, fit_tab.data(),
+                        ghostVelocity::applyCachedFitPattern(Vel.ptr(cell, 0), fit_ns, fit_tab.data(),
                                                              e.pat->cells.data(), e.pat->w9.data(),
                                                              static_cast<int>(e.pat->cells.size()));
                     }

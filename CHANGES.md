@@ -509,3 +509,19 @@ Each entry gives:
   - **Time, np = 1, two back-to-back pairs:** weighted sums −33 % in both cases, pattern step −15 %; the drop run −6 %, the wall run −3 %.
   - **Peak memory:** drop 1,645 → 1,616 MB, wall 2,170 → 2,144 MB.
   - **Compiler:** no new warnings, also with `AMREX_DEBUG`.
+
+## 0025: R1-1b builds with newer AMReX; your Round 3 decisions recorded (2026-12-22)
+
+- **Patch:** `0025-R1-1b-build-fix-for-newer-AMReX-Round-3-decisions.patch`
+- **Item:** R1-1b (build fix); Round 3 (decisions); the `malloc_trim` item (dropped)
+- **Files:** `Src/ghostValueComputation/ghostVelocity.H`, `ghostVelocity.cpp`, `Src/incFSI/incFSI_interface.cpp`; `docs/r1-1-outer-fit-pattern-reuse.md` (section 9.4); `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **0024 did not compile on your machine.** Its AMReX is 26.02 or later, where `Array4` became `ArrayND` and lost the `jstride`, `kstride` and `nstride` members that 0024 read. The strides are now read from element addresses with `ptr()`, which every AMReX version has: `outerFitOffsetTable` takes a cell of the box and measures the y and z strides there, and the layer loop measures the component stride once per box.
+  - **Your decisions of 2026-12-22,** in `PROGRESS.md`:
+    - the `malloc_trim` item is dropped;
+    - Round 3 needs agreement to round-off with the CPU code where threads or GPUs change the order of operations; the single-thread CPU path stays bitwise identical;
+    - the target machines: CPU nodes with 2 × 24 cores and 96 hardware threads (MPI + OpenMP), GPU nodes with 2 A100 80 GB and 2 ranks per node (CUDA).
+- **Effect on results:** bitwise identical (the offsets are the same numbers).
+- **Checked by Claude:**
+  - every source file compiles against AMReX 24.11 and passes a syntax check against AMReX 26.04 with `-std=c++17` (0024's two errors reproduce there, at the lines you reported);
+  - output identical to 0022 for the 32³ drop at np = 1 and `wall-small` (5 levels) at np = 2.

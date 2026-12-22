@@ -211,7 +211,7 @@ The per-cell path of the A4 cache (`applyCachedFit`, used where the offsets are 
 | 32³ drop, np = 1, `ghost.outer_fit_pattern_keep = 1` (dropped patterns computed again) | 0022 with the same setting | identical |
 | 32³ drop, np = 1 and 2, `ghost.outer_fit_patterns = 0` (the per-cell path, with distribution and remote evaluation at np = 2) | 0022 with the same setting | identical |
 
-The changed files compile without warnings of their own, also with `AMREX_DEBUG` (which adds a bounds check of the stencil block). GCC 13 here prints one warning from inside Eigen for `ghostVelocity.cpp`; the 0022 file prints it too.
+The changed files compile without warnings of their own, also with `AMREX_DEBUG` (which adds a bounds check of the stencil block). 0024 read `Array4`'s stride members, which AMReX 26.02 and later no longer have, and did not compile on your machine; 0025 reads the strides from element addresses and compiles against AMReX 24.11 and 26.04, with identical output. GCC 13 here prints one warning from inside Eigen for `ghostVelocity.cpp`; the 0022 file prints it too.
 
 ### 9.5 Time and memory (local, np = 1, two back-to-back pairs)
 

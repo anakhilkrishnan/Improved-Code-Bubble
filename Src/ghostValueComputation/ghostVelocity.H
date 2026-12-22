@@ -94,8 +94,10 @@ public:
 	//! the same products, summed in the same order, as applyCachedFit; the three outputs share one pass.
 	static void applyCachedFitPattern(amrex::Real *u, amrex::Long ns, const amrex::Long *tab,
 	                                  const std::uint16_t *cells, const double *w9, int N);
-	//! R1-1b: tab[t] = offset in U of the cell (i, j, k) of the (2r+1)^3 block (index t as above), for U's strides
-	static void outerFitOffsetTable(int r, amrex::Array4<amrex::Real const> const &U, std::vector<amrex::Long> &tab);
+	//! R1-1b: tab[t] = offset in U of the cell (i, j, k) of the (2r+1)^3 block (index t as above), for U's strides.
+	//! c is any cell of U whose neighbours at +1 in y and in z are also in U (the strides are read there)
+	static void outerFitOffsetTable(int r, amrex::Array4<amrex::Real const> const &U, const amrex::IntVect &c,
+	                                std::vector<amrex::Long> &tab);
 	//! R1-1b: the weights of the outer-layer fit (fillOuterLayerVelocityWithWeights) for the stencil pattern `cells`
 	//! (block indices around `cell`, ascending, radius stencilSize()), with nothing else: no velocities are read or
 	//! written and the solve of the fit is skipped. The weights are the same, bit for bit: they depend only on the

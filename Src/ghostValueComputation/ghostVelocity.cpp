@@ -1903,14 +1903,20 @@ void ghostVelocity::applyCachedFit
     }
 }
 
-void ghostVelocity::outerFitOffsetTable(int r, amrex::Array4<amrex::Real const> const &U, std::vector<amrex::Long> &tab)
+void ghostVelocity::outerFitOffsetTable(int r, amrex::Array4<amrex::Real const> const &U, const amrex::IntVect &c,
+                                        std::vector<amrex::Long> &tab)
 {
+    //! U's strides from element addresses: Array4's stride members are named differently across AMReX versions
+    //! (jstride and kstride in 24.11; get_stride<d>() in later versions), but ptr() is the same in all
+    const amrex::Real *p0 = U.ptr(c[0], c[1], c[2], 0);
+    const amrex::Long js = U.ptr(c[0], c[1] + 1, c[2], 0) - p0;
+    const amrex::Long ks = U.ptr(c[0], c[1], c[2] + 1, 0) - p0;
     const int w = 2 * r + 1;
     tab.resize(static_cast<size_t>(w) * w * w);
     size_t t = 0;
     for (int k = -r; k <= r; k++)
         for (int j = -r; j <= r; j++)
-            for (int i = -r; i <= r; i++, t++) tab[t] = i + j * U.jstride + k * U.kstride;
+            for (int i = -r; i <= r; i++, t++) tab[t] = i + j * js + k * ks;
 }
 
 void ghostVelocity::applyCachedFitPattern

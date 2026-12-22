@@ -31,13 +31,14 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
     - The next Round 1 items follow below, taking first the code that both cases spend time in (your rule, 2026-12-15).
   - [ ] Optional: the bitwise check at np = 96, `ghost.cut_fit_cache=1` against `wall-medium-np96-p0008-a`
   - [ ] `tag_region_max_level` (in your regular inputs) is not read by the code: at the initialisation of a fresh start the region is refined to every level. A limit is a small addition to the tagging and changes fresh starts only; your call (`docs/bubble-wall.md`, section 2)
+- [x] ~~Compile 0024 on your machine~~: it failed there (2026-12-22). That build uses an AMReX of 26.02 or later, where `Array4` is `ArrayND` and has no `jstride`/`kstride`/`nstride` members; with `-std=c++17` it is 26.02–26.04, since 26.05 requires C++20. Fixed in 0025 (strides read from element addresses). Since 0025 every patch is compile-checked against AMReX 24.11 (the cluster's) and 26.04.
 - [x] ~~Optional: a local build on Claude's side, to compile-check patches before sending them~~ (2026-12-09: GCC 13.3, OpenMPI 4.1.6, AMReX 24.11 with TinyProfiler, hypre 2.32.0, Eigen 3.4.0, Boost 1.83, Algoim). Memory here is capped at 6.3 GB, which `drop-small` exceeds, so local bitwise checks use a 48³ variant (blocking factor 16). Your runs remain the reference check.
 
 ## Round 1: single rank
 
 In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 4), revised on 2026-12-16 with the Bubble-wall profiles (`docs/round1-results.md`, section 7). Shares are of the single-rank run unless stated. Results so far, against the start: `docs/round1-results.md`.
 
-**Next: R1-9** (proposed). R1-1b is in 0024, with your runs to come; R1-8 (0022) is recorded in 0023, sent together with 0024.
+**Next: R1-9** (your go-ahead, 2026-12-22, once 0025 runs), written in the form Round 3 needs. R1-1b is in 0024 with its build fix in 0025, your runs to come; R1-8 (0022) is recorded in 0023.
 
 - [x] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed (49.6 %).
   - [x] ~~Counting mode `ghost.outer_fit_pattern_stats = 1`~~ (0007). Local 48³ run, 2 steps: 125,056 outer-layer cells per geometry with only 28,040 distinct patterns (22 %); the next three geometries brought no new pattern, the fourth 520 (0.4 %).
@@ -90,7 +91,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [ ] Only if `N_modes` grows to about 30 or more: a fast-transform design (NFSFT or a grid-based transform; design note section 13.1)
 - [x] ~~Memory report per step, min and max over the ranks~~ (0011, AMReX's `MemProfiler`; needs the AMReX install `build3d-tpmp`, `tests/README.md` section 1b)
 - [ ] Later (your call, 2026-12-11): detailed memory profiling, per rank and per allocation site
-- [ ] (new, 2026-12-21; your call; since your runs of 0022 I suggest dropping it: the peaks moved by −15 to +23 MB, mostly the masks R1-8 keeps, `docs/memory-profiles.md` section 7) Return freed heap memory to the system after the Poisson hand-over (`malloc_trim(0)`, glibc). The C library keeps freed heap memory under arrays allocated later, and how much depends on the order of allocations: locally at np = 1 the 0021 code peaked at 2,124 MB and 0022 at 2,168 MB, both 2,078–2,082 MB with the trim. One line, but it acts on the whole program, and its time cost needs a pair of runs (`docs/r1-8-amrex-hypre-guide.md`, section B5)
+- [x] ~~(new, 2026-12-21; your call; since your runs of 0022 I suggest dropping it: the peaks moved by −15 to +23 MB, mostly the masks R1-8 keeps, `docs/memory-profiles.md` section 7) Return freed heap memory to the system after the Poisson hand-over (`malloc_trim(0)`, glibc). The C library keeps freed heap memory under arrays allocated later, and how much depends on the order of allocations: locally at np = 1 the 0021 code peaked at 2,124 MB and 0022 at 2,168 MB, both 2,078–2,082 MB with the trim. One line, but it acts on the whole program, and its time cost needs a pair of runs (`docs/r1-8-amrex-hypre-guide.md`, section B5)~~: dropped, your decision of 2026-12-22
 - [ ] Re-check the order with one production-size profile (the drop test cases refine the whole domain; production refines a shell). Partly done: `wall-medium` has your production's 8 levels (2026-12-16), but a smaller bubble and a fresh start
 
 ## Round 2: MPI
@@ -110,12 +111,19 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 
 ## Round 3: OpenMP and GPU
 
+**Your decisions and machines (2026-12-22):**
+- **Reproducibility bar for the ports:** where threads or GPUs change the order of operations or fuse multiply-adds, results must agree with the CPU code to round-off; bitwise identity is not required there. The single-thread CPU path stays bitwise identical in every patch.
+- **CPU nodes:** 2 sockets × 24 cores, 96 hardware threads with hyperthreading, all of which have been used to good effect. Target: MPI + OpenMP.
+- **GPU nodes:** 2 A100 80 GB per node (double precision at full rate), 2 MPI ranks per node. Target: CUDA.
+- **With this bar, hypre may be rebuilt with OpenMP or CUDA:** the cluster's current hypre has neither, and at a fixed core count fewer MPI ranks would otherwise leave hypre on fewer cores. The smoother choice on GPU (the current hybrid Gauss-Seidel does not run there) remains a numerical decision for you (R3-15).
+- **Order:** R1-9 and the remaining Round 1 and 2 items are written in the Round 3 form (convention list in `docs/round-0.5-portability-conventions.md`) wherever that keeps the CPU path bitwise identical; the switch to OpenMP or CUDA builds comes after.
+
 - [ ] **R3-13** Kernel hygiene in every `ParallelFor`. Mostly bitwise on CPU, so it can go in during Rounds 1–2.
 - [ ] **R3-14** GPU-friendly interface data: structure-of-arrays storage, scan-built lists, batched fits
 - [ ] **R3-15** Poisson on GPU: hypre CUDA build, device-side assembly, check the smoother choice. The cluster's hypre 2.32.0 is built for CPU only: no OpenMP, no GPU, 32-bit integers, optimised and without FMA or fast-math (2026-12-16; `docs/poisson-hypre.md`, section 7). Threaded or GPU smoothing does not give the same arithmetic.
 - [ ] OpenMP AMReX build (`USE_OMP = TRUE`, `./configure` route), once the solver's loops are thread-safe
 - [ ] CUDA AMReX build (`USE_CUDA = TRUE`, `CUDA_ARCH` set for the card, `./configure` route)
-- [ ] Decide the Round 3 reproducibility bar: bitwise between GPU runs, and a tolerance against CPU
+- [x] ~~Decide the Round 3 reproducibility bar~~: agreement to round-off with the CPU code where threads or GPUs change the order of operations (your decision, 2026-12-22, above)
 
 ## Possible bugs found (not touched)
 
