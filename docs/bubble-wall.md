@@ -139,7 +139,7 @@ Slowest rank's time for each item, as a share of the run. "Outer-layer fits" cou
 ## 7. What comes next
 
 In `PROGRESS.md`:
-- **Round 1:** R1-8 (our Poisson code around hypre) done in 0022 (section 8); R1-1b (the outer-layer weighted sums, with small trims to the new-pattern fits) done in 0024 and 0025 (section 9); R1-9 (the level-set code, 0026) awaits your runs.
+- **Round 1:** R1-8 (our Poisson code around hypre) done in 0022 (section 8); R1-1b (the outer-layer weighted sums, with small trims to the new-pattern fits) done in 0024 and 0025 (section 9); R1-9 (the level-set code) done in 0026 and 0027 (section 10).
 - **Round 2:** R2-11b, spreading the outer-layer work over the ranks.
 - **Still open, your call:** `tag_region_max_level` (section 2).
 
