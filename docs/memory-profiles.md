@@ -138,3 +138,20 @@ Your runs: `wall-small` and `drop-small` on the Threadripper, against 0022.
 
 - **AMReX's arrays did not change;** the saving is outside them, in the outer-fit patterns, which store 74N instead of 84N bytes since 0024 (`docs/r1-1-outer-fit-pattern-reuse.md`, section 9.2).
 - **R1-9 (0026) removes AMReX arrays:** the reinitialisation's six whole-level fields (84 bytes per cell of every level and interface) give way to values per tube cell. Locally the peaks fell by 39 MB (32³ drop) and 50 MB (`wall-small`, 5 levels); in `drop-small` the fields take about 380 MB (`docs/r1-9-level-set.md`, sections 2 and 7).
+
+## 9. 0026 and 0027: R1-9, the level-set code (2026-12-22)
+
+Your runs: `drop-small` and `wall-small` on the Threadripper, against 0025. The 0027 runs (np = 8) are identical to 0025 in output.
+
+| run | `VmRSS` at step 8 | peak `VmHWM` | `Fab` high-water |
+|---|---|---|---|
+| `drop-small`, np = 1, 0025 → 0026 | 5,335 → 4,916 MB | 5,794 → 5,430 MB | 1,996 → 1,618 MB |
+| `drop-small`, np = 8, 0025 → 0026 | 705–766 → 663–726 MB | 786–811 → 754–773 MB | 249 → 202 MB |
+| `drop-small`, np = 8, 0027 | 663–725 MB | 754–771 MB | 202 MB |
+| `wall-small`, np = 1, 0025 → 0026 | 3,921 → 3,799 MB | 4,878 → 4,766 MB | 1,827 → 1,584 MB |
+| `wall-small`, np = 8, 0025 → 0026 | 534–690 → 516–678 MB | 564–765 → 544–751 MB | 202–249 → 176–216 MB |
+| `wall-small`, np = 8, 0027 | 484–680 MB | 546–750 MB | 176–216 MB |
+
+- **AMReX's arrays fell, as expected:** the reinitialisation's six whole-level fields (84 bytes per cell of every level and interface) are gone. In the drop at np = 1 that is 378 MB, the size estimated in `docs/r1-9-level-set.md`, section 2 (about 380 MB); 47 MB per rank at np = 8.
+- **The process peak fell by less in the wall** (112 MB, against 243 MB of `Fab`). There AMReX's arrays peak at the initialisation, but the process peaks at step 3, when other memory is held as well; at the initialisation `VmHWM` is the same as before (4,054 → 4,051 MB).
+- **The values that replace the fields are kept per tube cell:** 44 bytes per tube cell, instead of 84 bytes per cell of every level.

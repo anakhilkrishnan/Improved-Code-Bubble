@@ -3,7 +3,7 @@
 Every change made in this optimization effort gets an entry here, in the order the patches are applied. The list of what is planned and what is done lives in `PROGRESS.md`. The optimizations that were already in the code when the effort started are described in `docs/baseline-optimizations.md`.
 
 Each entry gives:
-- **Patch:** the patch file, to apply with `git am`;
+- **Patch:** the patch file, to apply with `git am` (up to 0028); since 0029, **Commit:** the commit on `main`, by its first line;
 - **Item:** the matching item in `PROGRESS.md`;
 - **Files:** what changed;
 - **What and why:** in plain words;
@@ -585,3 +585,18 @@ Each entry gives:
   - `shellcheck` finds nothing.
 - **Follow-up, same day:** the build script is `build-local.sh`, the name of your file (your commit `6a339e8` for the script; the notes since the next commit). From this point on, changes reach you as commits pushed to `main` instead of patch files.
 - **Follow-up, same day:** `Exec/results-p<N>/` is tracked by git now (it was ignored like `runs/`, which holds gigabytes of checkpoints; a results folder is about 300 kB of text). You commit and push it after a test; the script prints the command at the end.
+
+## 0029: Records of the R1-9 runs (2026-12-22)
+
+- **Commit:** "Records of the R1-9 runs (0026, 0027)", on `main`
+- **Item:** R1-9
+- **Files:** `docs/r1-9-level-set.md` (status, section 8, new section 10), `docs/round1-results.md` (status, sections 1, 3, 5, 7), `docs/memory-profiles.md` (new section 9), `docs/bubble-wall.md` (status, new section 10); new `Exec/results-p0025/` and `Exec/results-p0026/` (your profiles and memory logs of those runs, as you sent them); `PROGRESS.md`, `CHANGES.md`.
+- **What and why:** records your Threadripper runs of R1-9: 0026 at np = 1 and 8 for the timings, and 0027 at np = 8 for the identity check (the test script's first use, `Exec/results-p0027/`). Two corrections: `Interface::LSReinitStart()` has no row of its own in the profiles (it falls under `Other`), and the `PROGRESS.md` line on the volume sums now says plain loops on the CPU.
+- **Your runs, in short:**
+  - **0027 identical to 0025** at np = 8 in both cases.
+  - **Drop, 0025 → 0026:** np = 1 166.8 → 156.4 s (−6.2 %), the level-set step 25.85 → 15.32 s; np = 8 41.07 → 39.26 s.
+  - **Wall, 0025 → 0026:** np = 1 112.9 → 113.4 s (the level-set step −1.9 s; untouched parts +2.4 s, the machine); np = 8 33.40 → 32.99 s.
+  - **Memory at np = 1:** peaks −364 MB (drop) and −112 MB (wall); AMReX's arrays −378 MB in the drop, the size of the removed fields.
+  - **Against the start of Round 1:** the drop at np = 1 is now 3.3 times faster (515 → 156.4 s).
+- **Effect on results:** none (no solver code touched).
+- **Checked by Claude:** the times and memory figures were read from your files by script (the profile rows and the memory-log lines), not copied by hand.

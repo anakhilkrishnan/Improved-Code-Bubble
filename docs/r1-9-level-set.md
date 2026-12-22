@@ -1,6 +1,6 @@
 # R1-9: the level-set code in kernel form
 
-Status: patch 0026 (2026-12-22), with a fix in 0027: on AMReX 26.04 (your Threadripper) 0026 changed the bubble volumes in the last bits, because of how `ReduceOps` adds (section 9). With 0027 the output is identical to 0025's on AMReX 24.11 and 26.04 here; your runs to come (section 8).
+Status: patch 0026 (2026-12-22), with a fix in 0027: on AMReX 26.04 (your Threadripper) 0026 changed the bubble volumes in the last bits, because of how `ReduceOps` adds (section 9). With 0027 the output is identical to 0025's, here on AMReX 24.11 and 26.04 and on your Threadripper at np = 8 in both cases. Your runs, recorded in 0029: section 10. The cluster runs at np = 96 are to come.
 
 The numerical method is unchanged: the same tube, the same WENO5 and first-order differences, the same pseudo-time reinitialisation with the same number of iterations. Only the way the code walks over the cells and stores its working values changed. Results are bitwise identical on the CPU, and the code is now in the form Round 3 needs (section 5).
 
@@ -108,7 +108,7 @@ Still to do when the GPU and OpenMP builds come:
 - np = 8: about −1.4 s of 41 s (drop), −0.4 s of 33 s (wall).
 - np = 96: the level-set right-hand side sits on the few ranks that hold the interface (up to 4.3 s on one rank in the 0017 drop run), so a cut there also shortens the others' wait.
 
-**Runs, after the patch:** Threadripper `drop-small` and `wall-small` at np = 1 and 8, against your 0025 runs, with profiles and memlogs; then the cluster np = 96 runs of both cases, against your 0022 runs (your plan, 2026-12-22). Rows to look at: `MI_levelset`, `Interface::Reinit()`, `Interface::TubeComputeLevelSetRHS()`, `InterfaceAdvect::TubeIdentification()`, and `HypreIJ::GMRES_solve` as the yardstick. The rows `Interface::LSCIdentification()`, `Interface::LSSum()` and `Interface::LSSIdentification()` are gone; `Interface::LSReinitStart()` is new and small.
+**Runs, after the patch:** Threadripper `drop-small` and `wall-small` at np = 1 and 8, against your 0025 runs, with profiles and memlogs; then the cluster np = 96 runs of both cases, against your 0022 runs (your plan, 2026-12-22). Rows to look at: `MI_levelset`, `Interface::Reinit()`, `Interface::TubeComputeLevelSetRHS()`, `InterfaceAdvect::TubeIdentification()`, and `HypreIJ::GMRES_solve` as the yardstick. The rows `Interface::LSCIdentification()`, `Interface::LSSum()` and `Interface::LSSIdentification()` are gone; `Interface::LSReinitStart()` is new, but too small to get a row of its own: the profile counts it under `Other`.
 
 ## 9. Your first runs of 0026, and the fix in 0027
 
@@ -124,3 +124,36 @@ My check against 26.04 was a compile-only check, so it could not see this; compi
 **The fix (0027):** on the CPU both volume sums are plain loops again, one running sum in the old order, so the result does not depend on how any AMReX version implements its reductions. GPU builds keep `ReduceOps` (round-off, the agreed Round 3 bar). Nothing else in 0026 depends on the order of a sum: the residual is a maximum, the cell counts are integers, and the per-cell passes are independent. The conventions note now says so in rule C6 (`docs/round-0.5-portability-conventions.md`).
 
 **From now on** I also run the bitwise checks against a local AMReX 26.04, built like yours (`./configure`, the same compile flags), not only against 24.11.
+
+## 10. Your runs (Threadripper, 2026-12-22)
+
+**0027 against 0025 at np = 8: identical in both cases** (the checkpoints, `Data.dat` and, in the drop, both modes files; `Exec/results-p0027/`, the test script's first use). Your 0026 runs differed from 0025 at round-off before the fix (section 9), but their timings stand: 0027 changes only the order of one cheap sum.
+
+**Time, 0025 → 0026** (slowest rank; files in `Exec/results-p0025/` and `Exec/results-p0026/`):
+
+| | drop np = 1 | drop np = 8 | wall np = 1 | wall np = 8 |
+|---|---|---|---|---|
+| whole run | 166.8 → 156.4 s (−6.2 %) | 41.07 → 39.26 s (−4.4 %) | 112.9 → 113.4 s (+0.4 %) | 33.40 → 32.99 s (−1.2 %) |
+| level-set step (`MI_levelset`) | 25.85 → 15.32 s (−41 %) | 4.45 → 2.50 s (−44 %) | 4.32 → 2.43 s (−44 %) | 0.96 → 0.58 s (−39 %) |
+| right-hand side | 17.21 → 12.06 s | 2.53 → 1.54 s | 2.44 → 1.92 s | 0.54 → 0.43 s |
+| tube identification | 4.25 → 0.56 s | 0.57 → 0.15 s | 1.07 → 0.14 s | 0.18 → 0.04 s |
+| ghost fills of psi (`PhaseFieldBC`) | 1.99 → 1.73 s | 0.82 → 0.62 s | 0.22 → 0.14 s | 0.56 → 0.41 s |
+| GMRES solve (untouched, the yardstick) | 31.77 → 31.48 s | 9.17 → 9.15 s | 42.02 → 42.76 s | 14.14 → 14.15 s |
+
+- **The right-hand side's 0025 figure includes `LSCIdentification` and `LSSum`** in the drop. In the wall's 0025 profiles those two were too small to get rows of their own, so there it is the right-hand side alone.
+- **The 0027 runs at np = 8** took 39.17 s (drop) and 32.95 s (wall), as 0026's did.
+- **Against my guess (section 8):** the drop's level-set step came to 15.3 s at np = 1 against about 17 s, and the run −10.4 s against −8 to −9 s; at np = 8 −1.8 s against −1.4 s. The wall at np = 8 as guessed (−0.4 s).
+- **The wall at np = 1 is noise:** the parts R1-9 changed fell by 1.9 s, and parts it did not touch rose by 2.4 s (hypre's solve +0.74 s, the Poisson assembly +0.40 s, hypre's setup +0.20 s, the cut-cell fits +0.25 s, the pattern step +0.18 s). The assembly does the same work in every run, so the machine was a few percent slower that day. With the level set at 4 % of this run, that hides the gain.
+- **The level set is now 9.8 % of the drop at np = 1** (15.5 % before) and 2.1 % of the wall.
+- **In the wall the interface sits on few ranks:** at np = 8 the right-hand side takes 0.43 s on the slowest rank and 0.25 s on average. Spreading that work is Round 2.
+
+**Memory** (peak `VmHWM`; `Fab` = AMReX's arrays, high-water mark; per rank at np = 8):
+
+| | drop np = 1 | drop np = 8 | wall np = 1 | wall np = 8 |
+|---|---|---|---|---|
+| `VmHWM`, 0025 → 0026 | 5,794 → 5,430 MB (−364) | 786–811 → 754–773 MB | 4,878 → 4,766 MB (−112) | 564–765 → 544–751 MB |
+| `Fab`, 0025 → 0026 | 1,996 → 1,618 MB (−378) | 249 → 202 MB | 1,827 → 1,584 MB (−243) | 202–249 → 176–216 MB |
+
+- **The drop's `Fab` saving, 378 MB, is the size of the removed whole-level fields** (about 380 MB, section 2). The 0027 runs at np = 8 peak within 2 MB of 0026's.
+
+**Still to come:** the cluster runs at np = 96, both cases, with the current `main`, against your 0022 runs (your plan).

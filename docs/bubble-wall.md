@@ -1,6 +1,6 @@
 # Bubble-wall: how it differs from Bubble-Drop, and its test cases
 
-Status: 2026-12-22, patch 0026: your runs of 0025 recorded (section 9); of 0022 in 0023 (section 8). Your runs of the test cases with 0019 in sections 5–7 (patch 0020). Test cases added in 0019 (`Exec/Bubble-wall/tests`, section 4).
+Status: 2026-12-22, records commit 0029: your runs of 0026 and 0027 (R1-9) recorded (section 10); of 0025 in 0026 (section 9); of 0022 in 0023 (section 8). Your runs of the test cases with 0019 in sections 5–7 (patch 0020). Test cases added in 0019 (`Exec/Bubble-wall/tests`, section 4).
 
 ## 1. Same code, different inputs
 
@@ -174,3 +174,19 @@ R1-1b (the outer-layer weighted sums); details and the drop's numbers: `docs/r1-
 - **At np = 8 the waiting at halo exchanges fell too** (`FillBoundary_finish` 4.36 → 3.67 s on the slowest rank): the ranks that hold the interface finish their share earlier.
 - **Peak memory:** 4,954 → 4,878 MB at np = 1, 567–785 → 564–765 MB at np = 8.
 - **The level set is 3.8 % of this case at np = 1** (4.3 s; R1-9 is aimed mostly at the drop, where it is 15.5 %). In the wall the tube identification is a quarter of it, and R1-9 cuts that part by about 85 % locally (`docs/r1-9-level-set.md`, section 7).
+
+## 10. Your runs of 0026 and 0027 (Threadripper, 2026-12-22)
+
+R1-9 (the level-set code); details and the drop's numbers: `docs/r1-9-level-set.md`, section 10.
+
+- **0027 at np = 8 is identical to 0025** (the checkpoints and `Data.dat`).
+- **Time, 0025 → 0026** (slowest rank):
+
+| ranks | level-set step | tube identification | right-hand side | whole run |
+|---|---|---|---|---|
+| 1 | 4.32 → 2.43 s (−44 %) | 1.07 → 0.14 s | 2.44 → 1.92 s | 112.9 → 113.4 s |
+| 8 | 0.96 → 0.58 s (−39 %) | 0.18 → 0.04 s | 0.54 → 0.43 s | 33.40 → 32.99 s (0027: 32.95 s) |
+
+- **The whole run at np = 1 is noise:** parts R1-9 did not touch took 2.4 s longer (hypre's solve +0.74 s, the Poisson assembly +0.40 s), so the machine was a few percent slower that day, and the level set is only 4 % of this case.
+- **Peak memory:** 4,878 → 4,766 MB at np = 1 (AMReX's arrays 1,827 → 1,584 MB), 564–765 → 544–751 MB at np = 8.
+- **The level set is now 2.1 % of this case at np = 1.** What is left of it in the wall sits on the few ranks that hold the bubble (at np = 8 the right-hand side takes 0.43 s on the slowest rank, 0.25 s on average): Round 2.
