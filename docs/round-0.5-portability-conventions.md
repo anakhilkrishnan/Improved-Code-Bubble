@@ -86,7 +86,7 @@ Counts below exclude commented-out code.
 |---|---|---|---|
 | C1 | 64 `[&]` device lambdas, 1 `[=]`; shared temporaries in several | `gradPx` (`incFSI_CorrectVel.cpp:154`), intercept scratch in `GhostCellIdentification`, `Xp…Zm` in reinit, `x,y,z` in every BC routine, `umax` in `ComputeDt` | R1, alongside each perf patch |
 | C2 | 97 raw geometry pointers, 0 `GpuArray` | every kernel that uses `dx`/`prob_lo` | R1 (divisions kept) |
-| C3 | Helpers out of line in `.cpp` files | `Minimum2/Maximum2` (`WeightedENO.cpp`, used in the reinit hot loop), `WENO5_LS`, `Compute_Normal_Curvature`, `ComputePhiFromPsi` | min/max now; arithmetic helpers after the flags check |
+| C3 | Helpers out of line in `.cpp` files | `Minimum2/Maximum2` (`WeightedENO.cpp`, used in the reinit hot loop), `WENO5_LS`, `Compute_Normal_Curvature`, `ComputePhiFromPsi` (the level-set ones are in `Src/Interface/LevelSetKernels.H` since R1-9, 0026) | min/max now; arithmetic helpers after the flags check |
 | C5 | 91 MFIter loops, 3 tiled | `ErrorEst` only | R3 |
 | C6 | 70 scalar MPI reductions; sums and maxima accumulated through captured references | `ComputeDt`, `IsSteady`, `Derive` (max) → now; `ComputeVolume`, `ComputeBubbleDetails`, KE (sums) → box form or later | R1 (max/min) |
 | C8 | Lists built with `push_back` inside loops; `InterceptData` is a large array-of-structs with vectors | `GhostCellIdentification`, `TubeIdentification`, outer-fit cache | when Round 0 item 4 touches them; R3 |

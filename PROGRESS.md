@@ -38,7 +38,7 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 
 In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 4), revised on 2026-12-16 with the Bubble-wall profiles (`docs/round1-results.md`, section 7). Shares are of the single-rank run unless stated. Results so far, against the start: `docs/round1-results.md`.
 
-**Next: R1-9** (your go-ahead, 2026-12-22, once 0025 runs), written in the form Round 3 needs. R1-1b is in 0024 with its build fix in 0025, your runs to come; R1-8 (0022) is recorded in 0023.
+**Next: your runs of 0026 (R1-9)** on the Threadripper, then the cluster runs of 0025 and 0026 together (your plan, 2026-12-22). R1-1b (0024, 0025) is recorded in 0026, R1-8 (0022) in 0023. The Round 1 items left are each 1–4 % of a run (`docs/round1-results.md`, section 7); what comes after R1-9 is your call: those items in kernel form, or the OpenMP build first (Round 3).
 
 - [x] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed (49.6 %).
   - [x] ~~Counting mode `ghost.outer_fit_pattern_stats = 1`~~ (0007). Local 48³ run, 2 steps: 125,056 outer-layer cells per geometry with only 28,040 distinct patterns (22 %); the next three geometries brought no new pattern, the fourth 520 (0.4 %).
@@ -72,8 +72,20 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [x] **R1-1b** (found during R1-3) ~~Outer-layer weighted sums~~: `FIVC_layer_work`, 8.3 % at np = 1 after 0014; in your 0022 runs 9 % of `drop-small` and 4 % of `wall-small` at np = 1, and the pattern step 3 % and 10 %. Bitwise identical. Record: `docs/r1-1-outer-fit-pattern-reuse.md`, section 9.
   - [x] ~~Precompute the stencil offsets as plain array offsets per box; same products in the same order~~ (a per-box table of block offsets, one pass for the three outputs, weights stored point by point, a prefetch hint): locally −33 % of the weighted sums in both cases
   - [x] ~~Two trims to the new-pattern fits: skip the velocity solve whose result is not used, and the two scratch boxes per pattern~~ (also the right-hand side and its reduction; patterns read row by row): the pattern step −15 % locally
-  - [ ] Your runs, after the patch: Threadripper `wall-small` and `drop-small` at np = 1 and 8, against your 0022 runs, with profiles and memlogs
-- [ ] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 %; in 0017 14 % of Bubble-Drop at np = 1 and 15 % at np = 96, but 3–6 % of Bubble-wall)
+  - [x] ~~Your runs, after the patch: Threadripper `wall-small` and `drop-small` at np = 1 and 8, against your 0022 runs, with profiles and memlogs~~ (2026-12-22, recorded in 0026; section 9.7 of the note): all identical. np = 1: −8.5 s (−4.8 %, drop) and −5.4 s (−4.6 %, wall), more than my guess; np = 8: −1.6 % and −3.9 %. The weighted sums −45 to −48 % at np = 1. Peaks −50 MB (drop) and −76 MB (wall) at np = 1
+  - [ ] Cluster runs at np = 96, after R1-9 (your plan), together with 0026
+- [x] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 % in the Round 0 study; in your 0025 runs 15.5 % of `drop-small` and 3.8 % of `wall-small` at np = 1). Done in 0026, in the form Round 3 needs; bitwise identical. Design note and record: `docs/r1-9-level-set.md`.
+  - [x] ~~Per-cell arithmetic in one header of forced-inline kernels (`LevelSetKernels.H`): WENO5, HOUC5/3, first order, the right-hand side, the start values, the transport source~~: no out-of-line call per cell
+  - [x] ~~Right-hand side in one pass over the tube cells, with `LSCIdentification` and `LSSum` folded in~~
+  - [x] ~~Working values per tube cell instead of six whole-level fields on every level~~ (84 bytes per cell of every level and interface; about 380 MB in `drop-small` at np = 1); start values for the tube cells only
+  - [x] ~~Stages as one pass each; the residual and next start folded into the last stage~~
+  - [x] ~~Tube identification with three separable maximum filters (27 reads → 9), no `setVal`, lists keep their capacity~~
+  - [x] ~~Transport, the boundary mirror of psi and the volume sums in kernel form (`ParallelFor`, `ReduceOps` in box form)~~
+  - [x] ~~Lists as device vectors, built in the old order; on GPU builds by count and scan (tested on the CPU with `-DINCFSI_LIST_SCAN`)~~
+  - Locally (np = 1, alternating pairs): the level-set step −32 % (drop) and −56 % (wall); tube identification −85 to −89 %; right-hand side −18 to −26 %; peaks −39 and −50 MB. Identical output in all checks, also with `LS_Reinit.split_box` and `HOUC = true`.
+  - [ ] Your runs, after the patch: Threadripper `drop-small` and `wall-small` at np = 1 and 8, against your 0025 runs, with profiles and memlogs; then np = 96 on the cluster (both cases, with 0025's)
+  - [ ] Your call, not proposed: every reinitialisation runs all `LS_Reinit.maxIter` iterations (20 in the drop, 10 in the wall); its tolerance of 1e-6 is never reached, so this setting fixes the cost of the step (note, section 1)
+  - [ ] Maybe: the two sides of WENO5 in the two lanes of an SSE2 register, −20 % of the right-hand side with the same bits, but a second, CPU-only copy of the WENO5 code (note, section 7)
 - [ ] **R1-2** FillPatch: persistent temporaries, no redundant exchanges, in-place fill on level 0 (1 % at test size; larger at production size; needs a verify run)
 - [ ] **R1-4** Mask sweeps: label the layers from the band only; recompute coarse-level masks only where needed (list order kept)
 - [ ] **R1-7** Remove halo exchanges whose result is never used (exchanges 1.3 % at test size)
@@ -119,7 +131,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - **Order:** R1-9 and the remaining Round 1 and 2 items are written in the Round 3 form (convention list in `docs/round-0.5-portability-conventions.md`) wherever that keeps the CPU path bitwise identical; the switch to OpenMP or CUDA builds comes after.
 
 - [ ] **R3-13** Kernel hygiene in every `ParallelFor`. Mostly bitwise on CPU, so it can go in during Rounds 1–2.
-- [ ] **R3-14** GPU-friendly interface data: structure-of-arrays storage, scan-built lists, batched fits
+- [ ] **R3-14** GPU-friendly interface data: structure-of-arrays storage, scan-built lists, batched fits. The level set's tube lists and reinitialisation values are done (R1-9, 0026)
 - [ ] **R3-15** Poisson on GPU: hypre CUDA build, device-side assembly, check the smoother choice. The cluster's hypre 2.32.0 is built for CPU only: no OpenMP, no GPU, 32-bit integers, optimised and without FMA or fast-math (2026-12-16; `docs/poisson-hypre.md`, section 7). Threaded or GPU smoothing does not give the same arithmetic.
 - [ ] OpenMP AMReX build (`USE_OMP = TRUE`, `./configure` route), once the solver's loops are thread-safe
 - [ ] CUDA AMReX build (`USE_CUDA = TRUE`, `CUDA_ARCH` set for the card, `./configure` route)

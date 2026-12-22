@@ -50,8 +50,6 @@ public:
 private:
 	/**************************** functions *********************************/
 
-	bool nbrTTube(amrex::Array4<amrex::Real> const &psi, const amrex::Box &bx);
-
 	bool HOUC = false;
 
 	/************************************************************************/

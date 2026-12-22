@@ -26,6 +26,7 @@ What is planned and what is done: `PROGRESS.md`. Every patch: `CHANGES.md`. How 
 | `r1-1-outer-fit-pattern-reuse.md` | R1-1, R1-1b, R1-1c: outer-layer fits reused by stencil pattern |
 | `r1-3-cut-cell-fits.md` | R1-3: the cut-cell fit passes |
 | `r1-10-modal-analysis.md` | R1-10: the spherical-harmonic modal analysis (figures in `figures/`) |
+| `r1-9-level-set.md` | R1-9: the level-set code (tube, transport, reinitialisation) in kernel form, with its working values per tube cell |
 | `poisson-hypre.md` | R1-8: the pressure solve, and what comes from hypre |
 | `r1-8-amrex-hypre-guide.md` | R1-8: how to couple AMReX to hypre well (a guide for anyone doing it), and what R1-8 changed, gained and how it was checked |
 

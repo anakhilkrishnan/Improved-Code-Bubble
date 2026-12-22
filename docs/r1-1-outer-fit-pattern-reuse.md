@@ -169,7 +169,7 @@ A 60-step local run (32³, np = 1, option A inputs, counting mode on, memory log
 
 ## 9. R1-1b: faster weighted sums, lighter new-pattern fits (2026-12-22)
 
-Status: patch 0024, sent together with 0023 (the records of your 0022 runs). Checked locally; your runs to come (section 9.6).
+Status: patch 0024, sent together with 0023 (the records of your 0022 runs), with its build fix in 0025. Your Threadripper runs of 0025 (2026-12-22) are in section 9.7, recorded in 0026; the cluster runs follow after R1-9 (your plan).
 
 ### 9.1 What the weighted sums cost
 
@@ -229,3 +229,21 @@ The changed files compile without warnings of their own, also with `AMREX_DEBUG`
 ### 9.6 What it may give on your machines
 
 A guess from your 0022 profiles and the local fractions above (−32 to −38 % of the sums, −15 % of the pattern step): about 6–7 s of the 175 s `drop-small` run at np = 1 (3–4 %), about 3–3.5 s of the 118 s `wall-small` run (3 %), and 3 % at np = 8 in both. The sums depend on memory speed, which differs between machines, and my estimate for R1-8 was too high by more than half; your runs will tell.
+
+### 9.7 Your runs of 0025 (Threadripper, 2026-12-22)
+
+`drop-small` and `wall-small` at np = 1 and 8, against your 0022 runs. The cluster runs come after R1-9 (your plan, 2026-12-22).
+
+- **Output identical** in all four cases (checkpoints, `Data.dat`, and the modes files of the drop); at np = 8 only the order of the FABs in the checkpoint files differs.
+- **Time** (slowest rank; the GMRES solve, untouched, agrees within 0.7 % in each pair, so the totals compare):
+
+| | weighted sums (`FIVC_layer_work`) | pattern step (`assignOuterFitPatterns`) | outer layers in all (`FillInVelocityComponents()_outerlayers`) | whole run |
+|---|---|---|---|---|
+| `drop-small`, np = 1 | 16.09 → 8.90 s (−45 %) | 5.78 → 4.56 s (−21 %) | 18.49 → 11.38 s | 175.3 → 166.8 s (−4.8 %) |
+| `drop-small`, np = 8 | 3.73 → 3.17 s | 0.76 → 0.60 s | 4.89 → 4.47 s | 41.75 → 41.07 s (−1.6 %) |
+| `wall-small`, np = 1 | 4.45 → 2.31 s (−48 %) | 11.67 → 9.95 s (−15 %) | 5.46 → 3.31 s | 118.3 → 112.9 s (−4.6 %) |
+| `wall-small`, np = 8 | 1.61 → 1.17 s | 2.45 → 2.05 s | 3.84 → 3.21 s | 34.77 → 33.40 s (−3.9 %) |
+
+- **More than my guess of section 9.6** (6–7 s and 3–3.5 s at np = 1): the sums gained 45–48 % on your machine against 33 % here, so the one-pass loop suits your machine's processor and memory better than mine.
+- **At np = 8 the wall gained more than its own sums:** the ranks with interface work finish earlier, so the others wait less at the halo exchanges (`FillBoundary_finish` 4.36 → 3.67 s on the slowest rank).
+- **Peak memory** (`VmHWM`): drop np = 1 5,844 → 5,794 MB, np = 8 796–819 → 786–811 MB; wall np = 1 4,954 → 4,878 MB, np = 8 567–785 → 564–765 MB. AMReX's arrays (`Fab`) are unchanged; the saving is the patterns' smaller storage (74N instead of 84N bytes).

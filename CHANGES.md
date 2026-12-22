@@ -525,3 +525,26 @@ Each entry gives:
 - **Checked by Claude:**
   - every source file compiles against AMReX 24.11 and passes a syntax check against AMReX 26.04 with `-std=c++17` (0024's two errors reproduce there, at the lines you reported);
   - output identical to 0022 for the 32³ drop at np = 1 and `wall-small` (5 levels) at np = 2.
+
+## 0026: R1-9, the level-set code in kernel form; records of your 0025 runs (2026-12-22)
+
+- **Patch:** `0026-R1-9-level-set-kernels-records-of-the-0025-runs.patch` (one patch for both, your request, 2026-12-22)
+- **Items:** R1-9; R1-1b (your runs)
+- **Files:**
+  - `Src/Interface/LevelSetKernels.H` (new), `Interface.H`, `Interface.cpp`, `LSReinit.cpp`, `InterfaceAdvect.H`, `InterfaceAdvect.cpp`, `AdvectLS_helper.cpp`;
+  - `docs/r1-9-level-set.md` (new); `docs/r1-1-outer-fit-pattern-reuse.md` (section 9.7), `docs/round1-results.md`, `docs/memory-profiles.md` (section 8), `docs/bubble-wall.md` (section 9), `docs/round-0.5-portability-conventions.md` (one line), `docs/README.md`;
+  - `PROGRESS.md`, `CHANGES.md`.
+- **What and why** (details: `docs/r1-9-level-set.md`):
+  - **The per-cell arithmetic** of the level set (WENO5, HOUC5/3, first order, the reinitialisation's right-hand side and start values, the transport source, the volume fraction) is in one header of forced-inline kernels, each defined once. The right-hand side no longer calls WENO5 and `Maximum2`/`Minimum2` out of line for every cell.
+  - **The right-hand side is one pass** over the tube cells; `LSCIdentification` and `LSSum`, two more passes that wrote two whole-level fields, are folded into it.
+  - **The reinitialisation keeps its working values per tube cell** (five numbers and a 6-bit mask, 44 bytes) instead of six whole-level fields on every level (84 bytes per cell of every level and interface, about 380 MB in `drop-small` at np = 1). Its start values are computed for the tube cells only. Each stage is one pass; the residual and the next start are folded into the last stage.
+  - **The tube identification** finds the outer layer with three separable maximum filters (9 reads per cell instead of 27 box-iterator steps with a domain test each), writes the mask in one pass and keeps the lists' capacity.
+  - **Round 3 form:** `[=]` kernels over boxes and lists, `dx` as `GpuArray`, `ReduceOps` for the residual and the volume sums, the lists and per-cell values as device vectors. On GPU builds the lists are built by count and scan in the same order (tested on the CPU with `-DINCFSI_LIST_SCAN`). The two `exit(1)` mask checks in per-cell loops are debug assertions (the lists hold masks 1–3 only).
+  - **Your 0025 runs** (Threadripper, np = 1 and 8, both cases): recorded in the R1-1 note (section 9.7), the results page, the memory page and the Bubble-wall page.
+- **Effect on results:** bitwise identical. Every per-cell value is the same expression on the same numbers; the removed fields were only read at tube cells; the cells of each pass are independent and the lists keep their order; the residual is a maximum taken with the same comparison; the volume sums add the same terms in the same order.
+- **Checked by Claude** (local, against 0025):
+  - **Output identical:** the 32³ drop at np = 1 and 2; `wall-small` with 5 levels at np = 1 and 2; the drop at np = 2 with `LS_Reinit.split_box = 16`; the drop at np = 1 with `HOUC = true`; the scan-built lists (`-DINCFSI_LIST_SCAN`) at np = 2, also with `split_box = 16`.
+  - **Time, np = 1, two alternating pairs:** the level-set step −32 % (drop) and −56 % (wall); tube identification −85 to −89 %; right-hand side −18 to −26 %.
+  - **Peak memory:** drop 1,616 → 1,577 MB, wall 2,144 → 2,094 MB.
+  - **Compilers:** both solvers build against AMReX 24.11 with no new warnings, also with `AMREX_DEBUG`; all 35 source files pass a syntax check against AMReX 26.04.
+- **Your 0025 runs, in short:** all identical to 0022. np = 1: 175.3 → 166.8 s (drop, −4.8 %) and 118.3 → 112.9 s (wall, −4.6 %); np = 8: 41.75 → 41.07 s and 34.77 → 33.40 s. The weighted sums −45 to −48 % at np = 1. Peaks −50 MB (drop) and −76 MB (wall) at np = 1.

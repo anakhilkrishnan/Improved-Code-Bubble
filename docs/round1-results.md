@@ -1,14 +1,14 @@
 # Round 1 results so far
 
-Status: 2026-12-22, after patch 0022 (recorded in 0023): Bubble-Drop and, since 0020, Bubble-wall (sections 3 and 7). Each records patch updates this page.
+Status: 2026-12-22, after patch 0025 (R1-1b, recorded in 0026): Bubble-Drop and, since 0020, Bubble-wall (sections 3 and 7). R1-9 (0026) awaits your runs. Each records patch updates this page.
 
 ## 1. In short
 
 - **Same results.** Every patch was checked bitwise at np = 1 and np = 8 on the Threadripper, and locally at np = 1 and 2. One agreed exception (R1-3 part b, 0014): the default now gives results bitwise identical to `ghost.cut_fit_cache = 0` instead of the old default. Against the old default the difference is round-off: locally, at most 8e-15 in the velocities after 4 steps. `ghost.cut_fit_cache = 1` still reproduces the old default bit for bit.
   - A second agreed exception (R1-10, 0017): the modes files (`Output/modes/*.dat`) change at round-off level, because the modal analysis now uses a distributed least squares. All real modes print as before, and the values are more accurate than before. The flow output stays bitwise identical; `sph_method = serial` reproduces the old modes files byte for byte.
-- **Time.** A single-rank run takes about a third of the time it took at the start, about 2.9 times faster. An 8-rank run is 3 to 4 times faster. The 96-rank cluster run (`drop-medium`) is 3.1 times faster: 276 s → 89.6 s.
+- **Time.** A single-rank run takes about a third of the time it took at the start, about 3.1 times faster. An 8-rank run is 3 to 4 times faster. The 96-rank cluster run (`drop-medium`) is 3.1 times faster: 276 s → 89.6 s.
 - **Memory.** Locally, peak memory is a third lower than at the start. Patch 0014 alone saved 1.3 GB at np = 1 (`drop-small`) and about 190 MB per rank at np = 8. Patch 0017 lowered the worst rank's peak at np = 96 by 137 MB.
-- **Bubble-wall** (test cases since 0019, your runs of 2026-12-16 and 2026-12-22): 1.7 times faster at np = 1, 1.3 times at np = 8, 1.6 times at np = 96 (182.4 s → 115.6 s). The output is identical to 0008's at np = 1 and 8 with `ghost.cut_fit_cache = 1`, and the default is identical to `ghost.cut_fit_cache = 0`. In this case hypre's solver takes 30–48 % of the run, and Round 1 does not touch it (section 7).
+- **Bubble-wall** (test cases since 0019, your runs of 2026-12-16 and 2026-12-22): 1.8 times faster at np = 1, 1.4 times at np = 8, 1.6 times at np = 96 (182.4 s → 115.6 s). The output is identical to 0008's at np = 1 and 8 with `ghost.cut_fit_cache = 1`, and the default is identical to `ghost.cut_fit_cache = 0`. In this case hypre's solver takes 30–48 % of the run, and Round 1 does not touch it (section 7).
 - **Where it came from.** The interface fits now take a fifth of the time they took at the start: the outer-layer fits (R1-1) and the cut-cell fits (R1-3). The modal analysis (R1-10) went from 133 s on one rank, with the other 95 waiting, to about 1 s spread over all ranks. Our Poisson code around hypre (R1-8, 0022) lost about a third at np = 96 and a fifth to a third at np = 1, 2–4.5 % of a run (`docs/r1-8-amrex-hypre-guide.md`, section B7). The work no patch has touched costs what it cost before.
 
 ## 2. Same machine, same sitting
@@ -28,11 +28,11 @@ Claude's machine, nothing else running. The 32³ variant of `drop-small` ran 4 s
 
 **Bubble-Drop** (`drop-small` on the Threadripper, `drop-medium` on the cluster):
 
-| ranks | baseline | 0009 | 0011 | 0013 | 0014 | 0017 | 0022 |
-|---|---|---|---|---|---|---|---|
-| 1 | 877 s (busy machine); 515 s (option A pair, 2026-12-10) | 496 s | | 230 s | 193 s | 178.9 s | **175.3 s** |
-| 8 | 177 s | 113.8 s | 67.5 s | 65.3 s | 58.8 s | 41.9 s | **41.8 s** |
-| 96 (`drop-medium`, cluster) | 276 s / 280 s | | | | 221.6 s | 90.6 s | **89.6 s** |
+| ranks | baseline | 0009 | 0011 | 0013 | 0014 | 0017 | 0022 | 0025 |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 877 s (busy machine); 515 s (option A pair, 2026-12-10) | 496 s | | 230 s | 193 s | 178.9 s | 175.3 s | **166.8 s** |
+| 8 | 177 s | 113.8 s | 67.5 s | 65.3 s | 58.8 s | 41.9 s | 41.8 s | **41.1 s** |
+| 96 (`drop-medium`, cluster) | 276 s / 280 s | | | | 221.6 s | 90.6 s | **89.6 s** | (after R1-9) |
 
 **Reading these across days.** Other jobs run on the Threadripper, so totals from different days do not compare directly. As a yardstick I use six regions that no patch has touched:
 - the GMRES solve and setup;
@@ -50,17 +50,20 @@ At np = 1 these regions took 119 s in the baseline run, 129 s in the 0009 run, a
   - **0017:** the modal analysis takes 1.3 s on the slowest rank, and the waiting it caused has gone (section 6).
   - **0022:** our Poisson code around hypre 5.1 → 3.5 s on the slowest rank. hypre's own solve was 3.5 % faster in this run too, which R1-8 cannot cause (the cluster's nodes and traffic differ between runs), so read the 1 s as partly chance.
 - **0022 at np = 1 and 8:** the GMRES solve agrees within 0.1 %, so the totals compare: −3.6 s at np = 1, noise at np = 8.
+- **0025 (R1-1b) at np = 1 and 8:** the GMRES solve agrees within 0.5 %: −8.5 s (−4.8 %) at np = 1, −0.7 s at np = 8 (`docs/r1-1-outer-fit-pattern-reuse.md`, section 9.7).
+- **np = 1 against the start:** 515 s → 166.8 s, **3.1 times faster** (2.7 to 3.4 times, given the spread of the yardstick).
 
 **Bubble-wall** (`wall-small` on the Threadripper, `wall-medium` on the cluster; `docs/bubble-wall.md`, section 5):
 
-| ranks | 0008 | 0019 | 0022 | speed-up |
-|---|---|---|---|---|
-| 1 | 206.4 s | 121.0 s | **118.3 s** | 1.7× |
-| 8 | 45.5 s | 34.9 s | **34.8 s** | 1.3× |
-| 96 (`wall-medium`) | 182.4 s | 121.0 s | **115.6 s** | 1.6× |
+| ranks | 0008 | 0019 | 0022 | 0025 | speed-up |
+|---|---|---|---|---|---|
+| 1 | 206.4 s | 121.0 s | 118.3 s | **112.9 s** | 1.8× |
+| 8 | 45.5 s | 34.9 s | 34.8 s | **33.4 s** | 1.4× |
+| 96 (`wall-medium`) | 182.4 s | 121.0 s | **115.6 s** | (after R1-9) | 1.6× |
 
 - **The GMRES solve, untouched, takes the same time in each pair** to within 1 %, so these totals compare directly.
 - **0022 (R1-8)** gained most at np = 96 (−4.5 %): there every rank also waits less in hypre's setup for the slowest rank's assembly.
+- **0025 (R1-1b):** −4.6 % at np = 1 and −3.9 % at np = 8, where the ranks also wait less at the halo exchanges.
 - **The speed-up is smaller than in the drop** because hypre takes a larger share of this case. The interface velocity fits alone went from 119.6 to 35.1 s at np = 1, and from 100.9 to 42.8 s at np = 96.
 
 ## 4. Where the gain came from (np = 1)
@@ -106,6 +109,10 @@ Values are min … max over the ranks. `VmRSS` is the memory held after step 8; 
 | Bubble-wall, np = 1, 0022 | 3,940 MB | 4,954 MB |
 | Bubble-wall, np = 8, 0022 | 507–722 MB per rank | 567–785 MB |
 | Bubble-wall, np = 96, 0022 (end of run) | 620–830 MB per rank | 649–862 MB |
+| np = 1, 0025 | 5,335 MB | 5,794 MB |
+| np = 8, 0025 | 705–766 MB per rank | 786–811 MB |
+| Bubble-wall, np = 1, 0025 | 3,921 MB | 4,878 MB |
+| Bubble-wall, np = 8, 0025 | 534–690 MB per rank | 564–765 MB |
 
 - **No memory log of the baseline at this size:** the memory report came with 0011.
 - **Locally the whole series saves a third** (section 2).
@@ -114,7 +121,9 @@ Values are min … max over the ranks. `VmRSS` is the memory held after step 8; 
 
 - **0022 (R1-8) keeps the coarse/fine masks until the next regrid:** 1–14 MB more in AMReX's arrays, and peaks within −15 to +23 MB of before (`docs/r1-8-amrex-hypre-guide.md`, section B7).
 
-Details: `docs/memory-profiles.md`, sections 3, 5, 6 and 7.
+- **0025 (R1-1b) lowers the peaks by 50–76 MB at np = 1** and 3–20 MB per rank at np = 8: the patterns' smaller storage. AMReX's arrays are unchanged.
+
+Details: `docs/memory-profiles.md`, sections 3, 5, 6, 7 and 8.
 
 ## 6. Where the time goes now (0017)
 
@@ -181,6 +190,6 @@ Slowest rank's time for each item, as a share of the run. Bubble-wall: 0019; Bub
 - **Level set** (R1-9): large in the drop, small in the wall.
 - **Waiting at halo exchanges:** Round 2. Part of it, spreading the outer-layer work over the ranks, keeps results bitwise identical (R2-11b).
 
-**Since then** (2026-12-22): R1-8 is done (0022, recorded in 0023): our Poisson code around hypre is now 8.5 %, 5.6 % and 5.2 % of the wall runs and 3.8 %, 2.5 % and 3.9 % of the drop runs. R1-1b (0024, the outer-layer weighted sums and new-pattern fits) awaits your runs.
+**Since then** (2026-12-22): R1-8 is done (0022, recorded in 0023): our Poisson code around hypre is now 8.5 %, 5.6 % and 5.2 % of the wall runs and 3.8 %, 2.5 % and 3.9 % of the drop runs. R1-1b is done (0024 and 0025, recorded in 0026): −4.8 % and −4.6 % of the drop and wall runs at np = 1. R1-9 (0026, the level-set code) awaits your runs (`docs/r1-9-level-set.md`).
 
-**Proposed next** (`PROGRESS.md`; both items help both cases): R1-8, then R1-1b (both done by 0024); then R1-9. Round 1's steps are getting smaller: each remaining item is worth about 4–11 % of a run. The larger gains are now in Round 2 (the waiting) and in the numerical choices listed above, which are yours to make.
+**Proposed next** (`PROGRESS.md`): R1-8, R1-1b and R1-9 are done (0022–0026). The Round 1 items left are each worth about 1–4 % of a run. The larger gains are now in Round 2 (the waiting), in Round 3 (OpenMP and GPU), and in the numerical choices listed above, which are yours to make.

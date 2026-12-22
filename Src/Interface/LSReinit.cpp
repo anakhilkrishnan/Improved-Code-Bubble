@@ -1,5 +1,6 @@
 #include "Interface.H"
-#include <AdvectLS_helper.H>
+#include <AMReX_Reduce.H>
+#include <LevelSetKernels.H>
 #include <WeightedENO.h>
 #include <hocp.hpp>
 
@@ -56,82 +57,37 @@ void Interface::LSReinit()
     LS_Iter = 0;
     LS_REINIT_TOL = 0.0;
 
-    //! fill ls_gamma, nbr psi used 1 layer
-    LSGammaIdentification();
+    //! R1-9: everything the iterations use is kept per tube cell (LS_Tube_, LS_SMask_), in the order of Index_, and
+    //! every loop is over the tube cells; each loop's cells are independent (a stage reads psi around a cell and writes
+    //! that cell only after the right-hand side of every cell is computed). Same values as the whole-box fields before.
 
-    //! fill LS_S and LS_R, nbr psi used 1 layer
-    LSSIdentification();
-
-    //! interface cells: LS_Gamma and LS_S do not change during the iterations, so LS_Dealta and LS_Sum
-    //! are zero outside these cells for the whole reinitialisation and only these cells are recomputed
-    //! a fresh object: LayoutData::define keeps the vectors it already holds (m_data.resize), so defining again
-    //! appended this call's cells to those of every earlier call (exact, the extra cells recompute zeros, but the
-    //! list grew until the next regrid that changed the grids)
-    LS_GammaIndex_ = amrex::LayoutData<std::vector<amrex::IntVect>>(LS_Gamma.boxArray(), LS_Gamma.DistributionMap());
-    for (amrex::MFIter mfi(LS_Gamma); mfi.isValid(); ++mfi)
-    {
-        auto &gidx = LS_GammaIndex_[mfi];
-        const auto ls_gamma = LS_Gamma.const_array(mfi);
-        amrex::Loop(mfi.validbox(), [&](int i, int j, int k)
-        {
-            if (ls_gamma(i, j, k) > 0) gidx.emplace_back(AMREX_D_DECL(i, j, k));
-        });
-    }
-    LS_Dealta.setVal(0.0);
-    //! BUGFIX 11/07/2023 (see LSSum): LS_Sum must be zero outside the interface cells
-    LS_Sum.setVal(0.0);
+    //! sign, psi, interface directions and ratio at the start; psi at the start of the first stage. nbr psi used 1 layer
+    LSReinitStart();
 
     //! ghost layers read inside the iterations: 3 (WENO5; the other stencils use 1); the remaining
     //! layers are filled once after the iterations
     const int ng_iter = std::min(3, psi.nGrow());
 
-    //! fill LS_Sourec comp 1 and 2
-    for (amrex::MFIter mfi(LS_Source); mfi.isValid(); ++mfi)
-    {
-        const amrex::Box &bx = mfi.validbox();
-        auto source = LS_Source.array(mfi);
-        const auto& f = psi.const_array(mfi);
-
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-        {
-            source(i, j, k, 2) = f(i, j, k);
-            source(i, j, k, 1) = f(i, j, k) / std::sqrt(f(i, j, k) * f(i, j, k) + dx[0] * dx[0]);
-        });
-    }
-
     do
     {
-        for (amrex::MFIter mfi(LS_Source); mfi.isValid(); ++mfi)
-        {
-            auto source = LS_Source.array(mfi);
-            const auto &f = psi.const_array(mfi);
+        //! psi at the start of this iteration is in LS_PSIS: from LSReinitStart, then from the last stage below
 
-            const auto &index = Index_[mfi];
-
-            for (auto &&cell : index)
-            {
-                source(cell, 3) = f(cell);
-            }
-        }
-
-        //! 1. LS_Delta fill in LSCIdentification, nbr psi used 1 layer
-        //! 2. LS_Sum fill, nbr psi used 1 layer
-        //! 3. using weno5 find LS_Source component 0
-        //!    in WENO5 3 nbrs of psi are required               
+        //! the right-hand side (LS_RHS) from psi; WENO5 uses 3 nbrs of psi, the interface terms 1
         TubeComputeLevelSetRHS();
 
-        for (amrex::MFIter mfi(LS_Source); mfi.isValid(); ++mfi)
+        for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
         {
-            auto source = LS_Source.array(mfi);
             const auto &f = psi.array(mfi);
-
             const auto &index = Index_[mfi];
+            const int n = static_cast<int>(index.size());
+            const amrex::IntVect *cells = index.data();
+            const amrex::Real *t = LS_Tube_[mfi].data();
+            const amrex::Real *src0 = t + LS_RHS * n, *src3 = t + LS_PSIS * n;
 
-            for (auto &&cell : index)
+            amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
             {
-                f(cell) = source(cell, 3) + tau * source(cell, 0);
-            }
+                f(cells[m]) = src3[m] + tau * src0[m];
+            });
         }
 
         //? WILL THERE BE NEED TO FILL THE C/F GHOST CELLS?
@@ -140,48 +96,54 @@ void Interface::LSReinit()
         //? SHOULD THERE BE A SYNC OF PROCESSORS BEFORE DOING THIS STEP?
         TubeComputeLevelSetRHS();
 
-        for (amrex::MFIter mfi(LS_Source); mfi.isValid(); ++mfi)
+        for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
         {
-            auto source = LS_Source.array(mfi);
             const auto &f = psi.array(mfi);
             const auto &index = Index_[mfi];
+            const int n = static_cast<int>(index.size());
+            const amrex::IntVect *cells = index.data();
+            const amrex::Real *t = LS_Tube_[mfi].data();
+            const amrex::Real *src0 = t + LS_RHS * n, *src3 = t + LS_PSIS * n;
 
-            for (auto &&cell : index)
+            amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
             {
-                f(cell) = 0.75 * source(cell, 3) + 0.25 * f(cell) + 0.25 * tau * source(cell, 0);
-            }
+                const amrex::IntVect cell = cells[m];
+                f(cell) = 0.75 * src3[m] + 0.25 * f(cell) + 0.25 * tau * src0[m];
+            });
         }
 
         PhaseFieldBC(ng_iter);
         TubeComputeLevelSetRHS();
 
-        for (amrex::MFIter mfi(LS_Source); mfi.isValid(); ++mfi)
+        //! the last stage, the residual (a maximum, in ReduceOps; PhaseFieldBC below changes no valid cell, so it can be
+        //! taken here) and psi for the next iteration's start
+        amrex::ReduceOps<amrex::ReduceOpMax> reduce_op;
+        amrex::ReduceData<amrex::Real> reduce_data(reduce_op);
+        using ReduceTuple = typename decltype(reduce_data)::Type;
+        for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
         {
-            auto source = LS_Source.array(mfi);
             const auto &f = psi.array(mfi);
-
             const auto &index = Index_[mfi];
+            const int n = static_cast<int>(index.size());
+            const amrex::IntVect *cells = index.data();
+            amrex::Real *t = LS_Tube_[mfi].data();
+            const amrex::Real *src0 = t + LS_RHS * n;
+            amrex::Real *src3 = t + LS_PSIS * n;
 
-            for (auto &&cell : index)
+            reduce_op.eval(n, reduce_data, [=] AMREX_GPU_DEVICE(int m) noexcept -> ReduceTuple
             {
-                f(cell) = (1.0/3.0) * source(cell, 3) + (2.0/3.0) * f(cell) + (2.0/3.0) * tau * source(cell, 0);
-            }
+                const amrex::IntVect cell = cells[m];
+                const amrex::Real fn = (1.0/3.0) * src3[m] + (2.0/3.0) * f(cell) + (2.0/3.0) * tau * src0[m];
+                f(cell) = fn;
+                const amrex::Real res = std::fabs(src3[m] - fn);
+                src3[m] = fn;
+                return {res};
+            });
         }
 
         PhaseFieldBC(ng_iter);
-        Residue = 0.0;
-        for (amrex::MFIter mfi(LS_Source); mfi.isValid(); ++mfi)
-        {
-            auto source = LS_Source.array(mfi);
-            const auto &f = psi.array(mfi);
-            const auto &index = Index_[mfi];
-
-            for (auto &&cell : index)
-            {
-                if (Residue < fabs(source(cell, 3) - f(cell)))
-                    Residue = fabs(source(cell, 3) - f(cell));
-            }
-        }
+        //! the maximum from 0 (none of the values is negative; 0 when this rank has no tube cells)
+        Residue = amrex::max(amrex::Real(0.0), amrex::get<0>(reduce_data.value(reduce_op)));
 
         amrex::ParallelDescriptor::ReduceRealMax(Residue);
         LS_REINIT_TOL = Residue;
@@ -221,8 +183,14 @@ void Interface::LSReinitSplit()
         const auto mask = Mask_.const_array(mfi);
         for (const auto &is : chopped.intersections(mfi.validbox()))
         {
-            long n = 0;
-            amrex::LoopOnCpu(is.second, [&](int i, int j, int k) { if (mask(i, j, k) > 0) n++; });
+            amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
+            amrex::ReduceData<amrex::Long> reduce_data(reduce_op);
+            using ReduceTuple = typename decltype(reduce_data)::Type;
+            reduce_op.eval(is.second, reduce_data, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept -> ReduceTuple
+            {
+                return {(mask(i, j, k) > 0) ? amrex::Long(1) : amrex::Long(0)};
+            });
+            const long n = amrex::get<0>(reduce_data.value(reduce_op));
             cost[is.first] += static_cast<amrex::Real>(n);
         }
     }
@@ -248,15 +216,15 @@ void Interface::LSReinitSplit()
     s_psi.ParallelCopy(psi, 0, 0, 1, amrex::IntVect(0), psi.nGrowVect(), period);
     amrex::iMultiFab s_mask(sba, sdm, 1, 0);
     s_mask.ParallelCopy(Mask_, 0, 0, 1, amrex::IntVect(0), amrex::IntVect(0), period);
-    amrex::LayoutData<std::vector<amrex::IntVect>> s_index(sba, sdm);
+    amrex::LayoutData<CellList> s_index(sba, sdm);
     for (amrex::MFIter mfi(s_mask); mfi.isValid(); ++mfi)
     {
         const auto mask = s_mask.const_array(mfi);
-        auto &idx = s_index[mfi];
-        amrex::LoopOnCpu(mfi.validbox(), [&](int i, int j, int k) { if (mask(i, j, k) > 0) idx.emplace_back(AMREX_D_DECL(i, j, k)); });
+        lsk::appendCells(mfi.validbox(), [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { return mask(i, j, k) > 0; },
+                         s_index[mfi]);
     }
-    amrex::iMultiFab s_gamma(sba, sdm, 1, 0), s_s(sba, sdm, 6, 0);
-    amrex::MultiFab s_r(sba, sdm, 1, 0), s_delta(sba, sdm, 1, 0), s_sum(sba, sdm, 1, 0), s_source(sba, sdm, 4, 0);
+    amrex::LayoutData<amrex::Gpu::DeviceVector<amrex::Real>> s_tube(sba, sdm);
+    amrex::LayoutData<amrex::Gpu::DeviceVector<int>> s_smask(sba, sdm);
     BL_PROFILE_VAR_STOP(bl_setup);
 
     auto swap_all = [&]()
@@ -264,17 +232,12 @@ void Interface::LSReinitSplit()
         std::swap(psi, s_psi);
         std::swap(Mask_, s_mask);
         std::swap(Index_, s_index);
-        std::swap(LS_Gamma, s_gamma);
-        std::swap(LS_S, s_s);
-        std::swap(LS_R, s_r);
-        std::swap(LS_Dealta, s_delta);
-        std::swap(LS_Sum, s_sum);
-        std::swap(LS_Source, s_source);
+        std::swap(LS_Tube_, s_tube);
+        std::swap(LS_SMask_, s_smask);
     };
     swap_all();
     LSReinit();
     swap_all();
-    LS_GammaIndex_ = amrex::LayoutData<std::vector<amrex::IntVect>>();   //! belonged to the layout just released
 
     BL_PROFILE_VAR("Interface::LSReinitSplit()_copyback", bl_back);
     psi.ParallelCopy(s_psi, 0, 0, 1, amrex::IntVect(0), amrex::IntVect(0), period);
@@ -282,85 +245,34 @@ void Interface::LSReinitSplit()
     BL_PROFILE_VAR_STOP(bl_back);
 }
 
-void Interface::LSGammaIdentification()
+//! R1-9: was LSGammaIdentification and LSSIdentification (whole boxes, into LS_Gamma, LS_S and LS_R) and the fill of
+//! LS_Source components 1 and 2 (whole boxes). Only the tube cells read these values, so only they are computed now
+void Interface::LSReinitStart()
 {
-    BL_PROFILE("Interface::LSGammaIdentification()");
-    LS_Gamma.setVal(-1);
-    amrex::Real Xp, Xm, Yp, Ym, Zp, Zm;
-    for (amrex::MFIter mfi(LS_Gamma); mfi.isValid(); ++mfi)
+    BL_PROFILE("Interface::LSReinitStart()");
+    const amrex::Real dx0 = mesh_.geometry().CellSize(0);
+    for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
     {
-        const amrex::Box &bx = mfi.validbox();
-        const auto &f = psi.array(mfi);
-        auto ls_gamma = LS_Gamma.array(mfi);
+        const auto &f = psi.const_array(mfi);
+        const auto &index = Index_[mfi];
+        const int n = static_cast<int>(index.size());
+        auto &tube = LS_Tube_[mfi];
+        auto &sm = LS_SMask_[mfi];
+        tube.resize(static_cast<std::size_t>(LS_NCOMP) * n);
+        sm.resize(n);
+        const amrex::IntVect *cells = index.data();
+        amrex::Real *t = tube.data();
+        int *smask = sm.data();
 
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
         {
-            Xp = f(i, j, k) * f(i + 1, j, k);
-            Xm = f(i, j, k) * f(i - 1, j, k);
-            Yp = f(i, j, k) * f(i, j + 1, k);
-            Ym = f(i, j, k) * f(i, j - 1, k);
-            Zp = f(i, j, k) * f(i, j, k + 1);
-            Zm = f(i, j, k) * f(i, j, k - 1);
-
-            if (fabs(Xp) < 1.0E-12 || fabs(Xm) < 1.0E-12 || fabs(Yp) < 1.0E-12 || fabs(Ym) < 1.0E-12 || fabs(Zp) < 1.0E-12 || fabs(Zm) < 1.0E-12)
-            {
-                ls_gamma(i, j, k) = 1;
-            }
-            if (Xp < 0.0 || Xm < 0.0 || Yp < 0.0 || Ym < 0.0 || Zp < 0.0 || Zm < 0.0)
-            {
-                ls_gamma(i, j, k) = 1;
-            }
-        });
-    }
-}
-
-void Interface::LSSIdentification()
-{
-    BL_PROFILE("Interface::LSSIdentification()");
-    amrex::Real Xp, Xm, Yp, Ym, Zp, Zm, sum;
-    LS_S.setVal(-1);
-    LS_R.setVal(0.0);
-    for (amrex::MFIter mfi(LS_S); mfi.isValid(); ++mfi)
-    {
-        const amrex::Box &bx = mfi.validbox();
-        auto ls_s = LS_S.array(mfi);
-        auto ls_r = LS_R.array(mfi);
-        auto ls_gamma = LS_Gamma.const_array(mfi);
-        const auto &f = psi.array(mfi);
-
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-        {
-            if (ls_gamma(i,j,k) > 0)
-            {
-                Xp = f(i, j, k) * f(i + 1, j, k);
-                Xm = f(i, j, k) * f(i - 1, j, k);
-                Yp = f(i, j, k) * f(i, j + 1, k);
-                Ym = f(i, j, k) * f(i, j - 1, k);
-                Zp = f(i, j, k) * f(i, j, k + 1);
-                Zm = f(i, j, k) * f(i, j, k - 1);
-
-                sum = 0.0 ;
-                if( Xp < 0.0 ) { ls_s(i, j, k, 0) = 1 ; sum += f(i+1,j,k) ; }
-                if( Xm < 0.0 ) { ls_s(i, j, k, 1) = 1 ; sum += f(i-1,j,k) ; }
-                if( Yp < 0.0 ) { ls_s(i, j, k, 2) = 1 ; sum += f(i,j+1,k) ; }
-                if( Ym < 0.0 ) { ls_s(i, j, k, 3) = 1 ; sum += f(i,j-1,k) ; }
-                if( Zp < 0.0 ) { ls_s(i, j, k, 4) = 1 ; sum += f(i,j,k+1) ; }
-                if( Zm < 0.0 ) { ls_s(i, j, k, 5) = 1 ; sum += f(i,j,k-1) ; }
-                if
-                (
-                    ls_s(i, j, k, 0) == 1 || 
-                    ls_s(i, j, k, 1) == 1 || 
-                    ls_s(i, j, k, 2) == 1 || 
-                    ls_s(i, j, k, 3) == 1 || 
-                    ls_s(i, j, k, 4) == 1 || 
-                    ls_s(i, j, k, 5) == 1
-                )
-                {
-                    ls_r(i, j, k) = f(i, j, k) / sum;
-                }
-            }            
+            const amrex::IntVect cell = cells[m];
+            const lsk::ReinitStart s = lsk::reinitStart(f, cell[0], cell[1], cell[2], dx0);
+            t[LS_SGN * n + m] = s.sgn;
+            t[LS_PSI0 * n + m] = f(cell);
+            t[LS_PSIS * n + m] = f(cell);
+            t[LS_RATIO * n + m] = s.r;
+            smask[m] = s.smask;
         });
     }
 }
@@ -368,143 +280,28 @@ void Interface::LSSIdentification()
 void Interface::TubeComputeLevelSetRHS()
 {
     BL_PROFILE("Interface::TubeComputeLevelSetRHS()");
-    amrex::Real Psix_L, Psix_R, Psiy_L, Psiy_R, Psiz_L, Psiz_R, SignPsi;
-    amrex::Real Psix_L_Plus, Psix_R_Plus, Psiy_L_Plus, Psiy_R_Plus, Psiz_L_Plus, Psiz_R_Plus;
-    amrex::Real Psix_L_Minus, Psix_R_Minus, Psiy_L_Minus, Psiy_R_Minus, Psiz_L_Minus, Psiz_R_Minus;
-    amrex::Real A, B, C;
 
-    LSCIdentification();
-    LSSum();
+    const auto dx = mesh_.geometry().CellSizeArray();
 
-    const amrex::Real *dx = mesh_.geometry().CellSize();
-
-    for (amrex::MFIter mfi(LS_Source); mfi.isValid(); ++mfi)
+    //! the list holds exactly the cells with Mask_ 1, 2 or 3 (TubeIdentification, LSReinitSplit), so the check of the
+    //! mask that stopped the run here is an assertion now (debug builds)
+    for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
     {
-        auto source = LS_Source.array(mfi);
-        auto mask = Mask_.const_array(mfi);
-        const auto &f = psi.array(mfi);
-        auto ls_r = LS_R.const_array(mfi);
-        auto ls_sum = LS_Sum.const_array(mfi);
-        auto ls_delta = LS_Dealta.const_array(mfi);
-
+        const auto &f = psi.const_array(mfi);
+        const auto mask = Mask_.const_array(mfi);
         const auto &index = Index_[mfi];
-        for (auto &&cell : index)
+        const int n = static_cast<int>(index.size());
+        const amrex::IntVect *cells = index.data();
+        amrex::Real *t = LS_Tube_[mfi].data();
+        const int *smask = LS_SMask_[mfi].data();
+
+        amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
         {
-            int i = cell[0], j = cell[1], k = cell[2];
-            if (mask(cell) != 3 && mask(cell) != 2 && mask(cell) != 1)
-            {
-                amrex::PrintToFile("log") << "Trouble in defining mask for tube T \n";
-                amrex::PrintToFile("log") << mask(cell) << "\t" << cell << "\n";
-                exit(1);
-            }
-
-            if (mask(cell) == 3)
-            {
-                WENO5_LS(Psix_L, Psix_R, Psiy_L, Psiy_R, Psiz_L, Psiz_R, i, j, k, dx, f);
-            }
-            else if (mask(cell) == 2 || mask(cell) == 1)
-            {
-                Psix_R = (f(i + 1, j, k) - f(i, j, k)) / dx[0];
-                Psix_L = (f(i, j, k) - f(i - 1, j, k)) / dx[0];
-                Psiy_R = (f(i, j + 1, k) - f(i, j, k)) / dx[1];
-                Psiy_L = (f(i, j, k) - f(i, j - 1, k)) / dx[1];
-                Psiz_R = (f(i, j, k + 1) - f(i, j, k)) / dx[2];
-                Psiz_L = (f(i, j, k) - f(i, j, k - 1)) / dx[2];
-            }
-            SignPsi = source(i, j, k, 1);
-            Psix_L_Plus = Maximum2(Psix_L,0.0) ; Psix_L_Minus = Minimum2(Psix_L,0.0) ;
-            Psix_R_Plus = Maximum2(Psix_R,0.0) ; Psix_R_Minus = Minimum2(Psix_R,0.0) ;
-            Psiy_L_Plus = Maximum2(Psiy_L,0.0) ; Psiy_L_Minus = Minimum2(Psiy_L,0.0) ;
-            Psiy_R_Plus = Maximum2(Psiy_R,0.0) ; Psiy_R_Minus = Minimum2(Psiy_R,0.0) ;
-            Psiz_L_Plus = Maximum2(Psiz_L,0.0) ; Psiz_L_Minus = Minimum2(Psiz_L,0.0) ;
-            Psiz_R_Plus = Maximum2(Psiz_R,0.0) ; Psiz_R_Minus = Minimum2(Psiz_R,0.0) ;
-
-            if( source(i,j,k,2) > 0.0 || fabs(source(i,j,k,2)) < 1.0E-12 ) 
-            {
-                A = Maximum2(Psix_L_Plus * Psix_L_Plus, Psix_R_Minus * Psix_R_Minus);
-                B = Maximum2(Psiy_L_Plus * Psiy_L_Plus, Psiy_R_Minus * Psiy_R_Minus);
-                C = Maximum2(Psiz_L_Plus * Psiz_L_Plus, Psiz_R_Minus * Psiz_R_Minus);
-            }
-            else
-            {
-                A = Maximum2(Psix_L_Minus * Psix_L_Minus, Psix_R_Plus * Psix_R_Plus);
-                B = Maximum2(Psiy_L_Minus * Psiy_L_Minus, Psiy_R_Plus * Psiy_R_Plus);
-                C = Maximum2(Psiz_L_Minus * Psiz_L_Minus, Psiz_R_Plus * Psiz_R_Plus);
-            }
-
-            source(i, j, k, 0) = SignPsi * (1.0 - sqrt(A + B + C));
-            source(i, j, k, 0) += 0.5 * ls_delta(i, j, k) * (ls_r(i, j, k) * ls_sum(i, j, k) - f(i, j, k)) / dx[0];
-        }
-    }
-}
-
-void Interface::LSCIdentification()
-{
-    BL_PROFILE("Interface::LSCIdentification()");
-    amrex::Real Xp, Xm, Yp, Ym, Zp, Zm;
-
-    //! LS_Dealta is zero outside the interface cells (set in LSReinit); recompute it on them
-    for (amrex::MFIter mfi(LS_Gamma); mfi.isValid(); ++mfi)
-    {
-        auto ls_delta = LS_Dealta.array(mfi);
-        auto ls_s = LS_S.const_array(mfi);
-        const auto &f = psi.array(mfi);
-
-        for (auto &&cell : LS_GammaIndex_[mfi])
-        {
-            int i = cell[0], j = cell[1], k = cell[2];
-            Xp = f(i, j, k) * f(i + 1, j, k);
-            Yp = f(i, j, k) * f(i, j + 1, k);
-            Zp = f(i, j, k) * f(i, j, k + 1);
-            Xm = f(i, j, k) * f(i - 1, j, k);
-            Ym = f(i, j, k) * f(i, j - 1, k);
-            Zm = f(i, j, k) * f(i, j, k - 1);
-
-            amrex::Real d = 0.0;
-            if (Xp < 0.0 && ls_s(i, j, k, 0) > 0)
-                d = 1.0;
-            if (Xm < 0.0 && ls_s(i, j, k, 1) > 0)
-                d = 1.0;
-            if (Yp < 0.0 && ls_s(i, j, k, 2) > 0)
-                d = 1.0;
-            if (Ym < 0.0 && ls_s(i, j, k, 3) > 0)
-                d = 1.0;
-            if (Zp < 0.0 && ls_s(i, j, k, 4) > 0)
-                d = 1.0;
-            if (Zm < 0.0 && ls_s(i, j, k, 5) > 0)
-                d = 1.0;
-            ls_delta(i, j, k) = d;
-        }
-    }
-}
-
-void Interface::LSSum()
-{
-    BL_PROFILE("Interface::LSSum()");
-    //! BUGFIX 11/07/2023
-    // This was causing the nan/inf in the Psi after reinitialization 
-    // checked in Advection code
-    //! LS_Sum is set to zero once per reinitialisation (LSReinit); only the interface cells are written
-    amrex::Real sum;
-    for (amrex::MFIter mfi(LS_Gamma); mfi.isValid(); ++mfi)
-    {
-        auto ls_sum = LS_Sum.array(mfi);
-        auto ls_s = LS_S.const_array(mfi);
-        const auto &f = psi.array(mfi);
-
-        for (auto &&cell : LS_GammaIndex_[mfi])
-        {
-            int i = cell[0], j = cell[1], k = cell[2];
-            sum = 0.0;
-            if( ls_s(i, j, k, 0) == 1 ) { sum += f(i+1,j,k) ; }
-            if( ls_s(i, j, k, 1) == 1 ) { sum += f(i-1,j,k) ; }
-            if( ls_s(i, j, k, 2) == 1 ) { sum += f(i,j+1,k) ; }
-            if( ls_s(i, j, k, 3) == 1 ) { sum += f(i,j-1,k) ; }
-            if( ls_s(i, j, k, 4) == 1 ) { sum += f(i,j,k+1) ; }
-            if( ls_s(i, j, k, 5) == 1 ) { sum += f(i,j,k-1) ; }
-
-            ls_sum(i, j, k) = sum;
-        }
+            const amrex::IntVect cell = cells[m];
+            AMREX_ASSERT(mask(cell) == 1 || mask(cell) == 2 || mask(cell) == 3);
+            t[LS_RHS * n + m] = lsk::reinitRHS(f, cell[0], cell[1], cell[2], mask(cell), t[LS_SGN * n + m], t[LS_PSI0 * n + m],
+                                               smask[m], t[LS_RATIO * n + m], dx);
+        });
     }
 }
 

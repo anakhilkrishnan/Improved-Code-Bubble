@@ -10,6 +10,7 @@ Date: Wed Dec 30 11:31:30 2020
 
 ************************************************************************/
 
+#include <AMReX_GpuContainers.H>
 #include <AMReX_MultiFab.H>
 #include <AMReX_iMultiFab.H>
 #include <amrexMesh.H>
@@ -111,6 +112,10 @@ public:
 	void setLBeta(const amrex::Real &lb) { L_BETA = lb; }
 	void setLGamma(const amrex::Real &lg) { L_GAMMA = lg; }
 
+	//! the cells of each box's tube (TubeIdentification), in the order the tube loops visit them; a device vector, so
+	//! that Round 3 kernels can read it (R1-9)
+	using CellList = amrex::Gpu::DeviceVector<amrex::IntVect>;
+
 	amrex::iMultiFab &Mask() { return Mask_; }
 	auto &Index() { return Index_; }
 	int &TTube() { return TTube_; }
@@ -191,8 +196,8 @@ protected:
 	//! data specific to advected level set
 	///////////////////////////////////////////////////////////////////////////
 	amrex::iMultiFab Mask_;
-	amrex::LayoutData<std::vector<amrex::IntVect>> Index_;
-	amrex::LayoutData<std::vector<amrex::Real>> Source;
+	amrex::LayoutData<CellList> Index_;
+	amrex::LayoutData<amrex::Gpu::DeviceVector<amrex::Real>> Source;
 	//! these are global no of cells to be advected and reinit
 	//! for parallel ... need to identify from mask
 	int TTube_, NTube_;
@@ -218,11 +223,11 @@ public:
 private:
 	/**************************** functions *********************************/
 
-	void LSGammaIdentification();
-	void LSSIdentification();
+	//! the tube cells' start values of a reinitialisation: sign, psi, interface directions and ratio (R1-9: was
+	//! LSGammaIdentification, LSSIdentification and the source fill over whole boxes)
+	void LSReinitStart();
+	//! the right-hand side at every tube cell (LSCIdentification and LSSum are folded in)
 	void TubeComputeLevelSetRHS();
-	void LSCIdentification();
-	void LSSum();
 
 	void AlgoimReinit();
 	void LSReinit();
@@ -238,14 +243,14 @@ private:
 
 	bool use_FMM;
 
-	//! fields
-	amrex::iMultiFab LS_Gamma;
-	amrex::iMultiFab LS_S; // 6 comp
-	// amrex::iMultiFab LS_C; // 6 comp
-	amrex::MultiFab LS_R, LS_Dealta, LS_Sum;
-	amrex::MultiFab LS_Source; // 4 comp
-	//! interface cells (LS_Gamma > 0) of each box; LS_Gamma is fixed during a reinitialisation
-	amrex::LayoutData<std::vector<amrex::IntVect>> LS_GammaIndex_;
+	//! per tube cell of each box, in the order of Index_ (R1-9; until then whole-level fields: LS_Gamma, LS_S (6
+	//! components), LS_R, LS_Dealta, LS_Sum and LS_Source (4 components), 84 bytes per cell of every level):
+	//!   LS_Tube_: 5 values per cell, as blocks of n (n = the box's tube cells): the right-hand side, the sign and psi
+	//!             at the start, psi at the start of the RK stage, the ratio r (LS_Source components 0, 1, 2, 3; LS_R)
+	//!   LS_SMask_: the directions with a sign change (LS_S as bits; 0 away from the interface cells)
+	enum LSTubeComp { LS_RHS = 0, LS_SGN = 1, LS_PSI0 = 2, LS_PSIS = 3, LS_RATIO = 4, LS_NCOMP = 5 };
+	amrex::LayoutData<amrex::Gpu::DeviceVector<amrex::Real>> LS_Tube_;
+	amrex::LayoutData<amrex::Gpu::DeviceVector<int>> LS_SMask_;
 
 	/************************************************************************/
 

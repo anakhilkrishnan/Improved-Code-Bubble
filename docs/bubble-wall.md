@@ -1,6 +1,6 @@
 # Bubble-wall: how it differs from Bubble-Drop, and its test cases
 
-Status: 2026-12-22, patch 0023: your runs of 0022 recorded (section 8). Your runs of the test cases with 0019 in sections 5–7 (patch 0020). Test cases added in 0019 (`Exec/Bubble-wall/tests`, section 4).
+Status: 2026-12-22, patch 0026: your runs of 0025 recorded (section 9); of 0022 in 0023 (section 8). Your runs of the test cases with 0019 in sections 5–7 (patch 0020). Test cases added in 0019 (`Exec/Bubble-wall/tests`, section 4).
 
 ## 1. Same code, different inputs
 
@@ -139,7 +139,7 @@ Slowest rank's time for each item, as a share of the run. "Outer-layer fits" cou
 ## 7. What comes next
 
 In `PROGRESS.md`:
-- **Round 1:** R1-8 (our Poisson code around hypre) done in 0022 (section 8); R1-1b (the outer-layer weighted sums, with small trims to the new-pattern fits) in 0024, your runs to come; then R1-9.
+- **Round 1:** R1-8 (our Poisson code around hypre) done in 0022 (section 8); R1-1b (the outer-layer weighted sums, with small trims to the new-pattern fits) done in 0024 and 0025 (section 9); R1-9 (the level-set code, 0026) awaits your runs.
 - **Round 2:** R2-11b, spreading the outer-layer work over the ranks.
 - **Still open, your call:** `tag_region_max_level` (section 2).
 
@@ -158,3 +158,19 @@ R1-8 (our Poisson code around hypre); details and the drop's numbers: `docs/r1-8
 
 - **np = 96 gained most:** hypre's setup also shrank (8.91 → 7.83 s), because every rank waits there for the slowest rank's assembly.
 - **Peak memory:** 4,931 → 4,954 MB at np = 1, 580–766 → 567–785 MB at np = 8, 655–870 → 649–862 MB at np = 96 (`docs/memory-profiles.md`, section 7).
+
+## 9. Your runs of 0025 (Threadripper, 2026-12-22)
+
+R1-1b (the outer-layer weighted sums); details and the drop's numbers: `docs/r1-1-outer-fit-pattern-reuse.md`, section 9.7.
+
+- **Output identical to your 0022 runs** at np = 1 and 8; at np = 8 only the order of the FABs in the checkpoint files differs.
+- **Time** (slowest rank; the GMRES solve agrees within 0.7 % in each pair):
+
+| ranks | weighted sums | pattern step | whole run |
+|---|---|---|---|
+| 1 | 4.45 → 2.31 s | 11.67 → 9.95 s | 118.3 → 112.9 s (−4.6 %) |
+| 8 | 1.61 → 1.17 s | 2.45 → 2.05 s | 34.77 → 33.40 s (−3.9 %) |
+
+- **At np = 8 the waiting at halo exchanges fell too** (`FillBoundary_finish` 4.36 → 3.67 s on the slowest rank): the ranks that hold the interface finish their share earlier.
+- **Peak memory:** 4,954 → 4,878 MB at np = 1, 567–785 → 564–765 MB at np = 8.
+- **The level set is 3.8 % of this case at np = 1** (4.3 s; R1-9 is aimed mostly at the drop, where it is 15.5 %). In the wall the tube identification is a quarter of it, and R1-9 cuts that part by about 85 % locally (`docs/r1-9-level-set.md`, section 7).

@@ -1,6 +1,6 @@
 #include "InterfaceAdvect.H"
 #include <AMReX_ParmParse.H>
-#include <AdvectLS_helper.H>
+#include <LevelSetKernels.H>
 
 namespace mycode
 {
@@ -35,13 +35,20 @@ void InterfaceAdvect::TubeIdentification()
 {
     BL_PROFILE("InterfaceAdvect::TubeIdentification()");
 
-    Mask_.setVal(0);
     NTube_ = 0;
     TTube_ = 0;
 
     const amrex::Real *prob_lo = mesh_.geometry().ProbLo();
     const amrex::Real *prob_hi = mesh_.geometry().ProbHi();
+    const amrex::Real far = prob_hi[0] - prob_lo[0];
+    const amrex::Box domain = mesh_.geometry().Domain();
+    const amrex::Real l_beta = L_BETA, l_gamma = L_GAMMA;
 
+    //! R1-9. Mask: 3 where |psi| < L_BETA, 2 where |psi| < L_GAMMA, 1 for the other cells with a cell of |psi| < L_GAMMA in
+    //! the domain among their 26 neighbours, 0 elsewhere. The neighbour test (27 reads per cell before) is now a flag
+    //! field over the box grown by one, widened by one cell in x, y and z in turn (three separable max filters), so 9
+    //! reads per cell. The list holds the cells of masks 3 and 2, then those of mask 1, each in the box's cell order, as
+    //! before; then psi is set to +-(domain length) away from the tube.
     for (amrex::MFIter mfi(Mask_); mfi.isValid(); ++mfi)
     {
         const amrex::Box &bx = mfi.validbox();
@@ -49,63 +56,56 @@ void InterfaceAdvect::TubeIdentification()
         amrex::Array4<amrex::Real> const &Psi = psi.array(mfi);
 
         auto &index = Index_[mfi];
+        //! the capacity is kept from call to call (it was freed and grown again every call)
+        index.clear();
 
-        //! NOTE : before adding cell index to vector
-        //!        we should clear already present data if any
-        //!        otherwise in each iteration new cell index will be added to vector
-        //!        and it will keep on growing
-        if (!index.empty())
+        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
-            index.clear();
-            index.shrink_to_fit();
-        }
-        index.reserve(100);
-
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-        {
-            if ( fabs(Psi(i,j,k)) < L_BETA)
-            {
-                mask(i, j, k) = 3;
-                index.emplace_back(AMREX_D_DECL(i, j, k));
-            }
-            else if (fabs(Psi(i,j,k)) < L_GAMMA)
-            {
-                mask(i, j, k) = 2;
-                index.emplace_back(AMREX_D_DECL(i, j, k));
-            }            
+            const amrex::Real a = std::fabs(Psi(i, j, k));
+            mask(i, j, k) = (a < l_beta) ? 3 : ((a < l_gamma) ? 2 : 0);
         });
-        TTube_ += index.size();
 
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        const amrex::Box b0 = amrex::grow(bx, 1);
+        const amrex::Box b1 = amrex::grow(bx, amrex::IntVect(AMREX_D_DECL(0, 1, 1)));
+        const amrex::Box b2 = amrex::grow(bx, amrex::IntVect(AMREX_D_DECL(0, 0, 1)));
+        amrex::IArrayBox fa(b0, 1, amrex::The_Async_Arena());
+        amrex::IArrayBox fb(b1, 1, amrex::The_Async_Arena());
+        amrex::Array4<int> const &near = fa.array();
+        amrex::Array4<int> const &wx = fb.array();
+        amrex::ParallelFor(b0, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
-            amrex::IntVect iv(AMREX_D_DECL(i,j,k));
-            amrex::Box onelayer(iv, iv);
-            onelayer.grow(1);
-            if (mask(i,j,k) == 0)
-            {
-                if (nbrTTube(Psi,onelayer))
-                {
-                    mask(i, j, k) = 1;
-                    index.emplace_back(iv);
-                }
-            }
+            near(i, j, k) = (domain.contains(amrex::IntVect(AMREX_D_DECL(i, j, k))) && std::fabs(Psi(i, j, k)) < l_gamma) ? 1 : 0;
         });
-        NTube_ += index.size();
-
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        amrex::ParallelFor(b1, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
-            if (mask(i,j,k) == 0)
+            wx(i, j, k) = near(i - 1, j, k) | near(i, j, k) | near(i + 1, j, k);
+        });
+        //! the y-widened flags go back into fa (its x-pass values are no longer needed)
+        amrex::ParallelFor(b2, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        {
+            near(i, j, k) = wx(i, j - 1, k) | wx(i, j, k) | wx(i, j + 1, k);
+        });
+        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        {
+            if (mask(i, j, k) == 0 && (near(i, j, k - 1) | near(i, j, k) | near(i, j, k + 1))) { mask(i, j, k) = 1; }
+        });
+
+        lsk::appendCells(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { return mask(i, j, k) >= 2; }, index);
+        TTube_ += static_cast<int>(index.size());
+        lsk::appendCells(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { return mask(i, j, k) == 1; }, index);
+        NTube_ += static_cast<int>(index.size());
+
+        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        {
+            if (mask(i, j, k) == 0)
             {
-                if (Psi(i,j,k) > 0.0)
+                if (Psi(i, j, k) > 0.0)
                 {
-                    Psi(i, j, k) = prob_hi[0] - prob_lo[0];
+                    Psi(i, j, k) = far;
                 }
                 else
                 {
-                    Psi(i, j, k) = -(prob_hi[0] - prob_lo[0]);
+                    Psi(i, j, k) = -far;
                 }
             }
         });
@@ -128,122 +128,50 @@ void InterfaceAdvect::TubeAdvectLevelSet
 {
     BL_PROFILE("InterfaceAdvect::TubeAdvectLevelSet()");
 
-    amrex::Real u_Mid, v_Mid, w_Mid, Psix, Psiy, Psiz;
-    amrex::Real Psix_R, Psix_L, Psiy_L, Psiy_R, Psiz_L, Psiz_R;
+    const auto dx = mesh_.geometry().CellSizeArray();
+    const bool houc = HOUC;
+    const amrex::Real dtv = dt;
 
-    const amrex::Real *dx = mesh_.geometry().CellSize();
+    //! R1-9: the per-cell arithmetic is lsk::advectSource (LevelSetKernels.H); the list holds exactly the cells with mask
+    //! 1, 2 or 3, so the check of the mask that stopped the run here is an assertion now (debug builds). All sources are
+    //! computed before psi changes, as before
     for (amrex::MFIter mfi(Mask_); mfi.isValid(); ++mfi)
     {
-        amrex::Array4<int> const &mask = Mask_.array(mfi);
-        amrex::Array4<amrex::Real> const &Psi = psi.array(mfi);
+        amrex::Array4<int const> const &mask = Mask_.const_array(mfi);
+        amrex::Array4<amrex::Real const> const &Psi = psi.const_array(mfi);
         amrex::Array4<amrex::Real const> const &u = xvel.const_array(mfi);
         amrex::Array4<amrex::Real const> const &v = yvel.const_array(mfi);
         amrex::Array4<amrex::Real const> const &w = zvel.const_array(mfi);
-        auto &index = Index_[mfi];
+        const auto &index = Index_[mfi];
+        const int n = static_cast<int>(index.size());
+        const amrex::IntVect *cells = index.data();
         auto &source = Source[mfi];
-        source.resize(index.size());
+        source.resize(n);
+        amrex::Real *src = source.data();
 
-        int n = 0;
-        for (auto &&cell : index)
+        amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
         {
-            int i = cell[0], j = cell[1], k = cell[2];
-            if (mask(cell) != 3 && mask(cell) != 2 && mask(cell) != 1)
-            {
-                amrex::PrintToFile("log") << "Trouble in defining mask for tube T \n";
-                amrex::PrintToFile("log") << mask(cell) << "\t" << cell << "\n";
-                exit(1);
-            }
-            u_Mid = 0.5 * (u(i, j, k) + u(i + 1, j, k));
-            v_Mid = 0.5 * (v(i, j, k) + v(i, j + 1, k));
-            w_Mid = 0.5 * (w(i, j, k) + w(i, j, k + 1));
-
-            if (HOUC)
-            {
-                if (mask(cell) == 3)
-                {
-                    HOUC5_LS(Psix_L, Psix_R, Psiy_L, Psiy_R, Psiz_L,Psiz_R, i, j, k, dx, Psi);
-                }
-                else if (mask(cell) == 2)
-                {
-                    HOUC3_LS(Psix_L, Psix_R, Psiy_L, Psiy_R, Psiz_L,Psiz_R, i, j, k, dx, Psi);
-                }
-                else if (mask(cell) == 1)
-                {
-                    Psix_R = (Psi(i + 1, j, k) - Psi(i, j, k)) / dx[0];
-                    Psix_L = (Psi(i, j, k) - Psi(i - 1, j, k)) / dx[0];
-                    Psiy_R = (Psi(i, j + 1, k) - Psi(i, j, k)) / dx[1];
-                    Psiy_L = (Psi(i, j, k) - Psi(i, j - 1, k)) / dx[1];
-                    Psiz_R = (Psi(i, j, k + 1) - Psi(i, j, k)) / dx[2];
-                    Psiz_L = (Psi(i, j, k) - Psi(i, j, k - 1)) / dx[2];
-                }
-            }
-            else
-            {
-                if (mask(cell) == 3)
-                {
-                    WENO5_LS(Psix_L, Psix_R, Psiy_L, Psiy_R, Psiz_L,Psiz_R, i, j, k, dx, Psi);
-                }
-                else if (mask(cell) == 2 || mask(cell) == 1)
-                {
-                    Psix_R = (Psi(i + 1, j, k) - Psi(i, j, k)) / dx[0];
-                    Psix_L = (Psi(i, j, k) - Psi(i - 1, j, k)) / dx[0];
-                    Psiy_R = (Psi(i, j + 1, k) - Psi(i, j, k)) / dx[1];
-                    Psiy_L = (Psi(i, j, k) - Psi(i, j - 1, k)) / dx[1];
-                    Psiz_R = (Psi(i, j, k + 1) - Psi(i, j, k)) / dx[2];
-                    Psiz_L = (Psi(i, j, k) - Psi(i, j, k - 1)) / dx[2];
-                }
-            }
-            
-            if (u_Mid > 0.0)
-                Psix = Psix_L;
-            else
-                Psix = Psix_R;
-            if (v_Mid > 0.0)
-                Psiy = Psiy_L;
-            else
-                Psiy = Psiy_R;
-            if (w_Mid > 0.0)
-                Psiz = Psiz_L;
-            else
-                Psiz = Psiz_R;
-
-            source[n] = -dt * (u_Mid * Psix + v_Mid * Psiy + w_Mid * Psiz);
-            n++;
-        }
+            const amrex::IntVect cell = cells[m];
+            AMREX_ASSERT(mask(cell) == 1 || mask(cell) == 2 || mask(cell) == 3);
+            src[m] = lsk::advectSource(Psi, u, v, w, cell[0], cell[1], cell[2], mask(cell), houc, dx, dtv);
+        });
     }
 
     for (amrex::MFIter mfi(Mask_); mfi.isValid(); ++mfi)
     {
         amrex::Array4<amrex::Real> const &Psi = psi.array(mfi);
-        auto &index = Index_[mfi];
-        auto &source = Source[mfi];
+        const auto &index = Index_[mfi];
+        const int n = static_cast<int>(index.size());
+        const amrex::IntVect *cells = index.data();
+        const amrex::Real *src = Source[mfi].data();
 
-        int n = 0;
-        for (auto &&cell : index)
+        amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
         {
-            Psi(cell) += source[n];
-            n++;
-        }
+            Psi(cells[m]) += src[m];
+        });
     }
 
     PhaseFieldBC();
-}
-
-bool InterfaceAdvect::nbrTTube(amrex::Array4<amrex::Real> const &Psi, const amrex::Box &bx)
-{
-    const amrex::Box &domain = mesh_.geometry().Domain();
-    bool nbr_ttube = false;
-    for (amrex::BoxIterator bit(bx); bit.ok(); ++bit)
-    {
-        amrex::IntVect iv(bit());
-        if (domain.contains(iv) && fabs(Psi(iv)) < L_GAMMA)
-        {
-            nbr_ttube = true;
-            break;
-        }
-    }
-    
-    return nbr_ttube;
 }
 
 } /*End namespace mycode */

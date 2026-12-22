@@ -124,3 +124,17 @@ Your runs: `wall-small` and `drop-small` on the Threadripper, `wall-medium` and 
 - **In the drop at np = 1 that is the whole change in the peak** (+12 MB). In the wall at np = 1 the peak rose by 23 MB: the masks plus about 9 MB of freed heap memory that the C library keeps, as found locally (`docs/r1-8-amrex-hypre-guide.md`, section B5).
 - **At np = 96 the worst rank's peak went down** by 8 MB (wall) and 15 MB (drop).
 - **Returning freed memory to the system after each hand-over** (`malloc_trim`) would win at most those few MB here; I suggest dropping that item (`PROGRESS.md`, your call).
+
+## 8. 0025: R1-1b, the outer-layer weighted sums (2026-12-22)
+
+Your runs: `wall-small` and `drop-small` on the Threadripper, against 0022.
+
+| run | `VmRSS` at step 8 | peak `VmHWM` | `Fab` high-water |
+|---|---|---|---|
+| `wall-small`, np = 1, 0022 → 0025 | 3,940 → 3,921 MB | 4,954 → 4,878 MB | 1,827 MB (unchanged) |
+| `wall-small`, np = 8, 0022 → 0025 | 507–722 → 534–690 MB | 567–785 → 564–765 MB | 202–249 MB (unchanged) |
+| `drop-small`, np = 1, 0022 → 0025 | 5,385 → 5,335 MB | 5,844 → 5,794 MB | 1,996 MB (unchanged) |
+| `drop-small`, np = 8, 0022 → 0025 | 710–773 → 705–766 MB | 796–819 → 786–811 MB | 249 MB (unchanged) |
+
+- **AMReX's arrays did not change;** the saving is outside them, in the outer-fit patterns, which store 74N instead of 84N bytes since 0024 (`docs/r1-1-outer-fit-pattern-reuse.md`, section 9.2).
+- **R1-9 (0026) removes AMReX arrays:** the reinitialisation's six whole-level fields (84 bytes per cell of every level and interface) give way to values per tube cell. Locally the peaks fell by 39 MB (32³ drop) and 50 MB (`wall-small`, 5 levels); in `drop-small` the fields take about 380 MB (`docs/r1-9-level-set.md`, sections 2 and 7).

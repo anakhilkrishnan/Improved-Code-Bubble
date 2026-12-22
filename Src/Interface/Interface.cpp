@@ -1,5 +1,7 @@
 #include "Interface.H"
 #include <AMReX_ParmParse.H>
+#include <AMReX_Reduce.H>
+#include <LevelSetKernels.H>
 
 namespace mycode
 {
@@ -28,13 +30,9 @@ Name(name)
 
     if (!use_FMM)
     {
-        LS_Gamma.define(mesh_.grid(), mesh_.dmap(), 1, 0);
-        LS_S.define(mesh_.grid(), mesh_.dmap(), 6, 0);
-        // LS_C.define(mesh_.grid(), mesh_.dmap(), 6, 0);
-        LS_R.define(mesh_.grid(), mesh_.dmap(), 1, 0);
-        LS_Dealta.define(mesh_.grid(), mesh_.dmap(), 1, 0);
-        LS_Sum.define(mesh_.grid(), mesh_.dmap(), 1, 0);
-        LS_Source.define(mesh_.grid(), mesh_.dmap(), 4, 0);
+        //! per tube cell, sized by each reinitialisation (R1-9)
+        LS_Tube_.define(mesh_.grid(), mesh_.dmap());
+        LS_SMask_.define(mesh_.grid(), mesh_.dmap());
     }
 }
 
@@ -79,131 +77,81 @@ void Interface::PhaseFieldBC(int ng)
     auto dlo = amrex::lbound(domain);
     auto dhi = amrex::ubound(domain);
 
-    int ngrow = ng;
+    //! the mirror of the first ng layers across each domain face, one kernel per face in the order left (x), bottom (y),
+    //! front (z), right, top, back: a later face also writes edge and corner ghost cells that an earlier one wrote, from
+    //! cells the earlier one filled. A face reads only cells on the inner side of the face, so its cells are independent
+    //! (R1-9: was host loops, same order of faces)
+    const int ngrow = ng;
     for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
     {
-        const amrex::Box& bx = mfi.validbox();
-        auto lo = amrex::lbound(bx);
-        auto hi = amrex::ubound(bx);
-
-        amrex::Box gbx(bx);
-        gbx.grow(ngrow);
-        auto glo = amrex::lbound(gbx);
-        auto ghi = amrex::ubound(gbx);
+        const amrex::Box &bx = mfi.validbox();
+        const auto lo = amrex::lbound(bx);
+        const auto hi = amrex::ubound(bx);
+        const amrex::Box gbx = amrex::grow(bx, ngrow);
 
         amrex::Array4<amrex::Real> const &f = psi.array(mfi);
 
         /// left
         if (lo.x == dlo.x)
         {
-            for (int k = glo.z; k <= ghi.z; k++)
-            {
-                for (int j = glo.y; j <= ghi.y; j++)
-                {
-                    int ig = lo.x - 1;
-                    for (int i = lo.x; i < lo.x + ngrow; i++)
-                    {
-                        f(ig, j, k) = f(i, j, k);
-                        ig--;
-                    }
-                }
-            }
+            amrex::Box fb(gbx);
+            fb.setRange(0, lo.x - ngrow, ngrow);
+            const int m = 2 * lo.x - 1;
+            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(m - i, j, k); });
         }
 
         /// bottom
         if (lo.y == dlo.y)
         {
-            for (int k = glo.z; k <= ghi.z; k++)
-            {
-                int jg = lo.y - 1;
-                for (int j = lo.y; j < lo.y + ngrow; j++)
-                {
-                    for (int i = glo.x; i <= ghi.x; i++)
-                    {
-                        f(i, jg, k) = f(i, j, k);
-                    }
-                    jg--;
-                }
-            }
+            amrex::Box fb(gbx);
+            fb.setRange(1, lo.y - ngrow, ngrow);
+            const int m = 2 * lo.y - 1;
+            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, m - j, k); });
         }
 
         /// front
         if (lo.z == dlo.z)
         {
-            int kg = lo.z - 1;
-            for (int k = lo.z; k < lo.z + ngrow; k++)
-            {
-                for (int j = glo.y; j <= ghi.y; j++)
-                {
-                    for (int i = glo.x; i <= ghi.x; i++)
-                    {
-                        f(i, j, kg) = f(i, j, k);
-                    }
-                }
-                kg--;
-            }
+            amrex::Box fb(gbx);
+            fb.setRange(2, lo.z - ngrow, ngrow);
+            const int m = 2 * lo.z - 1;
+            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, j, m - k); });
         }
 
         /// right
         if (hi.x == dhi.x)
         {
-            for (int k = glo.z; k <= ghi.z; k++)
-            {
-                for (int j = glo.y; j <= ghi.y; j++)
-                {
-                    int ig = hi.x + 1;
-                    for (int i = hi.x; i > hi.x - ngrow; i--)
-                    {
-                        f(ig, j, k) = f(i, j, k);
-                        ig++;
-                    }
-                }
-            }
+            amrex::Box fb(gbx);
+            fb.setRange(0, hi.x + 1, ngrow);
+            const int m = 2 * hi.x + 1;
+            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(m - i, j, k); });
         }
 
         /// top
         if (hi.y == dhi.y)
         {
-            for (int k = glo.z; k <= ghi.z; k++)
-            {
-                int jg = hi.y + 1;
-                for (int j = hi.y; j > hi.y - ngrow; j--)
-                {
-                    for (int i = glo.x; i <= ghi.x; i++)
-                    {
-                        f(i, jg, k) = f(i, j, k);
-                    }
-                    jg++;
-                }
-            }
+            amrex::Box fb(gbx);
+            fb.setRange(1, hi.y + 1, ngrow);
+            const int m = 2 * hi.y + 1;
+            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, m - j, k); });
         }
 
         /// back
         if (hi.z == dhi.z)
         {
-            int kg = hi.z + 1;
-            for (int k = hi.z; k > hi.z - ngrow; k--)
-            {
-                for (int j = glo.y; j <= ghi.y; j++)
-                {
-                    for (int i = glo.x; i <= ghi.x; i++)
-                    {
-                        f(i, j, kg) = f(i, j, k);
-                    }
-                }
-                kg++;
-            }
-        }               
+            amrex::Box fb(gbx);
+            fb.setRange(2, hi.z + 1, ngrow);
+            const int m = 2 * hi.z + 1;
+            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, j, m - k); });
+        }
     }
 }
 
 amrex::Real Interface::ComputePhiFromPsi(const amrex::Real &Ps)
 {
-    amrex::Real Ph;
     const amrex::Real *dx = mesh_.geometry().CellSize();
     amrex::Real EPS_LS = 0.75 * std::min({dx[0], dx[1], dx[2]});
-    Ph = 0.5 + 0.5 * tanh(Ps / (2.0 * EPS_LS)); // this should read 0.5 + 0.5*tanh(Ps/(2.0*EPS_LS))
-    return Ph;
+    return lsk::phiFromPsi(Ps, 2.0 * EPS_LS); // 0.5 + 0.5*tanh(Ps/(2.0*EPS_LS))
 }
 
 //TODO ... for a case where there is fluid inside interface
@@ -223,17 +171,24 @@ void Interface::ComputeVolume(bool init)
 
     Vol_Diff_ = Volume_ = 0.0;
 
+    //! a sum in the box form of ReduceOps inside this untiled loop: the cells are added in the order of the loop it
+    //! replaces (convention C6), with the cell volume and 2 eps computed once (R1-9)
+    const amrex::Real vol = dx[0] * dx[1] * dx[2];
+    const amrex::Real two_eps = 2.0 * (0.75 * std::min({dx[0], dx[1], dx[2]}));
+    amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
+    amrex::ReduceData<amrex::Real> reduce_data(reduce_op);
+    using ReduceTuple = typename decltype(reduce_data)::Type;
     for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
     {
         const amrex::Box &bx = mfi.validbox();
         amrex::Array4<amrex::Real const> const &f = psi.const_array(mfi);
 
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        reduce_op.eval(bx, reduce_data, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept -> ReduceTuple
         {
-            Vol_Diff_ += dx[0] * dx[1] * dx[2] * ComputePhiFromPsi(f(i,j,k));
+            return {vol * lsk::phiFromPsi(f(i, j, k), two_eps)};
         });
     }
+    Vol_Diff_ = amrex::get<0>(reduce_data.value(reduce_op));
 
     amrex::ParallelDescriptor::ReduceRealSum(Vol_Diff_);
 
@@ -490,19 +445,24 @@ void Interface::ComputeVolume(const CFMask &cfmask, bool init)
 
     Vol_Diff_ = Volume_ = 0.0;
 
+    //! as ComputeVolume(bool); a covered cell adds 0, which leaves the (non-negative) sum unchanged
+    const amrex::Real vol = dx[0] * dx[1] * dx[2];
+    const amrex::Real two_eps = 2.0 * (0.75 * std::min({dx[0], dx[1], dx[2]}));
+    amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
+    amrex::ReduceData<amrex::Real> reduce_data(reduce_op);
+    using ReduceTuple = typename decltype(reduce_data)::Type;
     for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
     {
         const amrex::Box &bx = mfi.validbox();
         amrex::Array4<amrex::Real const> const &f = psi.const_array(mfi);
         amrex::Array4<int const> const &cfmask_ = cfmask.Mask().const_array(mfi);
 
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        reduce_op.eval(bx, reduce_data, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept -> ReduceTuple
         {
-            if (cfmask_(i, j, k) != CFMask::covered)
-                Vol_Diff_ += dx[0] * dx[1] * dx[2] * ComputePhiFromPsi(f(i,j,k));
+            return {(cfmask_(i, j, k) != CFMask::covered) ? vol * lsk::phiFromPsi(f(i, j, k), two_eps) : amrex::Real(0.0)};
         });
     }
+    Vol_Diff_ = amrex::get<0>(reduce_data.value(reduce_op));
 
     amrex::ParallelDescriptor::ReduceRealSum(Vol_Diff_);
 
@@ -758,13 +718,8 @@ void Interface::ClearInterfaceData()
 
     if (!use_FMM)
     {
-        LS_Gamma.clear();
-        LS_S.clear();
-        // LS_C.clear();
-        LS_R.clear();
-        LS_Dealta.clear();
-        LS_Sum.clear();
-        LS_Source.clear();
+        LS_Tube_.clear();
+        LS_SMask_.clear();
     }
 }
 
@@ -782,8 +737,9 @@ void Interface::RemakeInterface(const amrexMesh &newmesh, const amrex::MultiFab 
     Mask_.define(mesh_.grid(), mesh_.dmap(), 1, 0);
     Mask_.setVal(0);
 
-    Index_.define(mesh_.grid(), mesh_.dmap());
-    Source.define(mesh_.grid(), mesh_.dmap());
+    //! fresh objects (LayoutData::define keeps the vectors it already holds)
+    Index_ = amrex::LayoutData<CellList>(mesh_.grid(), mesh_.dmap());
+    Source = amrex::LayoutData<amrex::Gpu::DeviceVector<amrex::Real>>(mesh_.grid(), mesh_.dmap());
 
     const amrex::Real *dx = mesh_.geometry().CellSize();
     L_BETA = L_BETA_LAYERS * dx[0];
@@ -791,22 +747,9 @@ void Interface::RemakeInterface(const amrexMesh &newmesh, const amrex::MultiFab 
 
     if (!use_FMM)
     {
-        LS_Gamma.define(mesh_.grid(), mesh_.dmap(), 1, 0);
-        LS_S.define(mesh_.grid(), mesh_.dmap(), 6, 0);
-        // LS_C.define(mesh_.grid(), mesh_.dmap(), 6, 0);
-        LS_R.define(mesh_.grid(), mesh_.dmap(), 1, 0);
-        LS_Dealta.define(mesh_.grid(), mesh_.dmap(), 1, 0);
-        LS_Sum.define(mesh_.grid(), mesh_.dmap(), 1, 0);
-        LS_Source.define(mesh_.grid(), mesh_.dmap(), 4, 0);
-
-        LS_Gamma.setVal(0);
-        LS_S.setVal(0);
-        // LS_C.setVal(0);
-
-        LS_R.setVal(0.0);
-        LS_Dealta.setVal(0.0);
-        LS_Sum.setVal(0.0);
-        LS_Source.setVal(0.0);
+        //! fresh objects: LayoutData::define keeps the vectors it already holds
+        LS_Tube_ = amrex::LayoutData<amrex::Gpu::DeviceVector<amrex::Real>>(mesh_.grid(), mesh_.dmap());
+        LS_SMask_ = amrex::LayoutData<amrex::Gpu::DeviceVector<int>>(mesh_.grid(), mesh_.dmap());
     }
 }
 
