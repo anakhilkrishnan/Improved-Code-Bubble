@@ -42,6 +42,11 @@ npb=$(awk '/^nprocs:/ {print $2}' "$b/run_info.txt" 2>/dev/null)
 if [ "$npa" != "$npb" ]; then
     echo "warning: different nprocs ($npa vs $npb); results are not expected to match bitwise"
 fi
+tha=$(awk '/^threads:/ {print $2}' "$a/run_info.txt" 2>/dev/null)
+thb=$(awk '/^threads:/ {print $2}' "$b/run_info.txt" 2>/dev/null)
+if [ "${tha:-1}" != "${thb:-1}" ]; then
+    echo "note: ${tha:-1} against ${thb:-1} threads per rank; results are expected to be identical (docs/r3-openmp.md, section 4)"
+fi
 if ! cmp -s "$a/inputs" "$b/inputs"; then
     echo "warning: the two runs used different inputs files"
 fi

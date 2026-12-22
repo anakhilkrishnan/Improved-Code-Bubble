@@ -23,7 +23,7 @@
 
 ************************************************************************/
 
-#include <Eigen/Dense>
+#include "EigenConfig.H"   //! Eigen, with its own threading off (Src/Header/EigenConfig.H)
 #include <constraintLeastSquares.H>
 
 namespace mycode

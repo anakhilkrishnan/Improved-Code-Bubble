@@ -19,7 +19,7 @@ Date: Tue Jun 10 15:54:24 2025
 #include <AMReX_MultiFab.H>
 #include <AMReX_LO_BCTYPES.H>
 
-#include <Eigen/Dense>
+#include "EigenConfig.H"   //! Eigen, with its own threading off (Src/Header/EigenConfig.H)
 
 #include <leastSquares.H>
 #include <constraintLeastSquares.H>

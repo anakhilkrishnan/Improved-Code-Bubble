@@ -136,12 +136,13 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - **Since 2026-12-22, Round 3 is the top priority** (your decision): the OpenMP build first, then CUDA. You expect large savings in memory and time, with fewer ghost cells and less halo traffic. The plan and what to expect: `docs/r3-openmp.md` (the ghost-cell saving comes with larger boxes, which threads make affordable; time falls only for threaded code; hypre is the open question).
 
 **The OpenMP build** (`docs/r3-openmp.md`, section 3):
-- [ ] **Step 1, ground work:** an AMReX with OpenMP on the Threadripper (you; section 5) and later on the cluster; the OpenMP build at 1 thread identical to today's on AMReX 24.11 and 26.04; `run_test.sh` and the test script take a thread count and set the core binding; the 5 existing OpenMP regions checked
+- [x] ~~**Step 1, ground work**~~ (0031; note, section 7): the code compiles with OpenMP (the tagging loops' directive lacked `amrex::`); Eigen's own threading is off (`Src/Header/EigenConfig.H`); the 5 existing OpenMP regions checked; `run_test.sh` and the test script take a thread count. Locally the OpenMP build gives results identical to 0027's at 1 and 2 threads per rank, on AMReX 24.11 and 26.04
+  - [ ] Your AMReX 26.04 with OpenMP on the Threadripper (note, section 5), then the test script with threads (below); the cluster's later
 - [ ] **Step 2, the heavy loops, in profile order:** cut-cell fits; outer-layer fits; level set; our Poisson code; fills, boundary conditions and masks. One commit each, each run at 1 and several threads
 - [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small
 - [ ] **Step 4, ranks × threads per node and larger boxes** (`max_grid_size` 32 and 64): memory and halo traffic measured. Changes results at round-off (box layout), within the Round 3 bar
 - [ ] **Step 5, hypre with OpenMP,** against hypre on one thread per rank
-- [ ] **Your call:** the working rule for results with threads (`docs/r3-openmp.md`, section 4). Proposed: the thread count must not change results, except at sums named in the commit that changes them
+- [x] ~~**Your call:** the working rule for results with threads~~ (your decision, 2026-12-22; note, section 4): results stay identical, except in commits discussed beforehand where a change is expected
 
 - [ ] **R3-13** Kernel hygiene in every `ParallelFor`. Mostly bitwise on CPU, so it can go in during Rounds 1–2.
 - [ ] **R3-14** GPU-friendly interface data: structure-of-arrays storage, scan-built lists, batched fits. The level set's tube lists and reinitialisation values are done (R1-9, 0026)

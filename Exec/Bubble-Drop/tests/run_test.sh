@@ -12,12 +12,13 @@
 #   EXE=/path/to/run.exe      executable (default: ./run.exe)
 #   MPIRUN=mpirun             launcher (default: mpirun)
 #   NPFLAG=-np                flag placed before <nprocs> (default: -np)
+#   OMP_NUM_THREADS=4         threads per rank, for a build with OpenMP (default: 1)
 # On the cluster, submit tests/slurm_test.sh instead; it calls this script.
 
 set -uo pipefail
 
 if [ $# -lt 3 ]; then
-    sed -n '2,17p' "$0"
+    sed -n '2,18p' "$0"
     exit 2
 fi
 
@@ -35,6 +36,8 @@ done
 exe=${EXE:-$PWD/run.exe}
 mpirun_cmd=${MPIRUN:-mpirun}
 npflag=${NPFLAG--np}
+threads=${OMP_NUM_THREADS:-1}
+case "$threads" in ''|*[!0-9]*|0*) echo "OMP_NUM_THREADS='$threads' is not a thread count"; exit 2 ;; esac
 
 [ -x "$exe" ]    || { echo "run.exe not found at $exe (build it, or set EXE=...)"; exit 2; }
 [ -f "$inputs" ] || { echo "inputs file not found: $inputs"; exit 2; }
@@ -74,6 +77,8 @@ fi
     echo "exe md5: $(md5sum "$exe" 2>/dev/null | cut -d' ' -f1)"
     echo "built by: $(readelf -p .comment "$exe" 2>/dev/null | sed -n 's/^ *\[ *[0-9a-f]*\] *//p' | sort -u | paste -sd ';' -)"
     echo "launch:  $mpirun_cmd $npflag $np"
+    echo "threads: $threads"
+    echo "openmp:  $(grep -q 'libgomp\|libomp\|libiomp' < <(readelf -d "$exe" 2>/dev/null) && echo yes || echo no)"
     echo "load at start: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null) (1, 5, 15 min averages; $(nproc 2>/dev/null) cores)"
     echo "cpu:     $(lscpu 2>/dev/null | sed -n 's/^Model name: *//p')"
     if [ -n "${SLURM_JOB_ID:-}" ]; then
@@ -81,7 +86,7 @@ fi
     fi
 } > run_info.txt
 
-export OMP_NUM_THREADS=1
+export OMP_NUM_THREADS=$threads
 
 start=$(date +%s)
 $mpirun_cmd $npflag "$np" "$exe" inputs > stdout.txt 2>&1

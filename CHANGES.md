@@ -615,3 +615,20 @@ Each entry gives:
   It also gives the steps, a proposed working rule for results with threads (your call), how to build AMReX with OpenMP on the Threadripper, and how to bind cores.
 - **Effect on results:** none (no solver code touched).
 - **Checked by Claude:** the counts were read from the source by script; an OpenMP AMReX's `amrex.pc` carries `-fopenmp` (AMReX's `Make.rules` writes `CXXFLAGS` into it, and `USE_OMP = TRUE` adds `-fopenmp` there), so the `GNUmakefile` needs no change.
+
+## 0031: OpenMP step 1: the code builds and runs with threads, results unchanged (2026-12-22)
+
+- **Commit:** "OpenMP step 1: builds and runs with threads, results unchanged", on `main`
+- **Item:** Round 3, the OpenMP build, step 1
+- **Files:** `Src/incFSI/incFSI_AMR.cpp` (three directives); new `Src/Header/EigenConfig.H`, and the seven headers that included Eigen now include it (`constraintLeastSquares.H`, `cutFitFactors.H`, `ghostPressure.H`, `ghostVelocity.H`, `leastSquares.H`, `lsqReduce.H`, `sphModalFit.H`); `Exec/Bubble-Drop/tests/run_test.sh`, `compare_runs.sh`, `README.md` (section 5); `Exec/test_this_patch_on_threadripper.sh`; `docs/r3-openmp.md` (status, sections 4 and 6, new section 7); `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **The code did not compile with OpenMP:** the tagging loops' directive `#pragma omp parallel if (Gpu::notInLaunchRegion())` lacked `amrex::`. Only an OpenMP build compiles it.
+  - **Eigen's own threading is off** (`EIGEN_DONT_PARALLELIZE`, set in one header that every Eigen user now includes): in an OpenMP build Eigen splits large products by the thread count, which can change the last bits. It has no effect without OpenMP.
+  - **The test tools take a thread count:** `run_test.sh` reads `OMP_NUM_THREADS` (default 1, it forced 1 before) and records it and whether the executable has OpenMP; `compare_runs.sh` notes different thread counts; the test script has `--threads`, compares each threaded run with the 1-thread run of the same patch, takes only 1-thread runs as earlier references, stops if threads are asked of a build without OpenMP, and uses `mpirun --bind-to none` for threaded runs unless `MPIRUN` is set.
+  - **Your working rule for threads** (2026-12-22): results stay identical, except in commits discussed beforehand where a change is expected. Recorded in the note, section 4.
+- **Effect on results:** bitwise identical, with and without OpenMP, at any thread count tried.
+- **Checked by Claude** (local AMReX 24.11 and 26.04, each with and without OpenMP; against 0025's runs, which equal 0027's):
+  - **OpenMP, 1 thread:** drop and wall at np = 1 and 2 (24.11), drop np = 1 (26.04): identical.
+  - **OpenMP, 2 threads per rank:** drop np = 1 and 2, wall np = 1, on 24.11 and on 26.04: identical.
+  - **Without OpenMP:** both solvers build on both versions; drop np = 1 (24.11) and wall np = 2 (26.04) identical.
+  - **The scripts:** `shellcheck` clean; the threaded path, the stops and the choice of references tested with a stand-in solver linked with and without OpenMP.

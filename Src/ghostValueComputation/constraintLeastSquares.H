@@ -10,7 +10,7 @@ Date: Tue Jun 10 19:05:14 2025
 
 ************************************************************************/
 
-#include <Eigen/Dense>
+#include "EigenConfig.H"   //! Eigen, with its own threading off (Src/Header/EigenConfig.H)
 #include <vector>
 
 namespace mycode

@@ -555,7 +555,7 @@ void incFSI::ErrorEst
             // amrex::iMultiFab &objmask = solid->Mask();
 
 #ifdef AMREX_USE_OMP
-#pragma omp parallel if(Gpu::notInLaunchRegion())
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
             {
                 for (amrex::MFIter mfi(psi,amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi)
@@ -605,7 +605,7 @@ void incFSI::ErrorEst
         const amrex::MultiFab& state = Pressure[lev];
 
 #ifdef AMREX_USE_OMP
-#pragma omp parallel if(Gpu::notInLaunchRegion())
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
         {
             for (amrex::MFIter mfi(state,amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi)
@@ -646,7 +646,7 @@ void incFSI::ErrorEst
         const amrex::MultiFab &state = MagVort[lev];
 
 #ifdef AMREX_USE_OMP
-#pragma omp parallel if (Gpu::notInLaunchRegion())
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
         {
 

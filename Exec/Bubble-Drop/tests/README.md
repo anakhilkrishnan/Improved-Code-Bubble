@@ -181,6 +181,7 @@ How it decides:
 - **The earlier run** is the newest one whose folder name ends in `-p<M>`, with M below N. It must have been made with `tests/run_test.sh`, with the plain `inputs.<drop|wall>-small` (no extra settings) and the same rank count, and it must have finished. `--ref NNNN` picks the runs of a given patch instead.
 - **Stops:** a failed build, a build that writes no new `run.exe`, or a failed run stops the script, so nothing runs on top of a broken step. A compare that finds differences does not stop it. Before building, it also stops if a run folder for N exists already.
 - **Fewer runs:** `--np 8` runs np = 8 only; `--case wall` runs Bubble-wall only.
+- **Threads (since 0031):** `--threads "1 4"` runs each rank count at 1 and 4 threads per rank; a threaded run goes to `runs/<drop|wall>-small-np<np>-t<T>-p<N>` and is compared with the 1-thread run of the same patch, which it must equal (`docs/r3-openmp.md`, section 4). It needs a build with OpenMP (`build-local.sh` pointing at an AMReX built with `USE_OMP = TRUE`); the script stops otherwise. Threaded runs use `mpirun --bind-to none` unless `MPIRUN` is set, because OpenMPI binds a run of 1 or 2 ranks to one core. Earlier references are always 1-thread runs.
 - **Needs** `build-local.sh` in each case folder (or in `Exec/`), passing its arguments on to `make`. `MPIRUN`, `EXE` and `NPFLAG` are passed on to `run_test.sh`.
 
 ## Notes

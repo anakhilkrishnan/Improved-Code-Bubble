@@ -1,6 +1,6 @@
 # Round 3, part 1: the OpenMP build
 
-Status: plan, 2026-12-22. Your decision of that day: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side.
+Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done here (0031, section 7) and waits for your run; the rule of section 4 is decided.
 
 ## 1. What OpenMP will change, and what it will not
 
@@ -58,9 +58,9 @@ The level-set code (R1-9) is already in the threaded form, apart from the tiling
 
 The GPU build follows. The kernels of steps 2–3 are the GPU kernels; the fits go through the pattern dictionary and batched solves (rule P2), and hypre gets its CUDA build (R3-15).
 
-## 4. Results with threads: a proposal (your call)
+## 4. Results with threads: the working rule (decided 2026-12-22)
 
-The bar you set for Round 3 allows round-off wherever threads change the order of operations. I propose a stricter working rule while threading:
+The bar you set for Round 3 allows round-off wherever threads change the order of operations. You agreed to a stricter working rule while threading: **results stay identical, except in commits discussed beforehand where a change is expected.**
 
 - **The thread count must not change results,** except at sums named in the commit that changes them. Most loops compute each cell on its own, so they give the same bits on any number of threads; lists and caches are filled in a fixed order.
 - **Why:** a race between threads shows up as results that change from run to run. If any thread count must reproduce the 1-thread run, every race is caught by the compare, at the commit that brings it. If round-off is allowed everywhere, a race hides among the expected differences.
@@ -92,6 +92,23 @@ To build the solver against it, point the `AMREX` line of your `build-local.sh` 
 
 ## 6. Running with threads
 
-- **`OMP_NUM_THREADS`** sets the threads per rank. `run_test.sh` forces 1 today; step 1 changes that.
-- **Core binding matters more than usual.** OpenMPI binds a run of 1 or 2 ranks to one core by default, so all its threads would share that core. With threads, each rank needs as many cores as threads: `mpirun --map-by ppr:R:socket:pe=T --bind-to core` for R ranks per socket with T threads each, and `OMP_PLACES=cores OMP_PROC_BIND=close`. The test script will set this.
+- **`OMP_NUM_THREADS`** sets the threads per rank. Since 0031 `run_test.sh` takes it from the environment (default 1) and records it in `run_info.txt`, with whether the executable has OpenMP; `compare_runs.sh` notes runs with different thread counts. The test script runs thread counts with `--threads "1 4"`.
+- **Core binding matters more than usual.** OpenMPI binds a run of 1 or 2 ranks to one core by default, so all its threads would share that core. With threads, each rank needs as many cores as threads: `mpirun --map-by ppr:R:socket:pe=T --bind-to core` for R ranks per socket with T threads each, and `OMP_PLACES=cores OMP_PROC_BIND=close`. For now the test script uses `mpirun --bind-to none` for threaded runs (unless `MPIRUN` is set), which is enough for the checks; the binding for timings comes with step 4.
 - **Hyperthreads:** the CPU nodes have 96 hardware threads on 48 cores. Whether the second thread per core helps is measured in step 4, as it was for your MPI runs.
+
+## 7. Step 1: what was done and found (0031)
+
+- **The code did not compile with OpenMP.** The three tagging loops in `incFSI::ErrorEst` carry an OpenMP directive written as `Gpu::notInLaunchRegion()`, without `amrex::`; only a build with OpenMP compiles that line, so no one had seen it. Fixed. The loops themselves are safe: each thread writes tags only in its own tile.
+- **Eigen threads its large products on its own** in a build with OpenMP, and splits them by the thread count, which can change the last bits (the modal analysis at `drop-medium` size is the candidate). Every solver file now includes Eigen through `Src/Header/EigenConfig.H`, which sets `EIGEN_DONT_PARALLELIZE`. Without OpenMP the define changes nothing.
+- **The other two OpenMP regions** (the Poisson numbering in `MLTraverseIndex`) give the same numbers with any thread count: each box's cell count is summed into the rank's total, an integer.
+- **Checks** (local; 32³ drop 4 steps, `wall-small` with 5 levels 4 steps; against 0025's runs, which equal 0027's):
+
+| build | runs | result |
+|---|---|---|
+| AMReX 24.11 with OpenMP, 1 thread | drop np = 1 and 2, wall np = 1 and 2 | identical |
+| AMReX 24.11 with OpenMP, 2 threads per rank | drop np = 1 and 2, wall np = 1 | identical |
+| AMReX 26.04 with OpenMP (built like yours), 1 and 2 threads | drop np = 1 and 2 × 2 threads, wall np = 1 × 2 threads | identical |
+| without OpenMP, AMReX 24.11 and 26.04 | drop np = 1 (24.11), wall np = 2 (26.04); both solvers built on both | identical |
+
+- **At 2 threads the runs were already a little faster** (drop 40 → 33 s, wall 61 → 54 s here): AMReX's own copies, fills and interpolations are threaded inside the library. Only these and the 5 regions above use threads so far; the solver's own loops come in step 2.
+- **The test tools take a thread count** (section 6), and a threaded run is compared with the 1-thread run of the same patch.

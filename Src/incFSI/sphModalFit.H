@@ -9,7 +9,7 @@
 //! triangles are combined pairwise in a binary tree, so that no rank ever holds more than
 //! its own rows and one (n+1) x (n+1) triangle.
 
-#include <Eigen/Dense>
+#include "EigenConfig.H"   //! Eigen, with its own threading off (Src/Header/EigenConfig.H)
 #include <mpi.h>
 
 namespace mycode

@@ -12,7 +12,7 @@ Date: Mon Jun 16 23:30:31 2025
 
 #include <cstdint>
 #include <algorithm>
-#include <Eigen/Dense>
+#include "EigenConfig.H"   //! Eigen, with its own threading off (Src/Header/EigenConfig.H)
 
 #include <AMReX_BoxArray.H>
 #include <AMReX_Array4.H>
