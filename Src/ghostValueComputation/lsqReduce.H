@@ -40,6 +40,9 @@ namespace mycode
  *               assembly writes exactly this structure on a zeroed matrix may pass false
  *               (R1-3: the check compared about 26 N entries per fit); debug builds
  *               (AMREX_DEBUG) still check it.
+ * @param rhs    reduce the right-hand side too (default). R1-1b: a caller that needs only the
+ *               weights of the fit passes false; br is then left as it is. The matrix part
+ *               does not read b, so Ar and the QR of V are the same either way.
  * @return nr    number of rows of the reduced system (incl. constraint rows), or -1 if the
  *               u/v block structure is not present (caller then uses the full system)
  */
@@ -51,7 +54,8 @@ inline int reduceSharedVandermondeUV
 	Eigen::MatrixXd &Ar,
 	Eigen::VectorXd &br,
 	Eigen::HouseholderQR<Eigen::MatrixXd> *qrV_out = nullptr,  // optional: the QR of V (for weights)
-	bool checkStructure = true
+	bool checkStructure = true,
+	bool rhs = true
 )
 {
 	const int ncols = A.cols();
@@ -94,12 +98,15 @@ inline int reduceSharedVandermondeUV
 	Ab.block(k, 10, k, 10) = Ab.block(0, 0, k, 10);
 	Ab.bottomRows(N + p) = A.bottomRows(N + p);  // w-block and constraint rows unchanged
 
-	Eigen::VectorXd bu = b.segment(0, N), bv = b.segment(N, N);
-	bu.applyOnTheLeft(qr.householderQ().transpose());
-	bv.applyOnTheLeft(qr.householderQ().transpose());
-	br.segment(0, k) = bu.head(k);
-	br.segment(k, k) = bv.head(k);
-	br.segment(2 * k, N) = b.segment(2 * N, N);
+	if (rhs)
+	{
+		Eigen::VectorXd bu = b.segment(0, N), bv = b.segment(N, N);
+		bu.applyOnTheLeft(qr.householderQ().transpose());
+		bv.applyOnTheLeft(qr.householderQ().transpose());
+		br.segment(0, k) = bu.head(k);
+		br.segment(k, k) = bv.head(k);
+		br.segment(2 * k, N) = b.segment(2 * N, N);
+	}
 
 	return nr;
 }

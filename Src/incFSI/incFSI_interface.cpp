@@ -2004,9 +2004,10 @@ bool incFSI::outerFitOffsetsExact(int lev) const
 //! the new geometry the fit of its stencil pattern. The pattern comes from the masks with the rule of
 //! setOuterLayerData (bit t = t-th cell of the BoxIterator order over cell +- stencil_, as in
 //! distributeOuterFitWeights). A pattern not yet in this rank's dictionary gets its weights the way a helper rank of
-//! the distribution computes them: setOuterLayerData + fillOuterLayerVelocityWithWeights on a label box with zero
-//! velocities. With exact offsets, every cell with that pattern hands the fit the same numbers, so these are the
-//! weights the cell would compute itself, bit for bit. Every pass, including the first, then applies them, as with
+//! the distribution computes them (setOuterLayerData + fillOuterLayerVelocityWithWeights; since R1-1b
+//! ghostVelocity::outerLayerPatternWeights, the same arithmetic without the velocities and the solve). With exact
+//! offsets, every cell with that pattern hands the fit the same numbers, so these are the weights the cell would
+//! compute itself, bit for bit. Every pass, including the first, then applies them, as with
 //! ghost.outer_fit_distribute = 1 (option A at np = 1). No communication.
 void incFSI::assignOuterFitPatterns(int lev)
 {
@@ -2019,8 +2020,8 @@ void incFSI::assignOuterFitPatterns(int lev)
     const amrex::Real *dx = geom[lev].CellSize();
     std::vector<uint32_t> bits(NW);
     std::string key(NW * sizeof(uint32_t), '\0');
-    std::vector<amrex::IntVect> pts;
     std::vector<double> wv;
+    AMREX_ALWAYS_ASSERT(r == ghost_U.stencilSize() && W3 <= 65536);   //! R1-1b: block indices fit in 16 bits
     long n_new = 0;
     const long gen = ++outer_fit_patterns_gen_;
     for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
@@ -2036,47 +2037,42 @@ void incFSI::assignOuterFitPatterns(int lev)
             {
                 const amrex::IntVect &cell = cells[n];
                 std::fill(bits.begin(), bits.end(), 0u);
+                //! R1-1b: the same bits, read row by row (x contiguous in pmask) without a branch per cell
                 int t = 0;
                 for (int k = -r; k <= r; k++)
                 {
                     for (int j = -r; j <= r; j++)
                     {
-                        for (int i = -r; i <= r; i++, t++)
+                        const int *row = pmask.ptr(cell[0] - r, cell[1] + j, cell[2] + k);
+                        for (int i = 0; i < w; i++, t++)
                         {
-                            if (i == 0 && j == 0 && k == 0) continue;
-                            if (ghostVelocity::inOuterLayerStencil(outer, pmask(cell[0] + i, cell[1] + j, cell[2] + k)))
-                            {
-                                bits[t / 32] |= (1u << (t % 32));
-                            }
+                            const uint32_t in = ghostVelocity::inOuterLayerStencil(outer, row[i]) ? 1u : 0u;
+                            bits[t / 32] |= in << (t % 32);
                         }
                     }
                 }
+                const int tc = r + r * w + r * w * w;   //! the cell itself is not in its stencil
+                bits[tc / 32] &= ~(1u << (tc % 32));
                 std::memcpy(&key[0], bits.data(), key.size());
                 auto it = outer_fit_patterns_.find(key);
                 if (it == outer_fit_patterns_.end())
                 {
-                    //! new pattern: weights as a helper rank of distributeOuterFitWeights computes them
-                    amrex::Box bx(cell, cell);
-                    bx.grow(r);
-                    amrex::IArrayBox lab(bx, 1);
-                    lab.setVal<amrex::RunOn::Host>(0);
-                    amrex::FArrayBox vel(bx, 3);
-                    vel.setVal<amrex::RunOn::Host>(0.0);
-                    amrex::Array4<int> const &la = lab.array();
+                    //! new pattern: weights as a helper rank of distributeOuterFitWeights computes them. R1-1b: the
+                    //! stencil comes straight from the bits (until 0022 through a label box and a zero velocity box,
+                    //! which the weights do not depend on), and the fit computes its weights only
+                    //! (ghostVelocity::outerLayerPatternWeights): the same weights, bit for bit.
+                    OuterFitPattern pat;
                     for (int tt = 0; tt < W3; tt++)
                     {
-                        if (bits[tt / 32] & (1u << (tt % 32)))
-                        {
-                            la(cell[0] - r + tt % w, cell[1] - r + (tt / w) % w, cell[2] - r + tt / (w * w)) = 1;
-                        }
+                        if (bits[tt / 32] & (1u << (tt % 32))) pat.cells.push_back(static_cast<std::uint16_t>(tt));
                     }
-                    amrex::IntVect rep = cell;   //! this cell computes the fit for its pattern
-                    ghost_U.setOuterLayerData(outer, rep, lab.const_array(), vel.array(), dx, prob_lo, &pts);
-                    ghost_U.fillOuterLayerVelocityWithWeights(rep, vel.array(), wv);
-                    OuterFitPattern pat;
-                    pat.off.reserve(pts.size());
-                    for (const auto &p : pts) pat.off.push_back(p - cell);
-                    pat.w = wv;
+                    ghost_U.outerLayerPatternWeights(cell, pat.cells, dx, prob_lo, wv);   //! this cell computes the fit
+                    const int N = static_cast<int>(pat.cells.size());
+                    pat.w9.resize(9 * static_cast<size_t>(N));
+                    for (int i = 0; i < N; i++)
+                    {
+                        for (int q = 0; q < 9; q++) pat.w9[9 * i + q] = wv[q * N + i];
+                    }
                     it = outer_fit_patterns_.emplace(key, std::move(pat)).first;
                     n_new++;
                 }
@@ -2284,6 +2280,22 @@ void incFSI::FillInVelocityComponents(int lev)
     amrex::Real verify_maxdiff = 0.0;
     long n_cached = 0, n_computed = 0;
     std::vector<double> tmp_w;
+    std::vector<amrex::Long> fit_tab;   //! R1-1b
+    //! R1-1b: start loading the next cell's weights, and the pattern record of the cell after it, while this cell is
+    //! summed (a cell's weights are about 10 KB, read once per pass from a dictionary far larger than the caches).
+    //! A hint to the processor only: no effect on any value.
+    auto prefetchPattern = [](const OuterFitPattern *next, const OuterFitPattern *after) {
+#if defined(__GNUC__)
+        if (after) __builtin_prefetch(after);
+        if (!next || next->w9.empty()) return;
+        const char *a = reinterpret_cast<const char *>(next->w9.data());
+        for (int l = 0; l < 8; l++) __builtin_prefetch(a + 64 * l);
+        __builtin_prefetch(next->cells.data());
+#else
+        (void)next;
+        (void)after;
+#endif
+    };
 
     BL_PROFILE_VAR("FillInVelocityComponents()_outerlayers", bl_outer);
     BL_PROFILE_VAR_NS("FIVC_layer_work", bl_fivc_work);
@@ -2313,6 +2325,8 @@ void incFSI::FillInVelocityComponents(int lev)
             {
                 entries.assign(Index_Additional_Layers[outer].size(), OuterFitEntry());
             }
+            //! R1-1b: offsets of the stencil block cells in this box's U (for the pattern weights)
+            if (use_patterns) ghostVelocity::outerFitOffsetTable(stencil_, U[lev].const_array(mfi), fit_tab);
             for (size_t n = 0; n < Index_Additional_Layers[outer].size(); n++)
             {
                 auto &cell = Index_Additional_Layers[outer][n];
@@ -2325,7 +2339,16 @@ void incFSI::FillInVelocityComponents(int lev)
                 }
                 else if (e.valid)
                 {
-                    if (e.pat) ghostVelocity::applyCachedFitOffsets(cell, Vel, e.pat->off, e.pat->w);
+                    if (e.pat)
+                    {
+                        AMREX_ASSERT(Vel.contains(cell[0] - stencil_, cell[1] - stencil_, cell[2] - stencil_) &&
+                                     Vel.contains(cell[0] + stencil_, cell[1] + stencil_, cell[2] + stencil_));
+                        const size_t nn = Index_Additional_Layers[outer].size();
+                        prefetchPattern(n + 1 < nn ? entries[n + 1].pat : nullptr, n + 2 < nn ? entries[n + 2].pat : nullptr);
+                        ghostVelocity::applyCachedFitPattern(Vel.ptr(cell, 0), Vel.nstride, fit_tab.data(),
+                                                             e.pat->cells.data(), e.pat->w9.data(),
+                                                             static_cast<int>(e.pat->cells.size()));
+                    }
                     else ghostVelocity::applyCachedFit(cell, Vel, e.pts, e.w);
                     n_cached++;
                     if (fit_verify)

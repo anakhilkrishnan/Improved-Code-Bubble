@@ -485,3 +485,27 @@ Each entry gives:
   - **Weighed and not pursued** (guide, B6): building hypre's matrix arrays directly, and keeping the row buffers between solves.
 - **Effect on results:** none (no solver code touched).
 - **Checked by:** Claude, from your profiles, memlogs and `compare_runs.sh` outputs.
+
+## 0024: R1-1b, the outer-layer weighted sums in one pass; new-pattern fits without unused work (2026-12-22)
+
+- **Patch:** `0024-R1-1b-outer-layer-weighted-sums-new-pattern-fits.patch`, sent together with 0023 (your request, 2026-12-22)
+- **Item:** R1-1b
+- **Files:**
+  - `Src/ghostValueComputation/ghostVelocity.H`, `ghostVelocity.cpp`, `lsqReduce.H`;
+  - `Src/incFSI/incFSI.H`, `incFSI_interface.cpp`;
+  - `docs/r1-1-outer-fit-pattern-reuse.md` (section 9);
+  - `PROGRESS.md`, `CHANGES.md`.
+- **What and why** (details: `docs/r1-1-outer-fit-pattern-reuse.md`, section 9):
+  - **The weighted sums of the outer layers** (`FIVC_layer_work`, 9 % of `drop-small` and 4 % of `wall-small` at np = 1 in your 0022 runs):
+    - one pass over the stencil gives all three outputs, instead of three passes;
+    - a stencil cell's address is one lookup in a per-box table of the 343 block offsets, instead of an `IntVect` sum and the `Array4` index arithmetic;
+    - each pattern keeps its weights point by point and its stencil cells as 16-bit block indices (74N instead of 84N bytes per pattern);
+    - the next cell's weights are requested from memory while the current cell is summed (a prefetch hint).
+  - **The fit of a new pattern** (most of `assignOuterFitPatterns`) computes only its weights: no label and velocity boxes, no right-hand side, no solve, no ghost value written into a scratch box. All of these were thrown away before.
+  - **Reading the patterns** from the masks goes row by row, without a branch per cell.
+- **Effect on results:** bitwise identical. Each output is the same products added in the same order; the weights never depended on the parts that are skipped.
+- **Checked by Claude** (local, against 0022):
+  - **Output identical** (checkpoints, `Data.dat`, modes files): the 32³ drop at np = 1 and 2; `wall-small` with 5 levels at np = 1 and 2; the drop at np = 1 with `ghost.outer_fit_pattern_keep = 1`; the drop at np = 1 and 2 with `ghost.outer_fit_patterns = 0`.
+  - **Time, np = 1, two back-to-back pairs:** weighted sums −33 % in both cases, pattern step −15 %; the drop run −6 %, the wall run −3 %.
+  - **Peak memory:** drop 1,645 → 1,616 MB, wall 2,170 → 2,144 MB.
+  - **Compiler:** no new warnings, also with `AMREX_DEBUG`.

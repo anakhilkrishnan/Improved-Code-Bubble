@@ -10,6 +10,7 @@ Date: Mon Jun 16 23:30:31 2025
 
 ************************************************************************/
 
+#include <cstdint>
 #include <algorithm>
 #include <Eigen/Dense>
 
@@ -85,9 +86,22 @@ public:
 	//! apply cached weights: U(cell, a) = sum_i sum_comp wts[(a*3+comp)*N+i] * U(pts[i], comp)
 	static void applyCachedFit(const amrex::IntVect &cell, amrex::Array4<amrex::Real> const &U,
 	                           const std::vector<amrex::IntVect> &pts, const std::vector<double> &wts);
-	//! R1-1: the same weighted sums, with the stencil given as offsets from the cell (one list per pattern)
-	static void applyCachedFitOffsets(const amrex::IntVect &cell, amrex::Array4<amrex::Real> const &U,
-	                                  const std::vector<amrex::IntVect> &off, const std::vector<double> &wts);
+	//! R1-1b: the weighted sums of a stencil pattern (docs/r1-1-outer-fit-pattern-reuse.md, section 9).
+	//! u points to U(cell, 0) and ns is U's component stride. The pattern's N stencil cells are given by their
+	//! indices t in the (2r+1)^3 block around the cell (t = (i+r) + (j+r)(2r+1) + (k+r)(2r+1)^2, ascending, the
+	//! collection order), and tab[t] is that block cell's offset in U (outerFitOffsetTable). w9 holds the weights
+	//! point by point, w9[9 i + 3 a + comp] = wts[(3 a + comp) N + i] in applyCachedFit's layout. Every output gets
+	//! the same products, summed in the same order, as applyCachedFit; the three outputs share one pass.
+	static void applyCachedFitPattern(amrex::Real *u, amrex::Long ns, const amrex::Long *tab,
+	                                  const std::uint16_t *cells, const double *w9, int N);
+	//! R1-1b: tab[t] = offset in U of the cell (i, j, k) of the (2r+1)^3 block (index t as above), for U's strides
+	static void outerFitOffsetTable(int r, amrex::Array4<amrex::Real const> const &U, std::vector<amrex::Long> &tab);
+	//! R1-1b: the weights of the outer-layer fit (fillOuterLayerVelocityWithWeights) for the stencil pattern `cells`
+	//! (block indices around `cell`, ascending, radius stencilSize()), with nothing else: no velocities are read or
+	//! written and the solve of the fit is skipped. The weights are the same, bit for bit: they depend only on the
+	//! stencil geometry, which is built by the same arithmetic as setOuterLayerData + LSQParameters.
+	void outerLayerPatternWeights(const amrex::IntVect &cell, const std::vector<std::uint16_t> &cells,
+	                              const amrex::Real *dx, const amrex::Real *prob_lo, std::vector<double> &wts);
 
 	void fillGhostVelocity
 	(
@@ -181,6 +195,16 @@ public:
 		const amrex::Real *dx
 	);
 
+	//! R1-1b: the geometry part of LSQParameters (x_, y_, z_, wi_ of stencil point ni), without the velocities
+	void LSQGeometry
+	(
+		int ni,
+		const amrex::IntVect& cell1,
+		const amrex::IntVect& cell,
+		const amrex::Real *prob_lo,
+		const amrex::Real *dx
+	);
+
 	void computeWeightedAvg
 	(
 		InterceptData &idt,
@@ -235,7 +259,8 @@ public:
 		bool &sing,
 		const amrex::IntVect& cell,
 		amrex::Array4<amrex::Real> const &U,
-		std::vector<double> *wts = nullptr   //! optional: also compute the solution weights (A4)
+		std::vector<double> *wts = nullptr,  //! optional: also compute the solution weights (A4)
+		bool weightsOnly = false             //! R1-1b: only the weights (U, U_, V_, W_ are not used)
 	);
 
 	void LS_Second_Order

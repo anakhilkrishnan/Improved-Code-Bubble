@@ -10,6 +10,7 @@ Date: Mon Dec 21 16:40:52 2020
 
 ************************************************************************/
 
+#include <cstdint>
 #include <amrexMesh.H>
 #include <AMReX_MultiFab.H>
 #include <AMReX_LO_BCTYPES.H>
@@ -361,9 +362,10 @@ private:
 	//! ghost.outer_fit_pattern_keep assignments is dropped (recomputed, identically, if its pattern returns)
 	struct OuterFitPattern
 	{
-		std::vector<amrex::IntVect> off; //! stencil offsets from the cell, in collection order
-		std::vector<double> w;           //! 9N weights (see ghostVelocity::applyCachedFit)
-		long used = 0;                   //! R1-1c: the latest assignment (outer_fit_patterns_gen_) that used it
+		std::vector<std::uint16_t> cells; //! R1-1b: stencil cells as indices t of the (2r+1)^3 block around the cell
+		                                  //! (x fastest), in collection order (ghostVelocity::applyCachedFitPattern)
+		std::vector<double> w9;           //! R1-1b: the 9N weights point by point, w9[9 i + 3 a + comp]
+		long used = 0;                    //! R1-1c: the latest assignment (outer_fit_patterns_gen_) that used it
 	};
 	struct OuterFitEntry
 	{

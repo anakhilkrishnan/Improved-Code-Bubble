@@ -1,6 +1,6 @@
 # R1-1: reusing outer-layer fits by stencil pattern
 
-Status (2026-12-16): implemented in patch 0009 (`ghost.outer_fit_patterns`, default 1), option A; dictionary limit in 0013 (section 7). Checked bitwise at np = 1 and 8 on the Threadripper (section 6) and at np = 96 on the cluster (with 0014). Section 8 (patch 0020): Bubble-wall, where the patterns hardly repeat. Line numbers in sections 1–2 refer to the baseline snapshot `384edbf`.
+Status (2026-12-16): implemented in patch 0009 (`ghost.outer_fit_patterns`, default 1), option A; dictionary limit in 0013 (section 7). Checked bitwise at np = 1 and 8 on the Threadripper (section 6) and at np = 96 on the cluster (with 0014). Section 8 (patch 0020): Bubble-wall, where the patterns hardly repeat. Section 9 (R1-1b, patch 0024, 2026-12-22): faster weighted sums and lighter new-pattern fits, bitwise identical. Line numbers in sections 1–2 refer to the baseline snapshot `384edbf`.
 
 ## 1. What the outer-layer fits are
 
@@ -166,3 +166,66 @@ A 60-step local run (32³, np = 1, option A inputs, counting mode on, memory log
   - np = 8: pattern step 1.5 s on average, 2.4 s on the slowest rank;
   - np = 96 (`wall-medium`): pattern step 0 to 4.4 s per rank, weighted sums 0.005 to 5.4 s per rank, with the other ranks waiting.
 - **0008 spread the fits over all ranks.** A rank with new patterns could hand them to helper ranks in the same way. The weights do not depend on which rank computes them, so results would stay bitwise identical. Recorded as R2-11b in `PROGRESS.md`.
+
+## 9. R1-1b: faster weighted sums, lighter new-pattern fits (2026-12-22)
+
+Status: patch 0024, sent together with 0023 (the records of your 0022 runs). Checked locally; your runs to come (section 9.6).
+
+### 9.1 What the weighted sums cost
+
+Instrumented build of the 0022 code, local 32³ drop, np = 1, 4 steps (29 passes × 6 layers):
+
+- **1,573,232 cell evaluations,** with 148.4 stencil cells on average. One evaluation is 9 × 148 = 1,336 multiply-adds and reads 10.7 kB of weights.
+- **2.4 µs per cell, 3.7 s in all,** 12 % of the run.
+- **Almost every cell has a pattern of its own within a pass:** a layer pass had 9,042 cells and 8,519 distinct patterns. So a pass reads about 97 MB of weights, once each, from a dictionary of more than 250 MB, far larger than the processor's caches. Sorting the cells by pattern would gain nothing.
+- **None of the weights is exactly zero** (all 20,780 fits of the run), so no product can be skipped without changing a sum.
+- **The old loop** (`applyCachedFitOffsets`) went over the stencil three times, once per output, and computed each stencil cell's address from its 3-D offset (an `IntVect` sum and the `Array4` index arithmetic), three times per cell. A stand-alone test of the same access pattern took about 2.3 µs per cell with that loop and 1.1–1.3 µs with the new one.
+
+### 9.2 What changed
+
+1. **The weighted sums** (`ghostVelocity::applyCachedFitPattern`):
+   - One pass over the stencil computes all three outputs.
+   - A pattern stores its stencil cells as 16-bit indices into the 7 × 7 × 7 block around the cell (2 bytes per cell instead of a 12-byte offset). Each box computes once a table of the 343 block offsets in its velocity array (`outerFitOffsetTable`), so a stencil cell's address is one table lookup.
+   - A pattern stores its weights point by point, the 9 weights of a stencil cell side by side, so a cell's weights are read as one contiguous stream.
+   - While one cell is summed, the processor is told to start loading the next cell's weights (`__builtin_prefetch`, a hint with no effect on any value; left out by compilers other than GCC and Clang).
+2. **The fit of a new pattern** (`ghostVelocity::outerLayerPatternWeights`):
+   - The stencil comes straight from the pattern bits. Until 0022 it went through a label box and a velocity box of zeros, made for every new pattern.
+   - Only the weights are computed. Until 0022 the fit also built the right-hand side from the zero velocities, reduced it, solved, and wrote a ghost value into the zero box, all thrown away (`LS_Third_Order` with `weightsOnly`, `reduceSharedVandermondeUV` with `rhs = false`).
+3. **Reading the patterns** from the masks goes row by row along x, without a branch per cell.
+
+The per-cell path of the A4 cache (`applyCachedFit`, used where the offsets are not exact or with `ghost.outer_fit_patterns = 0`) and the remote evaluation keep their old loops: neither test case uses them by default.
+
+### 9.3 Why the results are bitwise identical
+
+- **Each output is the same sum:** s = s + ((w_u·u + w_v·v) + w_w·w) over the stencil cells i = 0, 1, …, N − 1, the same products added in the same order as in `applyCachedFit`. The build has no `-march`, so there are no fused multiply-adds, and every product and sum is rounded as before.
+- **The order of the three outputs does not matter:** the cell is not in its own stencil, and cells of the same layer are never in each other's stencils.
+- **The weights depend only on the stencil geometry:** the matrix, its two QR factorizations and the closed-form weights are computed by the same code from the same numbers. The right-hand side, its reduction and the solve never entered them.
+- **The geometry is the same arithmetic:** the offsets and row weights now come from `LSQGeometry`, the part of `LSQParameters` without the velocities, which `LSQParameters` itself calls.
+
+### 9.4 Checks (local, against 0022)
+
+| case | compared with | result |
+|---|---|---|
+| 32³ drop, np = 1 and 2 | the 0022 runs of the R1-8 checks | identical (checkpoints, `Data.dat`, modes files) |
+| `wall-small` with 5 levels, np = 1 and 2 | the 0022 runs of the R1-8 checks | identical |
+| 32³ drop, np = 1, `ghost.outer_fit_pattern_keep = 1` (dropped patterns computed again) | 0022 with the same setting | identical |
+| 32³ drop, np = 1 and 2, `ghost.outer_fit_patterns = 0` (the per-cell path, with distribution and remote evaluation at np = 2) | 0022 with the same setting | identical |
+
+The changed files compile without warnings of their own, also with `AMREX_DEBUG` (which adds a bounds check of the stencil block). GCC 13 here prints one warning from inside Eigen for `ghostVelocity.cpp`; the 0022 file prints it too.
+
+### 9.5 Time and memory (local, np = 1, two back-to-back pairs)
+
+| | 32³ drop, 0022 | 32³ drop, R1-1b | `wall-small` (5 levels), 0022 | `wall-small`, R1-1b |
+|---|---|---|---|---|
+| weighted sums (`FIVC_layer_work`) | 4.08 / 3.89 s | 2.97 / 2.41 s (−33 %) | 1.02 / 0.95 s | 0.72 / 0.59 s (−33 %) |
+| pattern step (`assignOuterFitPatterns`) | 2.34 / 2.29 s | 2.02 / 1.93 s (−15 %) | 2.56 / 2.57 s | 2.18 / 2.11 s (−16 %) |
+| whole run | 34.2 / 31.1 s | 32.4 / 29.0 s (−6 %) | 53.9 / 49.9 s | 53.4 / 47.5 s (−3 %) |
+| peak memory (`/usr/bin/time`) | 1,645 MB | 1,616 MB | 2,170 MB | 2,144 MB |
+
+- **The sums stay limited by memory speed:** each pass still reads every cell's 10.7 kB of weights once. The gain is the integer work and the repeated velocity reads that are gone.
+- **A pattern takes 74N bytes instead of 84N:** about 30 MB less at the 32³ drop's 20,700 patterns.
+- **The new fits keep their arithmetic** (two QR factorizations and the weights, about 80 µs each here). That part can only get cheaper with different round-off (section 8).
+
+### 9.6 What it may give on your machines
+
+A guess from your 0022 profiles and the local fractions above (−32 to −38 % of the sums, −15 % of the pattern step): about 6–7 s of the 175 s `drop-small` run at np = 1 (3–4 %), about 3–3.5 s of the 118 s `wall-small` run (3 %), and 3 % at np = 8 in both. The sums depend on memory speed, which differs between machines, and my estimate for R1-8 was too high by more than half; your runs will tell.

@@ -37,7 +37,7 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 
 In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 4), revised on 2026-12-16 with the Bubble-wall profiles (`docs/round1-results.md`, section 7). Shares are of the single-rank run unless stated. Results so far, against the start: `docs/round1-results.md`.
 
-**Next: R1-1b** (proposed 2026-12-16): in 0024, sent together with 0023. R1-8 went first, your choice of 2026-12-21; it is in 0022, with your runs recorded in 0023.
+**Next: R1-9** (proposed). R1-1b is in 0024, with your runs to come; R1-8 (0022) is recorded in 0023, sent together with 0024.
 
 - [x] **R1-1** Outer-layer fits: reuse the weights when a cell's stencil pattern has not changed (49.6 %).
   - [x] ~~Counting mode `ghost.outer_fit_pattern_stats = 1`~~ (0007). Local 48³ run, 2 steps: 125,056 outer-layer cells per geometry with only 28,040 distinct patterns (22 %); the next three geometries brought no new pattern, the fourth 520 (0.4 %).
@@ -68,9 +68,10 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Your runs of 0022 (guide, Part C): Threadripper `wall-small` and `drop-small` at np = 1 and 8, cluster `wall-medium` and `drop-medium` at np = 96, against your 0019 and 0017 runs, with profiles and memlogs~~ (2026-12-22; guide, section B7): all identical. Our code around hypre −22 to −34 % on the slowest rank; runs −2.2 % (wall) and −2.0 % (drop) at np = 1, noise at np = 8, −4.5 % (wall) and −1.1 % (drop) at np = 96. Less than my estimate of 5–6 % at wall np = 1: the lookups R1-8 removed were already cheap on your machine. Peaks within −15 to +23 MB
   - [x] ~~Weighed after your runs: building hypre's matrix arrays directly (skipping the IJ hand-over, 2.65 s per rank on average at wall np = 96), and keeping the row buffers between solves~~: neither pursued (guide, section B6)
   - [ ] Later, if it pays: the rest of the work after a regrid (`computeCoarseWts` allocates three small `FArrayBox`es per ghost cell, `getGhostStencil` merges linearly); 0.3–0.5 s per regrid here
-- [ ] **R1-1b** (found during R1-3) Outer-layer weighted sums: `FIVC_layer_work`, 8.3 % at np = 1 after 0014; in Bubble-wall 3.7 % (np = 1) and 4.6 % (np = 8).
-  - Precompute each pattern's stencil offsets as plain array offsets per box; same products in the same order, bitwise identical.
-  - With it, two trims to the new-pattern fits, which are most of the pattern step in Bubble-wall (9.7 % at np = 1): skip the velocity solve whose result is not used, and the two scratch boxes per pattern. About 12 % of each fit; the weights are unchanged (`docs/r1-1-outer-fit-pattern-reuse.md`, section 8).
+- [x] **R1-1b** (found during R1-3) ~~Outer-layer weighted sums~~: `FIVC_layer_work`, 8.3 % at np = 1 after 0014; in your 0022 runs 9 % of `drop-small` and 4 % of `wall-small` at np = 1, and the pattern step 3 % and 10 %. Bitwise identical. Record: `docs/r1-1-outer-fit-pattern-reuse.md`, section 9.
+  - [x] ~~Precompute the stencil offsets as plain array offsets per box; same products in the same order~~ (a per-box table of block offsets, one pass for the three outputs, weights stored point by point, a prefetch hint): locally −33 % of the weighted sums in both cases
+  - [x] ~~Two trims to the new-pattern fits: skip the velocity solve whose result is not used, and the two scratch boxes per pattern~~ (also the right-hand side and its reduction; patterns read row by row): the pattern step −15 % locally
+  - [ ] Your runs, after the patch: Threadripper `wall-small` and `drop-small` at np = 1 and 8, against your 0022 runs, with profiles and memlogs
 - [ ] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 %; in 0017 14 % of Bubble-Drop at np = 1 and 15 % at np = 96, but 3–6 % of Bubble-wall)
 - [ ] **R1-2** FillPatch: persistent temporaries, no redundant exchanges, in-place fill on level 0 (1 % at test size; larger at production size; needs a verify run)
 - [ ] **R1-4** Mask sweeps: label the layers from the band only; recompute coarse-level masks only where needed (list order kept)

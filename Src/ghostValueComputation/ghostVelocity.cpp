@@ -391,6 +391,21 @@ void ghostVelocity::LSQParameters
     const amrex::Real *dx
 )
 {
+    LSQGeometry(ni, cell1, cell, prob_lo, dx);
+    U_[ni] = U(cell1[0], cell1[1], cell1[2], 0);
+    V_[ni] = U(cell1[0], cell1[1], cell1[2], 1);
+    W_[ni] = U(cell1[0], cell1[1], cell1[2], 2);
+}
+
+void ghostVelocity::LSQGeometry
+(
+    int ni,
+    const amrex::IntVect &cell1,
+    const amrex::IntVect &cell,
+    const amrex::Real *prob_lo,
+    const amrex::Real *dx
+)
+{
     int i = cell[0], j = cell[1], k = cell[2];
     int i1 = cell1[0], j1 = cell1[1], k1 = cell1[2];
 
@@ -405,9 +420,6 @@ void ghostVelocity::LSQParameters
     x_[ni] = (x1 - x) / dx[0];
     y_[ni] = (y1 - y) / dx[1];
     z_[ni] = (z1 - z) / dx[2];
-    U_[ni] = U(i1, j1, k1, 0);
-    V_[ni] = U(i1, j1, k1, 1);
-    W_[ni] = U(i1, j1, k1, 2);
 
     //! R1-3: exp_ is the constant 0, and pow(x, 0) = 1 for every x, so the row weight 1 / pow(d^2 + 1, exp_) is
     //! exactly 1: skip the distance and the pow call (the same value, bit for bit)
@@ -1645,10 +1657,14 @@ void ghostVelocity::LS_Third_Order
     bool &sing,
     const amrex::IntVect& cell,
     amrex::Array4<amrex::Real> const &U,
-    std::vector<double> *wts
+    std::vector<double> *wts,
+    bool weightsOnly
 )
 {
     INCFSI_CELL_PROFILE("ghostVelocity::LS_Third_Order()");
+    AMREX_ASSERT(!weightsOnly || wts);
+    //! R1-1b (weightsOnly): the matrix, its factors and the weights are built exactly as below; the right-hand side,
+    //! its reduction, the solve and the write to U are skipped, since the weights do not depend on them
     resetSystem();
 
     int Size_Loc = 26;
@@ -1722,14 +1738,18 @@ void ghostVelocity::LS_Third_Order
         Mat(j, 7) = -0.5 * wizsq;
         Mat(j, 18) = Mat(j, 7); // twenty ninth entry
 
-        Vec_[i] = wi_[i] * du;            // u
-        Vec_[i + Num_] = wi_[i] * dv;     // v
-        Vec_[i + 2 * Num_] = wi_[i] * dw; // w
+        if (!weightsOnly)
+        {
+            Vec_[i] = wi_[i] * du;            // u
+            Vec_[i + Num_] = wi_[i] * dv;     // v
+            Vec_[i + 2 * Num_] = wi_[i] * dw; // w
+        }
     }
 
     //! reduce the shared-V u/v blocks (2N rows -> 2*min(N,10)); same minimiser (lsqReduce.H)
     Eigen::VectorXd Sol;
-    int nr = reduce_uv_ ? reduceSharedVandermondeUV(Mat, Vec_, Num_, AR_, bR_, wts ? &qrV_ : nullptr) : -1;
+    int nr = reduce_uv_ ? reduceSharedVandermondeUV(Mat, Vec_, Num_, AR_, bR_, wts ? &qrV_ : nullptr, true, !weightsOnly)
+                        : -1;
     bool done = false;
     //! A4: weights of the outputs Sol[0], Sol[10], Sol[20] on the raw stencil velocities
     //! (row weights wi folded in), layout wts[(a*3 + comp)*N + i]
@@ -1742,7 +1762,7 @@ void ghostVelocity::LS_Third_Order
         //! pivoted QR's basic solution depends on round-off -> use the full system (old path)
         if (ls.rank() == ls.cols())
         {
-            Sol = ls.getSolutionVec(bR_.head(nr));
+            if (!weightsOnly) Sol = ls.getSolutionVec(bR_.head(nr));
             done = true;
             if (wts)
             {
@@ -1768,7 +1788,7 @@ void ghostVelocity::LS_Third_Order
     {
         INCFSI_CELL_PROFILE("ghostVelocity::LS_Third_Order()_fullsystem");  // call count = fallbacks
         leastSquares ls(Mat);
-        Sol = ls.getSolutionVec(Vec_);
+        if (!weightsOnly) Sol = ls.getSolutionVec(Vec_);
         if (wts)
         {
             for (int a = 0; a < 3; a++)
@@ -1780,6 +1800,7 @@ void ghostVelocity::LS_Third_Order
         }
     }
 
+    if (weightsOnly) return;
     U(cell, 0) = Sol[0];
     U(cell, 1) = Sol[10];
     U(cell, 2) = Sol[20];
@@ -1882,29 +1903,66 @@ void ghostVelocity::applyCachedFit
     }
 }
 
-void ghostVelocity::applyCachedFitOffsets
+void ghostVelocity::outerFitOffsetTable(int r, amrex::Array4<amrex::Real const> const &U, std::vector<amrex::Long> &tab)
+{
+    const int w = 2 * r + 1;
+    tab.resize(static_cast<size_t>(w) * w * w);
+    size_t t = 0;
+    for (int k = -r; k <= r; k++)
+        for (int j = -r; j <= r; j++)
+            for (int i = -r; i <= r; i++, t++) tab[t] = i + j * U.jstride + k * U.kstride;
+}
+
+void ghostVelocity::applyCachedFitPattern
 (
-    const amrex::IntVect &cell,
-    amrex::Array4<amrex::Real> const &U,
-    const std::vector<amrex::IntVect> &off,
-    const std::vector<double> &wts
+    amrex::Real *u,
+    amrex::Long ns,
+    const amrex::Long *tab,
+    const std::uint16_t *cells,
+    const double *w9,
+    int N
 )
 {
-    //! the same products, summed in the same order, as applyCachedFit (cell + off[i] = pts[i])
-    const int N = static_cast<int>(off.size());
-    for (int a = 0; a < 3; a++)
+    //! the products and the order of the sums of applyCachedFit, output by output: s_a = s_a + ((w_au u + w_av v) + w_aw w)
+    //! for i = 0, 1, ..., N-1. The cell is not in its own stencil, so writing the outputs at the end changes nothing.
+    double s0 = 0.0, s1 = 0.0, s2 = 0.0;
+    for (int i = 0; i < N; i++, w9 += 9)
     {
-        const double *wu = &wts[(a * 3 + 0) * N];
-        const double *wv = &wts[(a * 3 + 1) * N];
-        const double *ww = &wts[(a * 3 + 2) * N];
-        double s = 0.0;
-        for (int i = 0; i < N; i++)
-        {
-            const amrex::IntVect p = cell + off[i];
-            s += wu[i] * U(p, 0) + wv[i] * U(p, 1) + ww[i] * U(p, 2);
-        }
-        U(cell, a) = s;
+        const amrex::Real *q = u + tab[cells[i]];
+        const double a = q[0], b = q[ns], c = q[2 * ns];
+        s0 += w9[0] * a + w9[1] * b + w9[2] * c;
+        s1 += w9[3] * a + w9[4] * b + w9[5] * c;
+        s2 += w9[6] * a + w9[7] * b + w9[8] * c;
     }
+    u[0] = s0;
+    u[ns] = s1;
+    u[2 * ns] = s2;
+}
+
+void ghostVelocity::outerLayerPatternWeights
+(
+    const amrex::IntVect &cell,
+    const std::vector<std::uint16_t> &cells,
+    const amrex::Real *dx,
+    const amrex::Real *prob_lo,
+    std::vector<double> &wts
+)
+{
+    INCFSI_CELL_PROFILE("ghostVelocity::outerLayerPatternWeights()");
+    //! the stencil of setOuterLayerData (the cells in BoxIterator order, x fastest) with the geometry of LSQParameters
+    const int r = stencilSize_;
+    const int w = 2 * r + 1;
+    int ni = 0;
+    for (const std::uint16_t t : cells)
+    {
+        const amrex::IntVect iv(cell[0] - r + t % w, cell[1] - r + (t / w) % w, cell[2] - r + t / (w * w));
+        LSQGeometry(ni, iv, cell, prob_lo, dx);
+        ni++;
+    }
+    nTotal_ = ni;
+    //! the path of fillOuterLayerVelocityWithWeights (LS_Third_Order), weights only
+    bool Sing_ = false;
+    LS_Third_Order(Sing_, cell, amrex::Array4<amrex::Real>(), &wts, true);
 }
 
 } /*End namespace mycode */
