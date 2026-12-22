@@ -4,7 +4,7 @@
 #   usage:  bash test_this_patch_on_threadripper.sh [options]
 #
 # For Bubble-Drop, then Bubble-wall, one step after the other:
-#   1. build:   build_local.sh deepclean && build_local.sh
+#   1. build:   build-local.sh deepclean && build-local.sh
 #               (the output is also saved in runs/build-<drop|wall>-p<N>.log)
 #   2. run:     the small case at np = 1, then at np = 8 (tests/run_test.sh), into
 #               runs/<drop|wall>-small-np<np>-p<N>
@@ -30,7 +30,7 @@
 #
 # Only one build or run is going at any time. If a build or a run fails, the script stops
 # there, as a chain of && would. A compare that finds differences does not stop it.
-# Needs build_local.sh in each case folder (or in Exec/); it is called with the case
+# Needs build-local.sh in each case folder (or in Exec/); it is called with the case
 # folder as the working directory, and must pass its arguments on to make.
 # MPIRUN, EXE and NPFLAG are passed on to tests/run_test.sh, e.g.
 #   MPIRUN="mpirun --bind-to none" bash test_this_patch_on_threadripper.sh
@@ -136,12 +136,12 @@ for c in $cases; do
     dir=$(case_dir "$c") || { echo "unknown case '$c' (use drop and/or wall)"; exit 2; }
     echo "$c: ${dir#$root/}"
     if [ ! -d "$dir" ]; then problem "folder not found"; continue; fi
-    if [ -f "$dir/build_local.sh" ]; then
-        echo "  build:   build_local.sh deepclean && build_local.sh   (${dir#$root/}/build_local.sh)"
-    elif [ -f "$here/build_local.sh" ]; then
-        echo "  build:   build_local.sh deepclean && build_local.sh   (Exec/build_local.sh)"
+    if [ -f "$dir/build-local.sh" ]; then
+        echo "  build:   build-local.sh deepclean && build-local.sh   (${dir#$root/}/build-local.sh)"
+    elif [ -f "$here/build-local.sh" ]; then
+        echo "  build:   build-local.sh deepclean && build-local.sh   (Exec/build-local.sh)"
     else
-        problem "build_local.sh not found in ${dir#$root/}/ or Exec/"
+        problem "build-local.sh not found in ${dir#$root/}/ or Exec/"
     fi
     [ -f "$dir/tests/inputs.$c-small" ] || problem "tests/inputs.$c-small not found"
     [ -x "$dir/tests/run_test.sh" ]     || problem "tests/run_test.sh not found"
@@ -203,7 +203,7 @@ echo "Started $(date)"
 
 for c in $cases; do
     dir=$(case_dir "$c")
-    if [ -f "$dir/build_local.sh" ]; then bscript=$dir/build_local.sh; else bscript=$here/build_local.sh; fi
+    if [ -f "$dir/build-local.sh" ]; then bscript=$dir/build-local.sh; else bscript=$here/build-local.sh; fi
     mkdir -p "$dir/runs"
 
     # 1. build. The objects of Src/ are shared by both cases (Src/obj), so the second
