@@ -1,6 +1,6 @@
 # R1-9: the level-set code in kernel form
 
-Status: patch 0026 (2026-12-22). Checked locally against 0025; your runs to come (section 8).
+Status: patch 0026 (2026-12-22), with a fix in 0027: on AMReX 26.04 (your Threadripper) 0026 changed the bubble volumes in the last bits, because of how `ReduceOps` adds (section 9). With 0027 the output is identical to 0025's on AMReX 24.11 and 26.04 here; your runs to come (section 8).
 
 The numerical method is unchanged: the same tube, the same WENO5 and first-order differences, the same pseudo-time reinitialisation with the same number of iterations. Only the way the code walks over the cells and stores its working values changed. Results are bitwise identical on the CPU, and the code is now in the form Round 3 needs (section 5).
 
@@ -43,7 +43,7 @@ All in `Src/Interface/`.
 5. **The tube identification** computes, for the box grown by one cell, a flag "|psi| < `L_GAMMA` and inside the domain", then widens it by one cell along x, then y, then z (three separable maximum filters, as in your reference code). A cell outside masks 2 and 3 with the widened flag set gets mask 1. That is 9 reads per cell instead of 27 iterator steps with a domain test each. The mask is written in one pass, without a separate `setVal`. The list keeps its capacity from call to call.
 6. **The transport** computes its source per tube cell with the shared kernels, then adds it, as before.
 7. **The domain-boundary mirror of psi** (`PhaseFieldBC`) is one kernel per face, in the old order of the faces (left, bottom, front, right, top, back). A face reads only cells on its inner side, so its cells are independent; a later face overwrites edge and corner cells as before.
-8. **The volume sums** (`ComputeVolume`, both versions) use `ReduceOps` in the box form inside the untiled loop, so the cells are added in the old order, with the cell volume and 2ε computed once per call instead of once per cell.
+8. **The volume sums** (`ComputeVolume`, both versions) compute the cell volume and 2ε once per call instead of once per cell. On the CPU they add the cells into one running sum with plain loops, in the old order; GPU builds use `ReduceOps` (since 0027; 0026 used `ReduceOps` on the CPU too, section 9).
 9. **The cell lists** are `amrex::Gpu::DeviceVector`s, built by one helper (`lsk::appendCells`) in the box's cell order.
 
 ## 4. Why the results are bitwise identical
@@ -53,14 +53,14 @@ All in `Src/Interface/`.
 - **The cells of a pass are independent.** A right-hand side reads psi around its cell and writes only its own value; a stage writes only its own cell, after every right-hand side of that stage is done. So the order in which cells are visited does not matter, and the lists still have the old order anyway: masks 3 and 2 in the box's cell order, then mask 1 (tube identification); masks 1–3 in the box's cell order (`LSReinitSplit`).
 - **The residual is a maximum,** taken from 0 with the same comparison as before (`std::max`, which keeps the first value on ties and ignores NaN as the old `if (Residue < x)` did).
 - **The mask is the same integer field:** the widened flag is the OR over the same 27 cells with the same test.
-- **The volume sums** add the same terms in the same order (box form of `ReduceOps`, one accumulator, no threads); a covered cell adds +0, which changes no non-negative sum.
+- **The volume sums** add the same terms in the same order: one running sum, box after box and cell after cell, in plain loops (0027). The order matters here, because the bubble's pressure follows from its volume.
 
 ## 5. Round 3 form
 
 What is ready, by the conventions of `docs/round-0.5-portability-conventions.md`:
 - **C1, C2:** every loop is a `[=]` kernel over a box or over a list (`ParallelFor`); `dx` is a `GpuArray`; members are copied to local constants; no shared temporaries.
 - **C3:** the arithmetic is in forced-inline host/device functions in one header.
-- **C6:** the residual and the volume sums go through `ReduceOps`.
+- **C6:** the residual goes through `ReduceOps` (a maximum, so any order gives the same value). The volume sums use `ReduceOps` on GPU builds only; on the CPU they stay plain loops, because `ReduceOps` does not promise an order (section 9).
 - **C8:** the tube lists and the per-cell working values are flat device vectors (structure of arrays). On a GPU build `appendCells` counts the cells and fills the list with an exclusive scan (`Scan::PrefixSum`), which keeps the order. The scan branch is compiled and tested on the CPU with `-DINCFSI_LIST_SCAN` (section 6).
 - **C9:** no whole-level working fields; the per-cell vectors keep their capacity.
 - **C16:** the two `exit(1)` mask checks inside the per-cell loops are debug assertions now: the lists are built from masks 1–3 only, so they could not fire.
@@ -80,8 +80,11 @@ Still to do when the GPU and OpenMP builds come:
 | 32³ drop, np = 2, `LS_Reinit.split_box = 16` (the split layout; 2 steps) | identical |
 | 32³ drop, np = 1, `HOUC = true` (HOUC5/HOUC3 transport; 2 steps) | identical |
 | scan-built lists (`-DINCFSI_LIST_SCAN`): 32³ drop np = 2, and with `split_box = 16` | identical |
+| **0027, AMReX 26.04** (built like yours): 32³ drop np = 1 and 2, `wall-small` (5 levels) np = 1 and 2, drop np = 2 with `split_box = 16`, drop np = 1 with `HOUC = true` | identical to 0025 on 26.04 |
+| 0027, AMReX 24.11: 32³ drop np = 1 and 2, `wall-small` np = 1 and 2 | identical to 0025 |
+| 0026 as sent, AMReX 26.04, 32³ drop np = 1 | **different** from 0025 (psi by up to 1.4e-13, as in your runs): the cause of section 9 reproduced |
 
-- **Compilers:** the drop and wall solvers build against AMReX 24.11 with no warnings from the changed files; all 35 source files pass a syntax check against AMReX 26.04; the changed files also compile with `AMREX_DEBUG`.
+- **Compilers:** the drop and wall solvers build and run against AMReX 24.11 and 26.04 with no warnings from the changed files; the changed files also compile with `AMREX_DEBUG`.
 - **The `HOUC` run differs from the default one** (as it should), so that path was really taken.
 
 ## 7. Time and memory (local, np = 1, two alternating pairs)
@@ -106,3 +109,18 @@ Still to do when the GPU and OpenMP builds come:
 - np = 96: the level-set right-hand side sits on the few ranks that hold the interface (up to 4.3 s on one rank in the 0017 drop run), so a cut there also shortens the others' wait.
 
 **Runs, after the patch:** Threadripper `drop-small` and `wall-small` at np = 1 and 8, against your 0025 runs, with profiles and memlogs; then the cluster np = 96 runs of both cases, against your 0022 runs (your plan, 2026-12-22). Rows to look at: `MI_levelset`, `Interface::Reinit()`, `Interface::TubeComputeLevelSetRHS()`, `InterfaceAdvect::TubeIdentification()`, and `HypreIJ::GMRES_solve` as the yardstick. The rows `Interface::LSCIdentification()`, `Interface::LSSum()` and `Interface::LSSIdentification()` are gone; `Interface::LSReinitStart()` is new and small.
+
+## 9. Your first runs of 0026, and the fix in 0027
+
+**What you saw** (Threadripper, `drop-small` and `wall-small` at np = 1 and 8, 0026 against 0025): every field different at round-off level. psi by up to 3e-14 (drop) and 2e-11 (wall), the pressure by up to 9e-12 (drop) and 1.3e-8 (wall), where the solver's relative tolerance lets small changes grow. `Data.dat` already differed in the first row's volume columns.
+
+**The cause: `ReduceOps` adds in a different order on AMReX 26.04.** 0026 moved the volume sums into `ReduceOps`, in its box form:
+- In **AMReX 24.11** (my build and the cluster's) the CPU box form adds each cell straight into one running total that carries over from box to box. That is the order of the old `Vol_Diff_ +=` loop, so my checks were identical.
+- In **AMReX 26.04** (your Threadripper build) it first sums each box into a fresh subtotal and then adds the subtotals. The terms are the same, but the roundings differ, so the volumes differ in the last bits.
+- **The bubble's pressure follows from its volume,** so the difference reaches the flow and the level set at the first step.
+
+My check against 26.04 was a compile-only check, so it could not see this; compiler flags were not the cause (your build has no FMA).
+
+**The fix (0027):** on the CPU both volume sums are plain loops again, one running sum in the old order, so the result does not depend on how any AMReX version implements its reductions. GPU builds keep `ReduceOps` (round-off, the agreed Round 3 bar). Nothing else in 0026 depends on the order of a sum: the residual is a maximum, the cell counts are integers, and the per-cell passes are independent. The conventions note now says so in rule C6 (`docs/round-0.5-portability-conventions.md`).
+
+**From now on** I also run the bitwise checks against a local AMReX 26.04, built like yours (`./configure`, the same compile flags), not only against 24.11.

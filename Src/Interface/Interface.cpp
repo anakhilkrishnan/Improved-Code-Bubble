@@ -171,10 +171,14 @@ void Interface::ComputeVolume(bool init)
 
     Vol_Diff_ = Volume_ = 0.0;
 
-    //! a sum in the box form of ReduceOps inside this untiled loop: the cells are added in the order of the loop it
-    //! replaces (convention C6), with the cell volume and 2 eps computed once (R1-9)
+    //! R1-9: the cell volume and 2 eps are computed once per call. The order of the additions is part of the result (the
+    //! bubble's pressure follows from its volume), so on the CPU the cells are added into one running sum, box after box
+    //! and cell after cell, as before, with plain loops. ReduceOps does not promise an order: from AMReX 26 (checked with
+    //! 26.04) its CPU box form sums each box into a subtotal of its own, which changed the last bits (0026). GPU builds
+    //! use ReduceOps, whose order differs from the CPU's (round-off, the agreed Round 3 bar).
     const amrex::Real vol = dx[0] * dx[1] * dx[2];
     const amrex::Real two_eps = 2.0 * (0.75 * std::min({dx[0], dx[1], dx[2]}));
+#ifdef AMREX_USE_GPU
     amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
     amrex::ReduceData<amrex::Real> reduce_data(reduce_op);
     using ReduceTuple = typename decltype(reduce_data)::Type;
@@ -189,6 +193,21 @@ void Interface::ComputeVolume(bool init)
         });
     }
     Vol_Diff_ = amrex::get<0>(reduce_data.value(reduce_op));
+#else
+    amrex::Real sum = 0.0;
+    for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
+    {
+        const auto lo = amrex::lbound(mfi.validbox());
+        const auto hi = amrex::ubound(mfi.validbox());
+        amrex::Array4<amrex::Real const> const &f = psi.const_array(mfi);
+
+        for (int k = lo.z; k <= hi.z; ++k)
+            for (int j = lo.y; j <= hi.y; ++j)
+                for (int i = lo.x; i <= hi.x; ++i)
+                    sum += vol * lsk::phiFromPsi(f(i, j, k), two_eps);
+    }
+    Vol_Diff_ = sum;
+#endif
 
     amrex::ParallelDescriptor::ReduceRealSum(Vol_Diff_);
 
@@ -445,9 +464,10 @@ void Interface::ComputeVolume(const CFMask &cfmask, bool init)
 
     Vol_Diff_ = Volume_ = 0.0;
 
-    //! as ComputeVolume(bool); a covered cell adds 0, which leaves the (non-negative) sum unchanged
+    //! as ComputeVolume(bool): one running sum on the CPU, covered cells skipped as before; ReduceOps on GPU builds
     const amrex::Real vol = dx[0] * dx[1] * dx[2];
     const amrex::Real two_eps = 2.0 * (0.75 * std::min({dx[0], dx[1], dx[2]}));
+#ifdef AMREX_USE_GPU
     amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
     amrex::ReduceData<amrex::Real> reduce_data(reduce_op);
     using ReduceTuple = typename decltype(reduce_data)::Type;
@@ -463,6 +483,22 @@ void Interface::ComputeVolume(const CFMask &cfmask, bool init)
         });
     }
     Vol_Diff_ = amrex::get<0>(reduce_data.value(reduce_op));
+#else
+    amrex::Real sum = 0.0;
+    for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
+    {
+        const auto lo = amrex::lbound(mfi.validbox());
+        const auto hi = amrex::ubound(mfi.validbox());
+        amrex::Array4<amrex::Real const> const &f = psi.const_array(mfi);
+        amrex::Array4<int const> const &cfmask_ = cfmask.Mask().const_array(mfi);
+
+        for (int k = lo.z; k <= hi.z; ++k)
+            for (int j = lo.y; j <= hi.y; ++j)
+                for (int i = lo.x; i <= hi.x; ++i)
+                    if (cfmask_(i, j, k) != CFMask::covered) { sum += vol * lsk::phiFromPsi(f(i, j, k), two_eps); }
+    }
+    Vol_Diff_ = sum;
+#endif
 
     amrex::ParallelDescriptor::ReduceRealSum(Vol_Diff_);
 

@@ -548,3 +548,19 @@ Each entry gives:
   - **Peak memory:** drop 1,616 → 1,577 MB, wall 2,144 → 2,094 MB.
   - **Compilers:** both solvers build against AMReX 24.11 with no new warnings, also with `AMREX_DEBUG`; all 35 source files pass a syntax check against AMReX 26.04.
 - **Your 0025 runs, in short:** all identical to 0022. np = 1: 175.3 → 166.8 s (drop, −4.8 %) and 118.3 → 112.9 s (wall, −4.6 %); np = 8: 41.75 → 41.07 s and 34.77 → 33.40 s. The weighted sums −45 to −48 % at np = 1. Peaks −50 MB (drop) and −76 MB (wall) at np = 1.
+
+## 0027: R1-9 fix: the volume sums in the old order on every AMReX version (2026-12-22)
+
+- **Patch:** `0027-R1-9-volume-sums-in-the-old-order-on-AMReX-26.patch`
+- **Item:** R1-9
+- **Files:** `Src/Interface/Interface.cpp`; `docs/r1-9-level-set.md` (status, sections 3–6, new section 9), `docs/round-0.5-portability-conventions.md` (rule C6); `PROGRESS.md`, `CHANGES.md`.
+- **What and why:**
+  - **Your runs of 0026 differed from 0025 at round-off** on the Threadripper (np = 1 and 8, both cases). The cause: 0026 moved the bubble-volume sums (`Interface::ComputeVolume`) into `ReduceOps`. On the CPU, AMReX 24.11 adds each cell into one running total there, the old order, but AMReX 26.04 sums each box into a subtotal of its own first. Your build uses 26.04, mine and the cluster's 24.11. The bubble's pressure follows from its volume, so the last-bit change reached the whole flow.
+  - **The fix:** on the CPU both volume sums are plain loops again, one running sum in the old order; GPU builds keep `ReduceOps`. Nothing else in 0026 depends on the order of a sum.
+  - **Rule C6** of the conventions note said that the box form of `ReduceOps` keeps the order of a sum; that holds for AMReX 24.11 only. It now says that sums whose order is part of the result stay explicit loops on the CPU.
+- **Effect on results:** with 0026 + 0027 the output is bitwise identical to 0025's, on AMReX 24.11 and 26.04.
+- **Checked by Claude:** a local AMReX 26.04, built with `./configure` and the same flags as yours (`-O3 -finline-limit=43210`, no `-march`):
+  - **0026 as sent differs from 0025** on 26.04 (32³ drop, np = 1): your result reproduced.
+  - **With 0027, identical to 0025** on 26.04: the 32³ drop at np = 1 and 2, `wall-small` (5 levels) at np = 1 and 2, the drop at np = 2 with `LS_Reinit.split_box = 16`, the drop at np = 1 with `HOUC = true`.
+  - **With 0027, identical to 0025** on 24.11: the 32³ drop and `wall-small` at np = 1 and 2.
+  - Every patch from now on is run against both AMReX versions, not only compiled against 26.04.

@@ -31,6 +31,7 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
     - The next Round 1 items follow below, taking first the code that both cases spend time in (your rule, 2026-12-15).
   - [ ] Optional: the bitwise check at np = 96, `ghost.cut_fit_cache=1` against `wall-medium-np96-p0008-a`
   - [ ] `tag_region_max_level` (in your regular inputs) is not read by the code: at the initialisation of a fresh start the region is refined to every level. A limit is a small addition to the tagging and changes fresh starts only; your call (`docs/bubble-wall.md`, section 2)
+- [x] ~~Local AMReX 26.04 (your version), built like yours with `./configure` and the same flags~~ (2026-12-22, after 0026 changed results on your machine only): since 0027 every patch is run, not only compiled, against AMReX 24.11 and 26.04
 - [x] ~~Compile 0024 on your machine~~: it failed there (2026-12-22). That build uses an AMReX of 26.02 or later, where `Array4` is `ArrayND` and has no `jstride`/`kstride`/`nstride` members; with `-std=c++17` it is 26.02–26.04, since 26.05 requires C++20. Fixed in 0025 (strides read from element addresses). Since 0025 every patch is compile-checked against AMReX 24.11 (the cluster's) and 26.04.
 - [x] ~~Optional: a local build on Claude's side, to compile-check patches before sending them~~ (2026-12-09: GCC 13.3, OpenMPI 4.1.6, AMReX 24.11 with TinyProfiler, hypre 2.32.0, Eigen 3.4.0, Boost 1.83, Algoim). Memory here is capped at 6.3 GB, which `drop-small` exceeds, so local bitwise checks use a 48³ variant (blocking factor 16). Your runs remain the reference check.
 
@@ -83,7 +84,8 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Transport, the boundary mirror of psi and the volume sums in kernel form (`ParallelFor`, `ReduceOps` in box form)~~
   - [x] ~~Lists as device vectors, built in the old order; on GPU builds by count and scan (tested on the CPU with `-DINCFSI_LIST_SCAN`)~~
   - Locally (np = 1, alternating pairs): the level-set step −32 % (drop) and −56 % (wall); tube identification −85 to −89 %; right-hand side −18 to −26 %; peaks −39 and −50 MB. Identical output in all checks, also with `LS_Reinit.split_box` and `HOUC = true`.
-  - [ ] Your runs, after the patch: Threadripper `drop-small` and `wall-small` at np = 1 and 8, against your 0025 runs, with profiles and memlogs; then np = 96 on the cluster (both cases, with 0025's)
+  - [x] ~~Your first runs of 0026~~ (2026-12-22): different from 0025 at round-off on your AMReX 26.04. 0026's volume sums used `ReduceOps`, whose CPU box form adds in a different order in 26.04 than in 24.11; the bubble's pressure follows from its volume. Fixed in 0027 (plain loops on the CPU); identical on 24.11 and 26.04 here (note, section 9)
+  - [ ] Your runs with 0027: Threadripper `drop-small` and `wall-small` at np = 1 and 8, against your 0025 runs, with profiles and memlogs; then np = 96 on the cluster (both cases, with 0025's)
   - [ ] Your call, not proposed: every reinitialisation runs all `LS_Reinit.maxIter` iterations (20 in the drop, 10 in the wall); its tolerance of 1e-6 is never reached, so this setting fixes the cost of the step (note, section 1)
   - [ ] Maybe: the two sides of WENO5 in the two lanes of an SSE2 register, −20 % of the right-hand side with the same bits, but a second, CPU-only copy of the WENO5 code (note, section 7)
 - [ ] **R1-2** FillPatch: persistent temporaries, no redundant exchanges, in-place fill on level 0 (1 % at test size; larger at production size; needs a verify run)
