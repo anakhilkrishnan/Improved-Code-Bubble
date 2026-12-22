@@ -169,7 +169,7 @@ bash test_this_patch_on_threadripper.sh
 ```
 
 For Bubble-Drop, then Bubble-wall, one step after the other:
-1. **Build:** `build_local.sh deepclean && build_local.sh`, in the case folder. The output also goes to `runs/build-<drop|wall>-p<N>.log`.
+1. **Build:** `build-local.sh deepclean && build-local.sh`, in the case folder. The output also goes to `runs/build-<drop|wall>-p<N>.log`.
 2. **Run** the small case at np = 1, then at np = 8, as `runs/<drop|wall>-small-np<np>-p<N>`.
 3. **Rename** each run's `profile.txt` to `profile-<drop|wall>-np<np>-p<N>.txt` and its `memlog` to `memlog-<drop|wall>-np<np>-p<N>`.
 4. **Compare** each run with the newest earlier run of the same case and rank count. The result goes into the run folder as `compare-<drop|wall>-np<np>-p<N>-vs-p<M>.txt`.
@@ -181,7 +181,7 @@ How it decides:
 - **The earlier run** is the newest one whose folder name ends in `-p<M>`, with M below N. It must have been made with `tests/run_test.sh`, with the plain `inputs.<drop|wall>-small` (no extra settings) and the same rank count, and it must have finished. `--ref NNNN` picks the runs of a given patch instead.
 - **Stops:** a failed build, a build that writes no new `run.exe`, or a failed run stops the script, so nothing runs on top of a broken step. A compare that finds differences does not stop it. Before building, it also stops if a run folder for N exists already.
 - **Fewer runs:** `--np 8` runs np = 8 only; `--case wall` runs Bubble-wall only.
-- **Needs** `build_local.sh` in each case folder (or in `Exec/`), passing its arguments on to `make`. `MPIRUN`, `EXE` and `NPFLAG` are passed on to `run_test.sh`.
+- **Needs** `build-local.sh` in each case folder (or in `Exec/`), passing its arguments on to `make`. `MPIRUN`, `EXE` and `NPFLAG` are passed on to `run_test.sh`.
 
 ## Notes
 

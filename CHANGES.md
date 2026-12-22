@@ -571,15 +571,16 @@ Each entry gives:
 - **Item:** Setup, "One command for the Threadripper check after each patch"
 - **Files:** new `Exec/test_this_patch_on_threadripper.sh`; `Exec/Bubble-Drop/tests/README.md` (new section 5), `Exec/Bubble-wall/tests/README.md` (one line); `.gitignore` (`Exec/results-p*/`); `PROGRESS.md`, `CHANGES.md`.
 - **What and why:** your workflow after each patch, in one script (your request, 2026-12-22). For Bubble-Drop, then Bubble-wall, one step after the other:
-  - **build:** `build_local.sh deepclean && build_local.sh`;
+  - **build:** `build-local.sh deepclean && build-local.sh`;
   - **run:** the small case at np = 1, then np = 8, as `runs/<drop|wall>-small-np<np>-p<N>`;
   - **rename:** `profile.txt` and `memlog` get `<drop|wall>-np<np>-p<N>` appended, as in the files you send;
   - **compare:** with the newest earlier run of the same case and rank count, saved as `compare-<drop|wall>-np<np>-p<N>-vs-p<M>.txt` in the run folder.
 
   At the end it prints a summary and copies the files to send back into `Exec/results-p<N>/`. N is the newest entry of `CHANGES.md`. A failed build or run stops the script; a compare that finds differences does not. `--dry-run` shows the plan without building; `--patch`, `--ref`, `--np` and `--case` change the defaults.
 - **Effect on results:** none (no solver code touched).
-- **Checked by Claude:** in a copy of `Exec/` with a stub `build_local.sh` and a stub solver, through the real `run_test.sh` and `compare_runs.sh`:
+- **Checked by Claude:** in a copy of `Exec/` with a stub `build-local.sh` and a stub solver, through the real `run_test.sh` and `compare_runs.sh`:
   - the plan, the run names, the renamed files, the compare files and the summary;
   - the choice of the earlier run: runs with extra settings, with another inputs file or that failed are skipped; of two runs of the same patch the later one is taken; `--ref` picks a patch;
   - the stops: a failed build, a build that writes no new `run.exe`, a run folder that exists already, bad options;
   - `shellcheck` finds nothing.
+- **Follow-up, same day:** the build script is `build-local.sh`, the name of your file (your commit `6a339e8` for the script; the notes since the next commit). From this point on, changes reach you as commits pushed to `main` instead of patch files.
