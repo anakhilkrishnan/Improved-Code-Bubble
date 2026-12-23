@@ -424,3 +424,7 @@ bubble25.w_bc = Dirichlet
 ghost.outer_fit_distribute = 1
 lb.memory_order = 0
 tiny_profiler.output_file = profile.txt
+# Test setting since 0041 (2026-12-23): both on, the intended way to run, as results must not depend on how the
+# domain is cut into boxes or on the thread count. The code's own defaults are still 0.
+ghost.bc_fill_beside_box = 1   # docs/r3-max-grid-size.md, section 11
+ghost.fallback_avg_fix = 1     # docs/r3-openmp.md, section 9.1

@@ -1,0 +1,100 @@
+
+
+TinyProfiler total time across processes [min...avg...max]: 165.6 ... 165.6 ... 165.6
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Excl. Min  Excl. Avg  Excl. Max   Max %
+--------------------------------------------------------------------------------------------
+FillBoundary_finish()                          4885      24.44      57.74      98.99  59.77%
+FillInVelocityComponents()                       57      18.25      54.53      84.48  51.01%
+MLPoisson::solve()                               17      36.79      37.24      37.83  22.84%
+FillInGhostCLS()                                 58      3.391      7.814         11   6.64%
+FabArray::ParallelCopy_finish()                6183     0.8125       1.45      1.864   1.13%
+FillBoundary_nowait()                          4885     0.9961      1.269      1.482   0.89%
+main()                                            1      1.246      1.357      1.462   0.88%
+Scheme()                                          8     0.5865     0.6382     0.6855   0.41%
+Interface::Reinit()                               8     0.3212     0.5195     0.6549   0.40%
+AMGPressurePoisson()                             17     0.4616     0.5551     0.6444   0.39%
+FabArray::setVal()                             3882     0.5392      0.554     0.5724   0.35%
+FabArray::ParallelCopy_nowait()                6183     0.4859     0.5294     0.5581   0.34%
+amrex::Copy()                                   692     0.2305     0.2348     0.2413   0.15%
+ComputeIntermediateVelocity()                    96     0.1839     0.1933     0.2025   0.12%
+ComputeCollocatedVelocityField()                 57     0.1426     0.1559     0.1721   0.10%
+GhostCellIdentification()                        18    0.06899    0.07084    0.07343   0.04%
+FillPatchTwoLevels (Array<MF*>)                 381    0.02447    0.03004    0.03355   0.02%
+FillPatchAroundBox_vel()                         74    0.01506    0.01683    0.01776   0.01%
+FillPatchSingleLevel                           3948    0.01094    0.01159    0.01211   0.01%
+CollocatedVelBoundaryConditions()               456   0.002239   0.004893   0.009867   0.01%
+Interface::PhaseFieldBC()                       280  0.0009917   0.002867   0.006167   0.00%
+XVelBoundaryConditions()                        751   0.003082   0.003877   0.004762   0.00%
+YVelBoundaryConditions()                        751   0.002519   0.003518   0.004489   0.00%
+FabArray::FillBoundary()                       4885   0.003892   0.004082   0.004236   0.00%
+ZVelBoundaryConditions()                        751   0.002212    0.00304   0.003723   0.00%
+FabArray::ParallelCopy()                       6183    0.00277   0.003048   0.003458   0.00%
+FillPatchAroundBox()                             26  0.0001081  0.0001278  0.0001668   0.00%
+Other                                         26760     0.5477     0.6843     0.8503   0.51%
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Incl. Min  Incl. Avg  Incl. Max   Max %
+--------------------------------------------------------------------------------------------
+main()                                            1      165.6      165.6      165.6 100.00%
+Scheme()                                          8      157.6      157.6      157.6  95.16%
+FillInVelocityComponents()                       57      105.2      105.2      105.2  63.53%
+FabArray::FillBoundary()                       4885      25.93      59.02        100  60.37%
+FillBoundary_finish()                          4885      24.44      57.74      98.99  59.77%
+CollocatedVelBoundaryConditions()               456      20.93      50.84      87.11  52.60%
+AMGPressurePoisson()                             17      43.08       43.1      43.11  26.03%
+MLPoisson::solve()                               17      38.13      38.16      38.17  23.05%
+FillInGhostCLS()                                 58      13.97      14.01      14.05   8.48%
+FabArray::ParallelCopy()                       6183      1.371      2.011      2.441   1.47%
+FabArray::ParallelCopy_finish()                6183     0.8125       1.45      1.864   1.13%
+FillPatchAroundBox_vel()                         74      1.566      1.596      1.613   0.97%
+FillBoundary_nowait()                          4885      1.002      1.275      1.487   0.90%
+FillPatchTwoLevels (Array<MF*>)                 381      1.044      1.058      1.074   0.65%
+Interface::Reinit()                               8     0.9992     0.9999          1   0.60%
+FillPatchSingleLevel                           3948     0.8972     0.9244     0.9527   0.58%
+FillPatchAroundBox()                             26     0.7098     0.7226     0.7315   0.44%
+Interface::PhaseFieldBC()                       280     0.3185     0.4389     0.6239   0.38%
+FabArray::ParallelCopy_nowait()                6183     0.5111     0.5584      0.588   0.36%
+FabArray::setVal()                             3882     0.5392      0.554     0.5724   0.35%
+ComputeCollocatedVelocityField()                 57     0.4276     0.4484     0.4604   0.28%
+XVelBoundaryConditions()                        751     0.2261     0.2565     0.2801   0.17%
+amrex::Copy()                                   692     0.2305     0.2348     0.2413   0.15%
+ZVelBoundaryConditions()                        751     0.1857     0.1941     0.2057   0.12%
+YVelBoundaryConditions()                        751     0.1915     0.1973      0.204   0.12%
+ComputeIntermediateVelocity()                    96     0.1839     0.1933     0.2025   0.12%
+GhostCellIdentification()                        18     0.1827     0.1834     0.1843   0.11%
+Other                                         26760      1.283      1.455      1.643   0.99%
+--------------------------------------------------------------------------------------------
+
+Pinned Memory Usage:
+--------------------------------------------------------------------------------------------------------------
+Name                            Nalloc  AvgMem min  AvgMem avg  AvgMem max  MaxMem min  MaxMem avg  MaxMem max
+--------------------------------------------------------------------------------------------------------------
+The_Pinned_Arena::Initialize()       8       0   B       0   B       0   B    8192 KiB    8192 KiB    8192 KiB
+--------------------------------------------------------------------------------------------------------------
+
+Cpu Memory Usage:
+------------------------------------------------------------------------------------------------------------------
+Name                                Nalloc  AvgMem min  AvgMem avg  AvgMem max  MaxMem min  MaxMem avg  MaxMem max
+------------------------------------------------------------------------------------------------------------------
+main()                                9097      84 MiB      90 MiB      94 MiB     185 MiB     200 MiB     210 MiB
+Scheme()_regrid                       1085      29 MiB      32 MiB      36 MiB      61 MiB      67 MiB      77 MiB
+FillPatchAroundBox_vel()             18906      14 MiB      15 MiB      16 MiB      30 MiB      32 MiB      34 MiB
+MLPoisson::solve()                13805342    1081 KiB    1141 KiB    1184 KiB    9249 KiB      10 MiB      12 MiB
+FabArray::ParallelCopy_nowait()      82337    6638   B      13 KiB      23 KiB    4564 KiB    7087 KiB      11 MiB
+FillPatchAroundBox_Pressure()         2222    4864 KiB    5098 KiB    5311 KiB       9 MiB      10 MiB      11 MiB
+FillBoundary_nowait()                78160     598 KiB    1157 KiB    1746 KiB    3958 KiB    4865 KiB    6210 KiB
+FillPatchTwoLevels (Array<MF*>)      39987    2036   B    2954   B    3613   B    2624 KiB    2647 KiB    2684 KiB
+FillPatchSingleLevel                   882     209   B     219   B     229   B    1584 KiB    1656 KiB    1728 KiB
+Scheme()                              8752    1910   B    2019   B    2085   B     921 KiB     966 KiB    1011 KiB
+AMGPressurePoisson()               6901051    1422   B    1759   B    1966   B     823 KiB     897 KiB     971 KiB
+FillPatchTwoLevels                    3354      66   B     100   B     126   B     649 KiB     652 KiB     657 KiB
+AmrMesh::MakeNewGrids()               2204      33   B      44   B      52   B     200 KiB     225 KiB     279 KiB
+amrex::average_down                   2959      19   B      31   B      53   B     192 KiB     200 KiB     208 KiB
+CellConservativeLinear::interp()      1677       4   B      10   B      17   B     102 KiB     175 KiB     205 KiB
+OwnerMask()                            238       0   B       0   B       0   B    1728   B    2592   B    3456   B
+TagBoxArray::mapPRD                    238       0   B       0   B       0   B     432   B     648   B     864   B
+------------------------------------------------------------------------------------------------------------------
+

@@ -235,18 +235,37 @@ Checks as in 9.1 (1, 2, 3 and 4 threads; 2 ranks × 2 threads; the wall; AMReX 2
 
 **Memory with threads.** Each thread allocates through its own area of the C library's allocator (glibc gives each thread an "arena"). Memory freed in one area is reused only by that area, so a process's peak (VmHWM) can grow with the thread count even when AMReX's arrays do not. If the memory logs show that, `MALLOC_ARENA_MAX=2` (or 4) in the environment of the run caps the number of areas, at some cost in allocation speed. Not tried here.
 
-**What to run** (after `git pull`; the build picks up the new files by itself; the runs are labelled p0040), in two calls, one per rank count, so that no run is made twice:
+**The test setting (since 0041, your decision of 2026-12-23):** `inputs.drop-small` and `inputs.wall-small` set `ghost.bc_fill_beside_box = 1` and `ghost.fallback_avg_fix = 1`, as results must not depend on how the domain is divided. The code's own defaults are still 0, and the `-medium` inputs are unchanged. Making 1 the default comes later.
+
+**What to run** (after `git pull`; the build picks up the new files by itself; the runs are labelled p0041), in two calls, one per rank count, so that no run is made twice:
 
 ```bash
 cd /data/Akhil/Improved-Code-Bubble/Exec
 bash test_this_patch_on_threadripper.sh --np 1 --threads "1 2 4 8 16"
-mv results-p0040/summary-p0040.txt results-p0040/summary-p0040-np1.txt   # the second call writes its own summary
+mv results-p0041/summary-p0041.txt results-p0041/summary-p0041-np1.txt   # the second call writes its own summary
 bash test_this_patch_on_threadripper.sh --np 8 --threads "1 2 4"
 ```
 
-- **Expect:** every compare IDENTICAL: the 1-thread runs against your p0033 runs, and each threaded run against this patch's 1-thread run.
-- **Thread counts:** keep ranks × threads within the cores the machine has free (16 threads at 1 rank, 32 at 8 ranks × 4 above); drop the largest count if the machine is shared at the time.
-- **Send back:** the folder `Exec/results-p0040/` the script fills (commit and push it, as before). From the profiles I will read how each threaded region scales and what is left on one thread.
+Then one more run of the drop with both switches off, to check the threaded code against p0033 directly:
+
+```bash
+cd Bubble-Drop
+tests/run_test.sh tests/inputs.drop-small 8 drop-small-np8-switches-off ghost.bc_fill_beside_box=0 ghost.fallback_avg_fix=0
+tests/compare_runs.sh runs/drop-small-np8-p0033 runs/drop-small-np8-switches-off > ../results-p0041/compare-drop-np8-switches-off-vs-p0033.txt
+```
+
+What to expect:
+
+| compare | expected |
+|---|---|
+| any threaded run against the 1-thread run of p0041 (drop and wall) | IDENTICAL |
+| the wall at 1 thread against p0033 | IDENTICAL |
+| the drop at 1 thread against p0033 | **DIFFERENT, on purpose:** the box fix changes it (in the local drop after 4 steps, velocities in the liquid by up to 6e-5 of the largest, 2e-3 in the non-fluid band near the walls) |
+| the drop with the switches off against p0033 | IDENTICAL |
+
+- **Thread counts:** keep ranks × threads within the free physical cores (16 at 1 rank, 32 at 8 ranks × 4 above); drop the largest count if the machine is shared at the time. Too many threads cost far more than they give: here 2 ranks × 2 threads on 2 cores took 113 s against 31 s for 2 ranks × 1 thread, because waiting threads keep the cores busy.
+- **Send back:** the folder `Exec/results-p0041/` (commit and push it, as before). From the profiles I will read how each threaded region scales and what is left on one thread.
+- **Checked here with both switches on** (AMReX 24.11 with OpenMP): the local drop at 1, 2 and 4 threads and at 2 ranks × 1 and 2 threads, `wall-small` (5 levels) and `drop-small` at 1 and 2 threads, 4 steps each: identical at every thread count; the wall also identical to the runs before the threading; the drop at `max_grid_size` 16 against 32 at round-off.
 - **The script runs threaded runs with `mpirun --bind-to none`** (section 6): enough for these checks and a first look at the times. Binding each rank to its own cores, for the timings of step 4, comes with step 4.
 
 **Next, as you decide:** step 4 (ranks × threads per node, and `max_grid_size` 64) needs your Threadripper numbers first; the decisions open from this work are `ghost.bc_fill_beside_box = 1` (0036) and `ghost.fallback_avg_fix = 1` (0037) as defaults, and later hypre's threads (step 5).

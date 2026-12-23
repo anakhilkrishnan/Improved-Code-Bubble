@@ -740,3 +740,13 @@ Each entry gives:
 - **Notes:** section 9.5 says where step 2 stands, what the Threadripper run should be, and what to send back. In p0033 at 1 rank our threaded loops cover about 62 % of `drop-small` and 40 % of `wall-small`; hypre (24 % and 48 %) is the limit until step 5.
 - **Effect on results:** none (any thread count, and without OpenMP).
 - **Checked by Claude:** identical to 0036's runs: drop at 1, 2 and 4 threads, at 2 ranks × 2 threads, wall at 2 threads (AMReX 24.11 with OpenMP); drop and wall at 2 threads (AMReX 26.04 with OpenMP); drop without OpenMP. 2 threads against 1: drop at `max_grid_size` 32, `drop-small` on one level at 64 (the threaded intercept path).
+
+## 0041: The original code's runs recorded; both switches on in the small test inputs (2026-12-23)
+
+- **Commit:** "The original code against today's; both ghost switches on in the small test inputs", on `main`
+- **Item:** records; Round 3, the Threadripper run of step 2
+- **Files:** `Exec/results-oldcode/` (new: your profiles, memory logs and compares of the original code), `docs/original-code.md` (new), `docs/README.md`; `Exec/Bubble-Drop/tests/inputs.drop-small`, `Exec/Bubble-wall/tests/inputs.wall-small`; `docs/r3-openmp.md` (section 9.5); `PROGRESS.md`; `CHANGES.md`. No change in `Src/`.
+- **The original code** (`wall-small`, Threadripper): 645.5 → 112.6 s at 1 rank and 165.6 → 33.65 s at 8 ranks (p0033); process peak 3,461 → 4,773 MB and, on the busiest of 8 ranks, 493 → 747 MB; results the same within the solver's tolerance. Local runs with each kind of stored data switched off put about a quarter of the time saved down to memory (an estimate).
+- **The test setting (your decision):** `ghost.bc_fill_beside_box = 1` and `ghost.fallback_avg_fix = 1` in the two small inputs files. The code's defaults stay 0; the `-medium` inputs are unchanged.
+- **Effect on results:** none in the code. The `drop-small` runs change, as recorded in 0036, so their first compare with p0033 is DIFFERENT on purpose; `wall-small` does not change.
+- **Checked by Claude:** with both on, AMReX 24.11 with OpenMP, 4 steps: the local drop at 1, 2 and 4 threads and 2 ranks × 1 and 2 threads, `wall-small` (5 levels) and `drop-small` at 1 and 2 threads, all identical across thread counts; the wall identical to before the threading.
