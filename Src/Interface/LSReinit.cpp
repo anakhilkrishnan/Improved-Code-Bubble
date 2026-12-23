@@ -1,6 +1,7 @@
 #include "Interface.H"
 #include <AMReX_Reduce.H>
 #include <LevelSetKernels.H>
+#include <ThreadFor.H>
 #include <WeightedENO.h>
 #include <hocp.hpp>
 
@@ -84,7 +85,7 @@ void Interface::LSReinit()
             const amrex::Real *t = LS_Tube_[mfi].data();
             const amrex::Real *src0 = t + LS_RHS * n, *src3 = t + LS_PSIS * n;
 
-            amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
+            threadFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
             {
                 f(cells[m]) = src3[m] + tau * src0[m];
             });
@@ -105,7 +106,7 @@ void Interface::LSReinit()
             const amrex::Real *t = LS_Tube_[mfi].data();
             const amrex::Real *src0 = t + LS_RHS * n, *src3 = t + LS_PSIS * n;
 
-            amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
+            threadFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
             {
                 const amrex::IntVect cell = cells[m];
                 f(cell) = 0.75 * src3[m] + 0.25 * f(cell) + 0.25 * tau * src0[m];
@@ -117,6 +118,34 @@ void Interface::LSReinit()
 
         //! the last stage, the residual (a maximum, in ReduceOps; PhaseFieldBC below changes no valid cell, so it can be
         //! taken here) and psi for the next iteration's start
+#if !defined(AMREX_USE_GPU)
+        //! Round 3: CPU builds take the maximum with threadForMax (threaded over the tube cells with OpenMP); a maximum is
+        //! the same in any order, so this is the value of the ReduceOps below
+        amrex::Real res_max = 0.0;
+        for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
+        {
+            const auto &f = psi.array(mfi);
+            const auto &index = Index_[mfi];
+            const int n = static_cast<int>(index.size());
+            const amrex::IntVect *cells = index.data();
+            amrex::Real *t = LS_Tube_[mfi].data();
+            const amrex::Real *src0 = t + LS_RHS * n;
+            amrex::Real *src3 = t + LS_PSIS * n;
+
+            res_max = std::max(res_max, threadForMax(n, [=](int m) noexcept -> amrex::Real
+            {
+                const amrex::IntVect cell = cells[m];
+                const amrex::Real fn = (1.0/3.0) * src3[m] + (2.0/3.0) * f(cell) + (2.0/3.0) * tau * src0[m];
+                f(cell) = fn;
+                const amrex::Real res = std::fabs(src3[m] - fn);
+                src3[m] = fn;
+                return res;
+            }));
+        }
+
+        PhaseFieldBC(ng_iter);
+        Residue = res_max;
+#else
         amrex::ReduceOps<amrex::ReduceOpMax> reduce_op;
         amrex::ReduceData<amrex::Real> reduce_data(reduce_op);
         using ReduceTuple = typename decltype(reduce_data)::Type;
@@ -144,6 +173,7 @@ void Interface::LSReinit()
         PhaseFieldBC(ng_iter);
         //! the maximum from 0 (none of the values is negative; 0 when this rank has no tube cells)
         Residue = amrex::max(amrex::Real(0.0), amrex::get<0>(reduce_data.value(reduce_op)));
+#endif
 
         amrex::ParallelDescriptor::ReduceRealMax(Residue);
         LS_REINIT_TOL = Residue;
@@ -264,7 +294,7 @@ void Interface::LSReinitStart()
         amrex::Real *t = tube.data();
         int *smask = sm.data();
 
-        amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
+        threadFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
         {
             const amrex::IntVect cell = cells[m];
             const lsk::ReinitStart s = lsk::reinitStart(f, cell[0], cell[1], cell[2], dx0);
@@ -295,7 +325,8 @@ void Interface::TubeComputeLevelSetRHS()
         amrex::Real *t = LS_Tube_[mfi].data();
         const int *smask = LS_SMask_[mfi].data();
 
-        amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
+        //! Round 3: the tube cells shared among threads (ThreadFor.H); each cell writes only its own right-hand side
+        threadFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
         {
             const amrex::IntVect cell = cells[m];
             AMREX_ASSERT(mask(cell) == 1 || mask(cell) == 2 || mask(cell) == 3);

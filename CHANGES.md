@@ -704,3 +704,12 @@ Each entry gives:
 - **Found:** the plain-average fallback of a cut-cell fit (`computeWeightedAvg`) averages the whole scratch vectors of its fit object, entries left by earlier fits and uninitialised memory included. With threads its value would depend on the schedule. No test case uses it. A threaded run now says when it happens; `ghost.fallback_avg_fix = 1` averages the fit's own points (default 0: unchanged).
 - **Effect on results:** none (any thread count, and without OpenMP).
 - **Checked by Claude:** identical to 0036's runs: drop at 1, 2, 3 and 4 threads, at 2 ranks × 2 threads, wall at 2 threads (AMReX 24.11 with OpenMP); drop at 1 and 2 threads (AMReX 26.04 with OpenMP); drop without OpenMP; 2 threads against 1 with `ghost.outer_fit_patterns = 0`, `ghost.outer_fit_cache = 0`, `ghost.cut_fit_cache = 1`, and the two verify modes. Time here, drop at 1 rank: 34.6 s at 1 thread, 25.5 s at 2 (the fits 21.2 → 12.8 s).
+
+## 0038: OpenMP step 2: the level set on threads (2026-12-23)
+
+- **Commit:** "OpenMP step 2: the level-set tube loops on threads, results unchanged", on `main`
+- **Item:** Round 3, the OpenMP build, step 2 (`docs/r3-openmp.md`, section 9.2)
+- **Files:** `Src/Utility/ThreadFor.H` (new), `Src/Interface/LSReinit.cpp`, `Src/Interface/InterfaceAdvect.cpp`; `docs/r3-openmp.md` (section 9.2); `PROGRESS.md`; `CHANGES.md`.
+- **What and why:** the level set is about 9 % of `drop-small` at 1 rank (p0033), nearly all of it in loops over the tube cells of a box. These cells lie in the one or two boxes the interface passes through, so the loops share each box's list among the threads (`threadFor`, new in `ThreadFor.H`): the start of the reinitialisation, the right-hand side, the three Runge-Kutta stages, and the advection's source and update. The residual is a maximum (`threadForMax`), the same in any order. GPU builds and builds without OpenMP run `amrex::ParallelFor`, as before; GPU builds keep `ReduceOps` for the residual.
+- **Effect on results:** none (any thread count, and without OpenMP).
+- **Checked by Claude:** identical to 0036's runs: drop at 1, 2 and 4 threads, at 2 ranks × 2 threads, wall at 2 threads (AMReX 24.11 with OpenMP); drop at 2 threads (AMReX 26.04 with OpenMP); drop without OpenMP. Time here, drop at 1 rank: the right-hand side 2.06 → 1.33 s at 2 threads.

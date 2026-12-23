@@ -180,3 +180,16 @@ In your Threadripper profiles at 1 rank (p0033) these are 45 % of `drop-small` a
 | whole run | 34.6 | 25.5 |
 
 The wall at 2 threads: 52.2 → 45.6 s; hypre, a third of it, stays on one thread. What 4, 8 or 16 threads give needs your Threadripper.
+
+### 9.2 The level set (0038)
+
+In your profiles at 1 rank: `Interface::TubeComputeLevelSetRHS()` is 7.7 % of `drop-small` and 1.7 % of `wall-small`, and the rest of the level-set work about 1.5 % more. Since R1-9 (0026) every loop of the reinitialisation and the advection is a loop over the tube cells of a box, listed in `Index_` (the cells within the tube around the interface), each cell computed on its own. The tube lies in the one or two boxes the interface passes through, so the loops share each box's list of tube cells among the threads:
+
+- **`Src/Utility/ThreadFor.H` (new):** `threadFor(n, f)` runs `f(m)` for the `n` items of a list, as `amrex::ParallelFor(n, f)` does; in a CPU build with OpenMP and more than one thread it splits the list into one contiguous range per thread (lists of fewer than 128 items stay on one thread). `threadForMax(n, f)` does the same for a loop that also returns a value and gives the largest (a maximum is the same in any order). GPU builds and builds without OpenMP run `amrex::ParallelFor`, as before.
+- **Threaded:** in the reinitialisation (`LSReinit.cpp`), the start values (`LSReinitStart`), the right-hand side (`TubeComputeLevelSetRHS`, three times per iteration) and the three Runge-Kutta stages, the last one with its residual; in the advection (`InterfaceAdvect.cpp`), the source of each tube cell and the update. Each cell writes only its own entries; the right-hand side of every cell is computed before any cell changes (as since R1-9).
+- **The residual** (the largest change of psi in an iteration, which ends the iterations) was taken by AMReX's `ReduceOps`; CPU builds now take it with `threadForMax`, which gives the same number (a maximum). GPU builds keep `ReduceOps`.
+- **Kept on one thread:** the tube identification and the boundary fills of psi (0.2–0.6 %, loops over whole boxes and faces), and the volumes of the drops and bubbles (`ComputeVolume`), whose sums stay in their order (0027).
+
+**Checks:** as in 9.1: identical to 0036's runs at 1, 2 and 4 threads, at 2 ranks × 2 threads, the wall at 2 threads, AMReX 26.04 at 2 threads, and without OpenMP.
+
+**Time here** (the drop at 1 rank, seconds): the right-hand side 2.06 → 1.33 at 2 threads, the whole reinitialisation 2.46 → 1.67; the whole run 36.7 → 21.3 (with 0037; this machine's totals vary by about 10 %).

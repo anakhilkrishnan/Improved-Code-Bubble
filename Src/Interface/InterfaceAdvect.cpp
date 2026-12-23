@@ -1,6 +1,7 @@
 #include "InterfaceAdvect.H"
 #include <AMReX_ParmParse.H>
 #include <LevelSetKernels.H>
+#include <ThreadFor.H>
 
 namespace mycode
 {
@@ -149,7 +150,8 @@ void InterfaceAdvect::TubeAdvectLevelSet
         source.resize(n);
         amrex::Real *src = source.data();
 
-        amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
+        //! Round 3: the tube cells shared among threads (ThreadFor.H); each cell writes only its own source
+        threadFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
         {
             const amrex::IntVect cell = cells[m];
             AMREX_ASSERT(mask(cell) == 1 || mask(cell) == 2 || mask(cell) == 3);
@@ -165,7 +167,7 @@ void InterfaceAdvect::TubeAdvectLevelSet
         const amrex::IntVect *cells = index.data();
         const amrex::Real *src = Source[mfi].data();
 
-        amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
+        threadFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
         {
             Psi(cells[m]) += src[m];
         });
