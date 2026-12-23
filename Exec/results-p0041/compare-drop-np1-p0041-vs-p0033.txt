@@ -1,0 +1,70 @@
+Compared:  runs/drop-small-np1-p0033 (patch 0033, commit 9a9e2a6), threads per rank: 1
+with:      runs/drop-small-np1-p0041 (patch 0041, commit 514a896), threads per rank: 1
+case:      Exec/Bubble-Drop, tests/inputs.drop-small, np = 1
+date:      Wed Dec 23 07:40:40 PM IST 2026
+
+warning: the two runs used different inputs files
+DIFFERENT  InputR (valid data differ)
+    chk/Level_0/P                valid: 105421 of 262144 values differ, max |A-B| = 8.22e-12; first at component 0, cell (29, 29, 0): A = 0.88567614013953611, B = 0.88567614013953633
+                                 ghost: 96686 values differ (96662 inside the domain, 24 outside); first at component 0, cell (29, 29, -1): A = 1.1143238598604639, B = 1.1143238598604637
+    chk/Level_0/bubble_Psi       valid: 1238 of 262144 values differ, max |A-B| = 1.78e-15; first at component 0, cell (31, 29, 25): A = -8.3677508052044853, B = -8.3677508052044871
+                                 ghost: 7334 values differ (7334 inside the domain, 0 outside); first at component 0, cell (32, 29, 25): A = -8.3677508052045368, B = -8.3677508052045386
+    chk/Level_0/drop_Psi         valid: 50054 of 262144 values differ, max |A-B| = 1.07e-05; first at component 0, cell (28, 25, 1): A = 12.193535358274648, B = 12.193535358162912
+                                 ghost: 33402 values differ (33402 inside the domain, 0 outside); first at component 0, cell (32, 25, 1): A = 8.3691837246246497, B = 8.3691856418196089
+    chk/Level_0/u                valid: 130764 of 270336 values differ, max |A-B| = 0.000589; first at component 0, cell (30, 28, 0): A = 7.1877451113234065e-05, B = 1.51947053905362e-05
+                                 ghost: 114238 values differ (113438 inside the domain, 800 outside); first at component 0, cell (30, 28, -1): A = 7.1877451113234065e-05, B = 1.51947053905362e-05
+    chk/Level_0/v                valid: 130761 of 270336 values differ, max |A-B| = 0.000589; first at component 0, cell (29, 29, 0): A = 4.9931735828968896e-05, B = 2.3896953157398688e-05
+                                 ghost: 114254 values differ (113454 inside the domain, 800 outside); first at component 0, cell (29, 29, -1): A = 4.9931735828968896e-05, B = 2.3896953157398688e-05
+    chk/Level_0/w                valid: 130763 of 270336 values differ, max |A-B| = 0.000589; first at component 0, cell (30, 25, 1): A = 0.00028297209640046838, B = 0.00031314004434017926
+                                 ghost: 114351 values differ (113551 inside the domain, 800 outside); first at component 0, cell (30, 25, -1): A = 0.00028297209640046838, B = 0.00031314004434017926
+    chk/Level_1/P                valid: 1869511 of 2097152 values differ, max |A-B| = 2.91e-10; first at component 0, cell (0, 0, 0): A = 1.4170818242232579, B = 1.4170818242232581
+                                 ghost: 1741430 values differ (1632078 inside the domain, 109352 outside); first at component 0, cell (-1, -1, -1): A = 0.5829181757767421, B = 0.58291817577674188
+    chk/Level_1/bubble_Psi       valid: 10648 of 2097152 values differ, max |A-B| = 1.18e-15; first at component 0, cell (61, 61, 50): A = -0.79038969664965308, B = -0.79038969664965386
+                                 ghost: 24775 values differ (24775 inside the domain, 0 outside); first at component 0, cell (64, 61, 50): A = -0.75991491628230601, B = -0.75991491628230678
+    chk/Level_1/drop_Psi         valid: 403408 of 2097152 values differ, max |A-B| = 2.4e-05; first at component 0, cell (31, 30, 22): A = 0.81224098220999463, B = 0.81224098220999452
+                                 ghost: 437949 values differ (414429 inside the domain, 23520 outside); first at component 0, cell (36, 34, 16): A = 0.79364053112285837, B = 0.79364053112285826
+    chk/Level_1/u                valid: 1026001 of 2162688 values differ, max |A-B| = 0.000673; first at component 0, cell (32, 31, 24): A = 0.00073341528587779719, B = 0.00073341528587775133
+                                 ghost: 1194472 values differ (1192296 inside the domain, 2176 outside); first at component 0, cell (37, 36, 16): A = 0.00058441503393966154, B = 0.00058441503393948362
+    chk/Level_1/v                valid: 1025905 of 2162688 values differ, max |A-B| = 0.000673; first at component 0, cell (31, 32, 24): A = 0.00073338506821254816, B = 0.00073338506821268249
+                                 ghost: 1194370 values differ (1192194 inside the domain, 2176 outside); first at component 0, cell (36, 37, 16): A = 0.0005844080284245029, B = 0.00058440802842444684
+    chk/Level_1/w                valid: 1026070 of 2162688 values differ, max |A-B| = 0.000673; first at component 0, cell (31, 31, 25): A = 0.00089746374392686351, B = 0.00089746374392676799
+                                 ghost: 1194615 values differ (1192439 inside the domain, 2176 outside); first at component 0, cell (36, 35, 17): A = 0.0010232973657199754, B = 0.0010232973657200827
+DIFFERENT  Input (valid data differ)
+    chk/Level_0/P                valid: 241821 of 262144 values differ, max |A-B| = 1e-11; first at component 0, cell (0, 0, 0): A = 1.5530144898136538, B = 1.553014489813654
+                                 ghost: 156513 values differ (129577 inside the domain, 26936 outside); first at component 0, cell (-1, -1, -1): A = 0.44698551018634625, B = 0.44698551018634602
+    chk/Level_0/bubble_Psi       valid: 1224 of 262144 values differ, max |A-B| = 1.78e-15; first at component 0, cell (31, 28, 26): A = -0.71270790225479552, B = -0.71270790225479574
+                                 ghost: 7300 values differ (7300 inside the domain, 0 outside); first at component 0, cell (29, 32, 25): A = -8.3824421348216198, B = -8.3824421348216216
+    chk/Level_0/drop_Psi         valid: 55907 of 262144 values differ, max |A-B| = 9.58e-06; first at component 0, cell (28, 25, 1): A = 12.193661800859569, B = 12.193661800760276
+                                 ghost: 35817 values differ (35817 inside the domain, 0 outside); first at component 0, cell (32, 25, 1): A = 8.3694358043560459, B = 8.3694375218926353
+    chk/Level_0/u                valid: 130831 of 270336 values differ, max |A-B| = 0.000748; first at component 0, cell (30, 28, 0): A = 9.1050662670130565e-05, B = 1.9171728451021647e-05
+                                 ghost: 114391 values differ (113591 inside the domain, 800 outside); first at component 0, cell (30, 28, -1): A = 9.1050662670130565e-05, B = 1.9171728451021647e-05
+    chk/Level_0/v                valid: 130830 of 270336 values differ, max |A-B| = 0.000748; first at component 0, cell (29, 29, 0): A = 6.3202234684857792e-05, B = 3.0140955062455668e-05
+                                 ghost: 114391 values differ (113591 inside the domain, 800 outside); first at component 0, cell (29, 29, -1): A = 6.3202234684857792e-05, B = 3.0140955062455668e-05
+    chk/Level_0/w                valid: 130830 of 270336 values differ, max |A-B| = 0.000748; first at component 0, cell (30, 25, 1): A = 0.00035868184037598946, B = 0.00039690650703118558
+                                 ghost: 114384 values differ (113584 inside the domain, 800 outside); first at component 0, cell (30, 25, -1): A = 0.00035868184037598946, B = 0.00039690650703118558
+    chk/Level_1/P                valid: 1879405 of 2097152 values differ, max |A-B| = 2.66e-10; first at component 0, cell (0, 0, 0): A = 1.5530144898136538, B = 1.5530144898136542
+                                 ghost: 1754162 values differ (1644810 inside the domain, 109352 outside); first at component 0, cell (-1, -1, -1): A = 0.44698551018634625, B = 0.4469855101863458
+    chk/Level_1/bubble_Psi       valid: 10415 of 2097152 values differ, max |A-B| = 2.78e-15; first at component 0, cell (62, 58, 51): A = -0.7946144786137076, B = -0.79461447861370715
+                                 ghost: 24173 values differ (24173 inside the domain, 0 outside); first at component 0, cell (64, 58, 51): A = -0.78392432586694694, B = -0.78392432586694671
+    chk/Level_1/drop_Psi         valid: 458137 of 2097152 values differ, max |A-B| = 2.15e-05; first at component 0, cell (30, 31, 23): A = 0.72946408468125334, B = 0.72946408468125323
+                                 ghost: 489487 values differ (466018 inside the domain, 23469 outside); first at component 0, cell (36, 35, 15): A = 0.832371006345758, B = 0.83237100634575789
+    chk/Level_1/u                valid: 1026561 of 2162688 values differ, max |A-B| = 0.000854; first at component 0, cell (32, 31, 24): A = 0.00092991242798631064, B = 0.00092991242798533291
+                                 ghost: 1195265 values differ (1193089 inside the domain, 2176 outside); first at component 0, cell (37, 36, 16): A = 0.00074062236398400984, B = 0.00074062236398281613
+    chk/Level_1/v                valid: 1026558 of 2162688 values differ, max |A-B| = 0.000854; first at component 0, cell (31, 32, 24): A = 0.00092987208510447001, B = 0.00092987208510637376
+                                 ghost: 1195257 values differ (1193081 inside the domain, 2176 outside); first at component 0, cell (36, 37, 16): A = 0.00074061373304128749, B = 0.00074061373304147799
+    chk/Level_1/w                valid: 1026558 of 2162688 values differ, max |A-B| = 0.000854; first at component 0, cell (31, 31, 25): A = 0.0011377537717278128, B = 0.0011377537717362899
+                                 ghost: 1195259 values differ (1193083 inside the domain, 2176 outside); first at component 0, cell (36, 35, 17): A = 0.0012975050351568555, B = 0.001297505035162653
+DIFFERENT  Data.dat
+    columns that differ: 1 2 3 4 7 8 9 10 11 12 13 14 15 16 17 20 21 22 23 24 25 26 27 30 31 32 33 34 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 
+    line 2, column 47: 1.1929072445085593e-18 vs 1.1929072624300922e-18
+    line 3, column 15: 2.6567798583889507e+03 vs 2.6567798584655980e+03
+    line 3, column 16: 8.5918955141214539e+00 vs 8.5918955142040776e+00
+    line 3, column 20: 2.6567798583889507e+03 vs 2.6567798584655980e+03
+    line 3, column 21: -4.8140116702922509e-15 vs -4.8568028849991763e-15
+    line 3, column 22: -2.0967695275050693e-15 vs -2.1823519571361936e-15
+    line 3, column 23: 1.8956508177239709e-14 vs 1.9384420325150897e-14
+    line 3, column 24: 6.9999180924066202e+00 vs 6.9999180924066211e+00
+DIFFERENT  modes/bubble.dat (511 of 900 values; expected between sph_method = serial and distributed)
+DIFFERENT  modes/drop.dat (649 of 900 values; expected between sph_method = serial and distributed)
+
+compare_runs.sh exit code 1: DIFFERENT (valid data differ)

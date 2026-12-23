@@ -1,0 +1,16 @@
+Patch 0041 (newest entry in CHANGES.md: ## 0041: The original code's runs recorded; both switches on in the small test inputs (2026-12-23))
+Commit 514a896, 0 changed tracked files under Src/ and Exec/; host cfdlab-ada2000
+Finished Wed Dec 23 07:48:04 PM IST 2026, after 15 min
+OpenMP build: drop: yes; wall: yes; threads per rank: 1 2 4 8 16
+Times are TinyProfiler totals and hypre's GMRES solve, the maximum over the ranks.
+
+drop np 1: DIFFERENT (valid data differ) against p0033 | run time 158.6 s (p0033: 157.5 s) | hypre solve 31.68 s (p0033: 31.74 s)
+drop np 1, 2 threads: IDENTICAL against 1 thread | run time 106.6 s (1 thread: 158.6 s) | hypre solve 31.25 s (1 thread: 31.68 s)
+drop np 1, 4 threads: IDENTICAL against 1 thread | run time 79.48 s (1 thread: 158.6 s) | hypre solve 31.43 s (1 thread: 31.68 s)
+drop np 1, 8 threads: IDENTICAL against 1 thread | run time 67.75 s (1 thread: 158.6 s) | hypre solve 31.5 s (1 thread: 31.68 s)
+drop np 1, 16 threads: IDENTICAL against 1 thread | run time 61.21 s (1 thread: 158.6 s) | hypre solve 31.7 s (1 thread: 31.68 s)
+wall np 1: IDENTICAL against p0033 | run time 113.9 s (p0033: 112.6 s) | hypre solve 42.11 s (p0033: 42.26 s)
+wall np 1, 2 threads: IDENTICAL against 1 thread | run time 89.43 s (1 thread: 113.9 s) | hypre solve 42.42 s (1 thread: 42.11 s)
+wall np 1, 4 threads: IDENTICAL against 1 thread | run time 76.29 s (1 thread: 113.9 s) | hypre solve 42.27 s (1 thread: 42.11 s)
+wall np 1, 8 threads: IDENTICAL against 1 thread | run time 71.51 s (1 thread: 113.9 s) | hypre solve 42.46 s (1 thread: 42.11 s)
+wall np 1, 16 threads: IDENTICAL against 1 thread | run time 68.69 s (1 thread: 113.9 s) | hypre solve 42.02 s (1 thread: 42.11 s)

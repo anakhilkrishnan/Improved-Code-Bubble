@@ -1,0 +1,12 @@
+Patch 0041 (newest entry in CHANGES.md: ## 0041: The original code's runs recorded; both switches on in the small test inputs (2026-12-23))
+Commit 514a896, 0 changed tracked files under Src/ and Exec/; host cfdlab-ada2000
+Finished Wed Dec 23 07:52:06 PM IST 2026, after 4 min
+OpenMP build: drop: yes; wall: yes; threads per rank: 1 2 4
+Times are TinyProfiler totals and hypre's GMRES solve, the maximum over the ranks.
+
+drop np 8: DIFFERENT (valid data differ) against p0033 | run time 39.43 s (p0033: 40.03 s) | hypre solve 9.207 s (p0033: 9.278 s)
+drop np 8, 2 threads: IDENTICAL against 1 thread | run time 35.72 s (1 thread: 39.43 s) | hypre solve 9.177 s (1 thread: 9.207 s)
+drop np 8, 4 threads: IDENTICAL against 1 thread | run time 33.05 s (1 thread: 39.43 s) | hypre solve 9.059 s (1 thread: 9.207 s)
+wall np 8: IDENTICAL against p0033 | run time 33.19 s (p0033: 33.65 s) | hypre solve 14.15 s (p0033: 14.21 s)
+wall np 8, 2 threads: IDENTICAL against 1 thread | run time 30.97 s (1 thread: 33.19 s) | hypre solve 14.12 s (1 thread: 14.15 s)
+wall np 8, 4 threads: IDENTICAL against 1 thread | run time 29.56 s (1 thread: 33.19 s) | hypre solve 14.16 s (1 thread: 14.15 s)
