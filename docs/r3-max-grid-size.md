@@ -1,6 +1,6 @@
 # Round 3: what a larger `max_grid_size` does to this solver
 
-Status: 2026-12-23, your question before the ranks × threads step (`docs/r3-openmp.md`, step 4): does a larger `amr.max_grid_size` work in our favour, and how does it work across AMR levels? Measured locally (AMReX 24.11, 2 cores) and from the grids of `drop-small` and `wall-small` at full size. Your Threadripper runs (section 8) are the check at 8 ranks.
+Status: 2026-12-23, your question before the ranks × threads step (`docs/r3-openmp.md`, step 4): does a larger `amr.max_grid_size` work in our favour, and how does it work across AMR levels? Measured locally (AMReX 24.11, 2 cores) and from the grids of `drop-small` and `wall-small` at full size. Your Threadripper runs at 8 ranks (section 10) confirm it: size 64 helps the drop and, with MPI only, hurts the wall's balance; results at round-off in both.
 
 ## 1. In short
 
@@ -126,3 +126,22 @@ tests/chk_layout_diff.py runs/wall-small-np8-p0027 runs/wall-small-np8-m64 > run
 - **Grids at full size:** `drop-small` and `wall-small` started with `MaxIter = 0` (they take one step), at sizes 32, 64 and 128, 1 rank. Section 3 reads the boxes from their checkpoints and cuts them for 8, 48 and 96 ranks as AMReX does (`ChopGrids`, `maxSize`), then maps boxes to ranks with AMReX's space-filling curve weighted by cells (as `lb.memory_order = 0`). Interface cells: within 3 finest cells of a level set's zero.
 - **Reproducing the drop's dependence quickly:** `tests/inputs.drop-small` with `amr.max_level=0 MaxIter=1 ChkInt=1`, at `amr.max_grid_size=32` and `64` (about 12 s each); `chk_layout_diff.py` shows the non-fluid velocities differing by 0.5 %.
 - **Caveats:** this machine has 2 cores and its timings vary by about 10 % between runs; the local cases are smaller than yours; 4 steps.
+
+## 10. Your Threadripper runs at 8 ranks (2026-12-23)
+
+`drop-small` and `wall-small`, 8 ranks, 1 thread, 8 steps, the OpenMP build of 0033 (AMReX 26.04), size 64 against your p0033 runs at 32. Files in `Exec/results-p0033/` (`*-np8-m64-p0033*`). Times in seconds: for each region the slowest rank, summed over the regions of a group; memory per rank, smallest and largest rank.
+
+| | drop, 32 | drop, 64 | wall, 32 | wall, 64 |
+|---|---|---|---|---|
+| whole run | 40.03 | 36.78 | 33.65 | 35.95 |
+| ghost-cell fills | 4.79 | 2.83 | 6.38 | 7.79 |
+| of which waiting for neighbours (`FillBoundary_finish`, mean over ranks) | 0.68 | 0.66 | 2.13 | 3.95 |
+| hypre | 10.17 | 10.11 | 16.97 | 17.92 |
+| Poisson assembly | 1.08 | 1.14 | 1.86 | 2.61 |
+| AMReX's arrays at their peak | 202–202 MB | 151–165 MB | 176–216 MB | 141–209 MB |
+| AMReX's arrays at step 8 | 135–135 MB | 101–117 MB | 99–119 MB | 69–140 MB |
+| process peak (VmHWM) | 749–776 MB | 668–705 MB | 548–747 MB | 457–943 MB |
+
+- **The drop gains:** 8 % less time, AMReX's arrays 18–25 % lower at their peak, the process peak 9–11 % lower, and ghost-cell fills 41 % cheaper. Its finest level covers the whole domain, so at 8 ranks it is 8 boxes of 64³, one per rank; level 0, a single 64³ box at size 64, is cut back into 8 boxes of 32³ for the 8 ranks (section 2).
+- **The wall loses, through balance:** with 56 boxes for 8 ranks instead of 115, the ranks hold more unequal shares. The busiest rank's arrays at step 8 rise from 119 to 140 MB while the lightest fall from 99 to 69 MB, the busiest rank's process peak rises from 747 to 943 MB, the waiting in ghost-cell fills nearly doubles, and the whole run takes 7 % longer. This is section 3's balance figure (0.96 at 32, 0.66 at 64) showing in practice. With threads and tiles (step 4) a rank's large boxes are shared among its threads, and with fewer ranks the shares even out.
+- **Results:** round-off in both (`layout-diff-*-np8-m64-p0033.txt`). The drop: at most 4e-11 of the largest pressure and 1.2e-11 of the largest velocity, in fluid and non-fluid cells alike, so the drop's box dependence of section 5 does not show at this layout (as for `drop-small` at 32 against 64 after one step, section 5). The wall: at most 1.3e-9 of the largest pressure and 3.5e-10 of the largest velocity, as for another rank count.

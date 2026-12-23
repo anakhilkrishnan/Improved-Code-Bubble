@@ -666,3 +666,14 @@ Each entry gives:
 - **What and why:** section 5 assumed an AMReX folder with a `GNUmakefile` to edit. On the Threadripper AMReX 26.04 was built by `build_deps.sh`, which runs `./configure` in a scratch copy of the sources for each variant and keeps only the installs, so those commands would not have worked there. The updated `build_deps.sh` adds the variant `build3d-memprof-omp`: `build3d-memprof` (TinyProfiler, memory profiler, no EB) plus `--with-omp=yes`, and a check after the install that OpenMP went in. The other variants keep `--with-omp=no`; installed variants are skipped, so only the new one is built.
 - **Effect on results:** none (no solver code touched).
 - **Checked by Claude:** the updated script run for real on AMReX 26.04 (the other four variants present and skipped; the new one built and installed with OpenMP, TinyProfiler and the memory profiler); both solvers built against it; the local drop at 1 and 2 threads and the wall at 2 threads identical to the earlier runs (checkpoints, `Data.dat`; the drop's modes files against the earlier AMReX 26.04 run); with a stand-in for `make`, a plain variant still configured without OpenMP.
+
+## 0035: Records of the Threadripper runs of 0033: threads, and max_grid_size 64 (2026-12-23)
+
+- **Commit:** "Records of the Threadripper runs of 0033: threads, and max_grid_size 64", on `main`
+- **Item:** Round 3, the OpenMP build: step 1 on your side, and your runs for `docs/r3-max-grid-size.md` (section 8)
+- **Files:** `Exec/results-p0033/`: your six files of the size-64 runs, byte for byte, renamed `profile-<case>-np8-m64-p0033.txt`, `memlog-<case>-np8-m64-p0033`, `layout-diff-<case>-np8-m64-p0033.txt` (the test script's files of p0033 you committed in `acf209d`); `docs/r3-max-grid-size.md` (status, new section 10); `docs/r3-openmp.md` (status, section 7); `PROGRESS.md`; `CHANGES.md`.
+- **What and why:**
+  - **Step 1 confirmed:** with AMReX 26.04 built with OpenMP, both cases at 1 and 8 ranks, each at 1, 2 and 4 threads per rank, identical to p0025 and to the 1-thread runs. 3–5 % less time at 4 threads, from AMReX's own threaded loops.
+  - **Size 64 at 8 ranks:** the drop 8 % faster, its arrays 18–25 % lower at their peak; the wall 7 % slower, its busiest rank's arrays and process peak higher, the waiting in ghost-cell fills nearly doubled: the balance loss with MPI only predicted in the note's section 3. Results at round-off in both; the drop's box dependence (note, section 5) does not show at this layout.
+- **Effect on results:** none (no solver code touched).
+- **Checked by Claude:** the six files equal your uploads byte for byte; the note's numbers were read from the profiles and memory logs by script.
