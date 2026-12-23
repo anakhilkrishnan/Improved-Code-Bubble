@@ -148,7 +148,7 @@ tests/chk_layout_diff.py runs/wall-small-np8-p0027 runs/wall-small-np8-m64 > run
 
 ## 11. The cause, and the fix behind `ghost.bc_fill_beside_box` (2026-12-23)
 
-**The cause.** The outer-layer ghost-fluid fits (`ghostVelocity::setOuterLayerData`) take every cell within 4 cells of the layer cell whose fluid-mask value qualifies, cells outside the domain included. Outside a wall, two routines fill the ghost cells these fits read, and both fill only the cells straight beyond the box's own face:
+**The cause.** The outer-layer ghost-fluid fits (`ghostVelocity::setOuterLayerData`) take every cell within `stencil` cells (3 in all our inputs) of the layer cell whose fluid-mask value qualifies, cells outside the domain included. Outside a wall, two routines fill the ghost cells these fits read, and both fill only the cells straight beyond the box's own face:
 - `PMaskBC` mirrors the fluid mask (`PMask`, `PMaskTemp`) into the ghost layers;
 - `CollocatedVelBoundaryConditions` fills the first ghost layer of the cell-centred velocity `U`.
 
@@ -175,6 +175,46 @@ The ghost cells outside a wall but beside the box, in the span of the neighbouri
 
 **What the switch changes in the drop's results** (switch on against off, at the inputs' own sizes): the local drop after 4 steps, velocity in the liquid by up to 6.3e-5 of its largest value, the drop's level set by up to 8e-5 in length, the non-fluid band by up to 2.2e-3; `drop-small` after one step, the liquid not at all and the non-fluid band by up to 2.0e-3. These are the values a one-box run gives today.
 
-**Your decision:** make `ghost.bc_fill_beside_box = 1` the default, in a commit of its own (it changes the drop's results as above, and the wall's not at all). Until then every run is as before, and the switch can be tried with one line in the inputs.
+**Your decision:** make `ghost.bc_fill_beside_box = 1` the default, in a commit of its own (it changes the drop's results as above, and the wall's not at all). Section 12 has when it matters. Until then every run is as before, and the switch can be tried with one line in the inputs.
 
 **A side finding: the modes files depend on the machine.** Here the same executable with the same inputs wrote modes files that differ (in coefficients of about 1e-18, which should be zero) before and after this cloud machine was replaced in the afternoon, while checkpoints and `Data.dat` stayed identical. The likely cause is the system maths library, which picks code for `sin`, `cos`, `exp` and the like by the processor's features, so the last bits of these functions can differ between processors. On one machine the modes files are reproducible (your Threadripper compares have always matched); between machines, such as the Threadripper and the cluster, expect the modes files to differ in these near-zero coefficients.
+
+## 12. When the unfilled ghost cells matter, and by how much (2026-12-23)
+
+Gathered for a message to the original authors. Local runs of the 0042 code (AMReX 24.11), `ghost.bc_fill_beside_box` 0 against 1, everything else equal.
+
+**It is in the code as received.** `Src/incFSI/incFSI_BCs.cpp` of the baseline snapshot (before any of our patches) is byte for byte the file that 0036 changed. The code before "Improved Code Bubble" has not been checked.
+
+**Where.** `PMaskBC` and `CollocatedVelBoundaryConditions` leave the cells unfilled; `ghostVelocity::setOuterLayerData`, called from `FillInVelocityComponents`, reads them. The cut-cell fits do not: they take only cells inside the domain. The level set's wall fill (`Interface::PhaseFieldBC`) and `PressureBoundaryConditions` already cover the cells beside the box. The fits run only on the finest level, so distances below are in finest-level cells.
+
+**The condition.** A domain boundary covered by more than one box, and a ghost-band cell within `stencil` cells of it near a box edge.
+- **Drop** (the band is outside the interface): its surface within `LAYERS + stencil` = 9 cells of the boundary.
+- **Bubble** (the band is inside): its surface within about 2 cells of the boundary.
+
+| case | surface to boundary, finest cells | liquid velocity | velocity in the non-fluid band |
+|---|---|---|---|
+| drop, 32³ base, 4 steps | 4 | 6.3e-5 | 2.2e-3 |
+| the same, radius 6.0 | 8 | 3.9e-8 | 2.8e-3 |
+| the same, radius 5.75 | 9 | 1.6e-12 | 1.8e-3 |
+| the same, radius 5.5, 5.25, 5.0, 4.5, 4.0, 3.5, 3.0 | 10, 11, 12, 14, 16, 18, 20 | identical | identical |
+| `drop-small`, 8 steps | 8 | 5.5e-10 | 1.7e-3 |
+| one bubble over a no-slip wall, 8 steps | 1.3 | 6.7e-6 | 1.7e-3 |
+| the same | 2.3, 3.3 | identical | identical |
+
+(Largest difference as a share of the largest velocity. The bubble: radius 0.97, finest cell 0.125, 16³ boxes, `cfl_diff = 1e-3`.)
+
+**Correction to how `drop-small` was described:** the differences of up to 8.5e-4 in its velocity (compare files of 0041) are all in the non-fluid ghost band. Its liquid agrees to round-off.
+
+**Growth with time** (the drop at 4 cells):
+
+| steps | time | liquid velocity | non-fluid band | pressure | bubble volume | bubble radius |
+|---|---|---|---|---|---|---|
+| 4 | 0.92 | 6.3e-5 | 2.2e-3 | 2.4e-6 | 7.9e-8 | 2.6e-8 |
+| 20 | 2.34 | 2.5e-5 | 4.9e-3 | 8.2e-6 | 1.1e-6 | 3.7e-7 |
+| 60 | 4.89 | 4.0e-5 | 5.6e-3 | 4.7e-5 | 8.2e-5 | 2.7e-5 |
+
+**The production inputs in this repository** start well outside the condition. `Exec/Bubble-Drop/inputs` (512³, one refined level): surface 64 finest cells from the boundary, limit 9 (0.14 in length). `Exec/Bubble-wall/inputs-Actual` (10 refined levels): the nearest bubble 1024 finest cells from the wall. They would be affected only if an interface later comes that close to a boundary, as a bubble collapsing onto a wall might. The coarse test cases are affected because the same distance is only a few cells there.
+
+**With the switch on, box sizes agree near a wall too:** the bubble at 1.3 cells with 16³ boxes against one box differs by 1.7e-3 with the switch off, and by 2.3e-11 with it on (2 ranks against 1: 3.1e-11).
+
+**A caution on badly resolved near-wall runs.** The same bubble with the inputs' own `cfl_diff = 0.1` takes a step of 0.16 on this coarse grid, far too long for the flow. Differences are then amplified by cells whose centre lies almost on the interface: up to about 1e-3 in the liquid between box sizes even with the switch on, and with it off 3 % in the liquid velocity and 27 % in the pressure (surface half a cell from the wall). At 1, 1.5 and 2 cells these runs stop at the code's own check for invalid ghost velocities, with the switch on or off. They show that the liquid is not always as well shielded as in the table, but not how large the effect is in a resolved run.
