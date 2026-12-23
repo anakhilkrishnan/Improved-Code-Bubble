@@ -11,6 +11,7 @@
 // #include <qr.h>
 #include <Viscosity.H>
 #include <AMReX_MultiFabUtil.H>
+#include <AMReX_OpenMP.H>
 
 #include <boost/math/special_functions/spherical_harmonic.hpp>
 #include <filesystem>
@@ -1526,6 +1527,81 @@ void incFSI::remoteEvalCutFits(int lev, int which)
     }
 }
 
+namespace
+{
+//! Round 3, OpenMP step 2: one box's arrays for the threaded cut-cell passes (FillInGhost, FillInVelocityComponents)
+struct CutCellBox
+{
+    amrex::Array4<int const> pmask, cv;
+    amrex::Array4<amrex::Real> f;   //! Pressure or U
+    amrex::Box vbx;                 //! the valid box, if it is grids[lev]'s own box (cheap containment test), else empty
+};
+} // namespace
+
+int incFSI::prepareFitThreads()
+{
+    AMREX_ALWAYS_ASSERT(!amrex::OpenMP::in_parallel());   //! the copies are made here, outside threaded regions
+    const int nt = std::max(1, amrex::OpenMP::get_max_threads());
+    while (static_cast<int>(ghost_U_thr_.size()) < nt - 1) ghost_U_thr_.push_back(std::make_unique<ghostVelocity>(ghost_U));
+    while (static_cast<int>(ghost_P_thr_.size()) < nt - 1) ghost_P_thr_.push_back(std::make_unique<ghostPressure>(ghost_P));
+    for (int t = 1; t < nt; t++)
+    {
+        ghostVelocity &gu = *ghost_U_thr_[t - 1];
+        gu.setCutFitCache(ghost_U.cutFitCache(), ghost_U.cutFitVerify());
+        gu.cut_fit_cached_ = gu.cut_fit_computed_ = 0;
+        gu.cut_fit_verify_max_ = 0.0;
+        ghostPressure &gp = *ghost_P_thr_[t - 1];
+        gp.setCutFitCache(ghost_P.cutFitCache(), ghost_P.cutFitVerify());
+        gp.setInterfaceBCType(ghost_P.interfaceBCType());
+        gp.cut_fit_cached_ = gp.cut_fit_computed_ = 0;
+        gp.cut_fit_verify_max_ = 0.0;
+    }
+    return nt;
+}
+
+void incFSI::gatherFitThreadCounters()
+{
+    //! Round 3: a fallback average in a threaded pass depends on the thread schedule unless ghost.fallback_avg_fix = 1
+    //! (ghostVelocity::fallback_avg_): say so, a few times per run, on the rank where it happened
+    static int fix = -1, warned = 0;
+    if (fix == -1)
+    {
+        fix = 0;
+        amrex::ParmParse ppg("ghost");
+        ppg.query("fallback_avg_fix", fix);
+    }
+    long nfb = ghost_U.fallback_avg_ + ghost_P.fallback_avg_;
+    for (auto &g : ghost_U_thr_) nfb += g->fallback_avg_;
+    for (auto &g : ghost_P_thr_) nfb += g->fallback_avg_;
+    if (nfb > 0 && !fix && amrex::OpenMP::get_max_threads() > 1 && warned < 3)
+    {
+        warned++;
+        amrex::AllPrint() << "incFSI: " << nfb << " cut-cell fit(s) fell back to the plain average with "
+                          << amrex::OpenMP::get_max_threads() << " threads; their values depend on the thread schedule"
+                          << " (ghost.fallback_avg_fix = 1 removes that; docs/r3-openmp.md, section 9)\n";
+    }
+    ghost_U.fallback_avg_ = ghost_P.fallback_avg_ = 0;
+    for (auto &g : ghost_U_thr_) g->fallback_avg_ = 0;
+    for (auto &g : ghost_P_thr_) g->fallback_avg_ = 0;
+
+    for (auto &g : ghost_U_thr_)
+    {
+        ghost_U.cut_fit_cached_ += g->cut_fit_cached_;
+        ghost_U.cut_fit_computed_ += g->cut_fit_computed_;
+        ghost_U.cut_fit_verify_max_ = std::max(ghost_U.cut_fit_verify_max_, g->cut_fit_verify_max_);
+        g->cut_fit_cached_ = g->cut_fit_computed_ = 0;
+        g->cut_fit_verify_max_ = 0.0;
+    }
+    for (auto &g : ghost_P_thr_)
+    {
+        ghost_P.cut_fit_cached_ += g->cut_fit_cached_;
+        ghost_P.cut_fit_computed_ += g->cut_fit_computed_;
+        ghost_P.cut_fit_verify_max_ = std::max(ghost_P.cut_fit_verify_max_, g->cut_fit_verify_max_);
+        g->cut_fit_cached_ = g->cut_fit_computed_ = 0;
+        g->cut_fit_verify_max_ = 0.0;
+    }
+}
+
 void incFSI::FillInGhost(int lev)
 {
     BL_PROFILE("FillInGhostCLS()");
@@ -1551,33 +1627,53 @@ void incFSI::FillInGhost(int lev)
     const amrex::Real *dx = geom[lev].CellSize();
 
     const amrex::iMultiFab *gcov = gridCover(lev);
+    //! Round 3, OpenMP step 2 (docs/r3-openmp.md, section 9): the cut cells of an interface, listed across the rank's
+    //! boxes, are shared among the threads cell by cell, each thread with its own fit object. A cut-cell fit reads the
+    //! pressure only in fluid cells (pmask 1) and writes only its own ghost cell and its InterceptData, so no fit reads
+    //! another fit's output: every thread count gives the same bits. The interfaces stay one after the other, as before.
+    const int nthreads = prepareFitThreads();
     int nsolid = 0;
     for (auto &&solid : interfaces[lev])
     {
-        ghost_P.setInterfaceBCType(p_int_bc[nsolid]);
+        for (int t = 0; t < nthreads; t++) ghostPOf(t).setInterfaceBCType(p_int_bc[nsolid]);
 
+        std::vector<CutCellBox> boxes;
+        std::vector<std::pair<int, InterceptData *>> items;
         for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
         {
-            amrex::Array4<int const> const &pmask = PMask[lev].const_array(mfi);
-            amrex::Array4<int const> cv;
-            if (gcov) cv = gcov->const_array(mfi);
-            amrex::Array4<amrex::Real> const &P = Pressure[lev].array(mfi);
-            auto &icpt_data = solid->getInterceptData()[mfi];
-            //! the valid box, if it is grids[lev]'s own box (enables a cheap containment test)
-            const amrex::Box vbx = (mfi.index() < static_cast<int>(grids[lev].size()) &&
-                                    grids[lev][mfi.index()] == mfi.validbox()) ? mfi.validbox() : amrex::Box();
-
-            for (auto &&idt : icpt_data)
+            CutCellBox b;
+            b.pmask = PMask[lev].const_array(mfi);
+            if (gcov) b.cv = gcov->const_array(mfi);
+            b.f = Pressure[lev].array(mfi);
+            b.vbx = (mfi.index() < static_cast<int>(grids[lev].size()) &&
+                     grids[lev][mfi.index()] == mfi.validbox()) ? mfi.validbox() : amrex::Box();
+            const int ib = static_cast<int>(boxes.size());
+            boxes.push_back(b);
+            for (auto &idt : solid->getInterceptData()[mfi]) items.emplace_back(ib, &idt);
+        }
+        const long nitems = static_cast<long>(items.size());
+#ifdef AMREX_USE_OMP
+#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && nitems > 1)
+#endif
+        {
+            ghostPressure &gP = ghostPOf(amrex::OpenMP::get_thread_num());
+#ifdef AMREX_USE_OMP
+#pragma omp for schedule(dynamic, 8)
+#endif
+            for (long n = 0; n < nitems; n++)
             {
-                ghost_P.setInterfaceData(idt, pmask, P, grids[lev], dx, prob_lo, vbx, gcov ? &cv : nullptr);
+                const CutCellBox &b = boxes[items[n].first];
+                InterceptData &idt = *items[n].second;
+                gP.setInterfaceData(idt, b.pmask, b.f, grids[lev], dx, prob_lo, b.vbx, gcov ? &b.cv : nullptr);
 
-                idt.Interpolation_weights.resize(ghost_P.getNTotal());
+                idt.Interpolation_weights.resize(gP.getNTotal());
 
-                ghost_P.fillGhostAndComputeWeights(P, idt);
+                gP.fillGhostAndComputeWeights(b.f, idt);
             }
         }
         nsolid++;
     }
+    gatherFitThreadCounters();
 
     cutFitCacheLog(ghost_P, "P", WriteLogNow);
 
@@ -2018,70 +2114,132 @@ void incFSI::assignOuterFitPatterns(int lev)
     const int NW = (W3 + 31) / 32;
     const amrex::Real *prob_lo = geom[lev].ProbLo();
     const amrex::Real *dx = geom[lev].CellSize();
-    std::vector<uint32_t> bits(NW);
-    std::string key(NW * sizeof(uint32_t), '\0');
-    std::vector<double> wv;
     AMREX_ALWAYS_ASSERT(r == ghost_U.stencilSize() && W3 <= 65536);   //! R1-1b: block indices fit in 16 bits
     long n_new = 0;
     const long gen = ++outer_fit_patterns_gen_;
+    //! Round 3, OpenMP step 2 (docs/r3-openmp.md, section 9): four phases, so that threads give the result of the
+    //! one loop of 0034, bit for bit: (1) every cell's pattern key, threaded (it reads only the masks); (2) the keys
+    //! looked up in the dictionary, threaded (lookups only); (3) in the order of the one loop (boxes, layers, cells), the
+    //! patterns not in the dictionary, each with the first cell that has it, which computed its fit in the one loop;
+    //! (4) their fits, threaded (each fit on its own, with the thread's own fit object), then inserted in that order.
+    struct CellRef { int ib; int outer; int n; };   //! box (in MFIter order), layer, cell
+    std::vector<CellRef> refs;
+    std::vector<const std::vector<amrex::IntVect> *> cells_of;   //! per (box, layer): its cells
+    std::vector<amrex::Array4<int const>> pmask_of;              //! per box
+    std::vector<int> li_of;                                      //! per box: its local index
     for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
     {
         const int li = mfi.LocalIndex();
-        amrex::Array4<int const> const &pmask = PMask[lev].const_array(mfi);
+        const int ib = static_cast<int>(pmask_of.size());
+        pmask_of.push_back(PMask[lev].const_array(mfi));
+        li_of.push_back(li);
         for (int outer = 0; outer < LAYERS; outer++)
         {
             const auto &cells = Index_Additional_Layers_LD[lev][mfi][outer];
-            auto &entries = outer_fit_cache_[li][outer];
-            entries.assign(cells.size(), OuterFitEntry());
-            for (size_t n = 0; n < cells.size(); n++)
+            cells_of.push_back(&cells);
+            outer_fit_cache_[li][outer].assign(cells.size(), OuterFitEntry());
+            for (size_t n = 0; n < cells.size(); n++) refs.push_back({ib, outer, static_cast<int>(n)});
+        }
+    }
+    const long ncells = static_cast<long>(refs.size());
+    const int nthreads = prepareFitThreads();
+    const size_t klen = NW * sizeof(uint32_t);
+    std::vector<std::string> keys(ncells);
+    std::vector<OuterFitPattern *> found(ncells, nullptr);
+#ifdef AMREX_USE_OMP
+#pragma omp parallel for num_threads(nthreads) if (nthreads > 1 && ncells > 1) schedule(static)
+#endif
+    for (long q = 0; q < ncells; q++)
+    {
+        const CellRef &cr = refs[q];
+        const amrex::IntVect &cell = (*cells_of[cr.ib * LAYERS + cr.outer])[cr.n];
+        amrex::Array4<int const> const &pmask = pmask_of[cr.ib];
+        const int outer = cr.outer;
+        uint32_t bits[2048];   //! NW <= 2048 (W3 <= 65536)
+        std::fill(bits, bits + NW, 0u);
+        //! R1-1b: the same bits, read row by row (x contiguous in pmask) without a branch per cell
+        int t = 0;
+        for (int k = -r; k <= r; k++)
+        {
+            for (int j = -r; j <= r; j++)
             {
-                const amrex::IntVect &cell = cells[n];
-                std::fill(bits.begin(), bits.end(), 0u);
-                //! R1-1b: the same bits, read row by row (x contiguous in pmask) without a branch per cell
-                int t = 0;
-                for (int k = -r; k <= r; k++)
+                const int *row = pmask.ptr(cell[0] - r, cell[1] + j, cell[2] + k);
+                for (int i = 0; i < w; i++, t++)
                 {
-                    for (int j = -r; j <= r; j++)
-                    {
-                        const int *row = pmask.ptr(cell[0] - r, cell[1] + j, cell[2] + k);
-                        for (int i = 0; i < w; i++, t++)
-                        {
-                            const uint32_t in = ghostVelocity::inOuterLayerStencil(outer, row[i]) ? 1u : 0u;
-                            bits[t / 32] |= in << (t % 32);
-                        }
-                    }
+                    const uint32_t in = ghostVelocity::inOuterLayerStencil(outer, row[i]) ? 1u : 0u;
+                    bits[t / 32] |= in << (t % 32);
                 }
-                const int tc = r + r * w + r * w * w;   //! the cell itself is not in its stencil
-                bits[tc / 32] &= ~(1u << (tc % 32));
-                std::memcpy(&key[0], bits.data(), key.size());
-                auto it = outer_fit_patterns_.find(key);
-                if (it == outer_fit_patterns_.end())
-                {
-                    //! new pattern: weights as a helper rank of distributeOuterFitWeights computes them. R1-1b: the
-                    //! stencil comes straight from the bits (until 0022 through a label box and a zero velocity box,
-                    //! which the weights do not depend on), and the fit computes its weights only
-                    //! (ghostVelocity::outerLayerPatternWeights): the same weights, bit for bit.
-                    OuterFitPattern pat;
-                    for (int tt = 0; tt < W3; tt++)
-                    {
-                        if (bits[tt / 32] & (1u << (tt % 32))) pat.cells.push_back(static_cast<std::uint16_t>(tt));
-                    }
-                    ghost_U.outerLayerPatternWeights(cell, pat.cells, dx, prob_lo, wv);   //! this cell computes the fit
-                    const int N = static_cast<int>(pat.cells.size());
-                    pat.w9.resize(9 * static_cast<size_t>(N));
-                    for (int i = 0; i < N; i++)
-                    {
-                        for (int q = 0; q < 9; q++) pat.w9[9 * i + q] = wv[q * N + i];
-                    }
-                    it = outer_fit_patterns_.emplace(key, std::move(pat)).first;
-                    n_new++;
-                }
-                it->second.used = gen;
-                OuterFitEntry &e = entries[n];
-                e.pat = &it->second;   //! unordered_map elements keep their address when the map grows
-                e.valid = true;
             }
         }
+        const int tc = r + r * w + r * w * w;   //! the cell itself is not in its stencil
+        bits[tc / 32] &= ~(1u << (tc % 32));
+        keys[q].assign(reinterpret_cast<const char *>(bits), klen);
+        auto it = outer_fit_patterns_.find(keys[q]);   //! lookups only: no thread changes the dictionary here
+        if (it != outer_fit_patterns_.end()) found[q] = &it->second;
+    }
+    //! (3) new patterns in the order of the one loop; a key met again in this assignment takes the first one's pattern
+    std::unordered_map<std::string, long> pending;   //! key -> index in new_pats
+    std::vector<long> new_first;                     //! per new pattern: the cell (index in refs) that computes its fit
+    std::vector<long> pend_of(ncells, -1);
+    for (long q = 0; q < ncells; q++)
+    {
+        if (found[q]) continue;
+        auto ins = pending.emplace(keys[q], static_cast<long>(new_first.size()));
+        if (ins.second) new_first.push_back(q);
+        pend_of[q] = ins.first->second;
+    }
+    const long nnew = static_cast<long>(new_first.size());
+    std::vector<OuterFitPattern> new_pats(nnew);
+    //! (4) the fits of the new patterns: weights as a helper rank of distributeOuterFitWeights computes them. R1-1b: the
+    //! stencil comes straight from the bits (until 0022 through a label box and a zero velocity box, which the weights
+    //! do not depend on), and the fit computes its weights only (ghostVelocity::outerLayerPatternWeights): the same
+    //! weights, bit for bit.
+#ifdef AMREX_USE_OMP
+#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && nnew > 1)
+#endif
+    {
+        ghostVelocity &gU = ghostUOf(amrex::OpenMP::get_thread_num());
+        std::vector<double> wv;
+#ifdef AMREX_USE_OMP
+#pragma omp for schedule(dynamic, 4)
+#endif
+        for (long p = 0; p < nnew; p++)
+        {
+            const long q = new_first[p];
+            const CellRef &cr = refs[q];
+            const amrex::IntVect &cell = (*cells_of[cr.ib * LAYERS + cr.outer])[cr.n];
+            const uint32_t *bits = reinterpret_cast<const uint32_t *>(keys[q].data());
+            OuterFitPattern &pat = new_pats[p];
+            for (int tt = 0; tt < W3; tt++)
+            {
+                uint32_t word;
+                std::memcpy(&word, bits + tt / 32, sizeof(word));
+                if (word & (1u << (tt % 32))) pat.cells.push_back(static_cast<std::uint16_t>(tt));
+            }
+            gU.outerLayerPatternWeights(cell, pat.cells, dx, prob_lo, wv);   //! this cell computes the fit
+            const int N = static_cast<int>(pat.cells.size());
+            pat.w9.resize(9 * static_cast<size_t>(N));
+            for (int i = 0; i < N; i++)
+            {
+                for (int q9 = 0; q9 < 9; q9++) pat.w9[9 * i + q9] = wv[q9 * N + i];
+            }
+        }
+    }
+    //! inserted in the order of the one loop, then every cell gets its pattern
+    std::vector<OuterFitPattern *> new_ptr(nnew);
+    for (long p = 0; p < nnew; p++)
+    {
+        new_ptr[p] = &outer_fit_patterns_.emplace(keys[new_first[p]], std::move(new_pats[p])).first->second;
+        n_new++;
+    }
+    for (long q = 0; q < ncells; q++)
+    {
+        OuterFitPattern *pat = found[q] ? found[q] : new_ptr[pend_of[q]];
+        pat->used = gen;
+        const CellRef &cr = refs[q];
+        OuterFitEntry &e = outer_fit_cache_[li_of[cr.ib]][cr.outer][cr.n];
+        e.pat = pat;   //! unordered_map elements keep their address when the map grows
+        e.valid = true;
     }
     outer_fit_patterns_new_ = n_new;
 
@@ -2135,22 +2293,40 @@ void incFSI::FillInVelocityComponents(int lev)
     }
     const amrex::iMultiFab *gcov = gridCover(lev);
     BL_PROFILE_VAR("FillInVelocityComponents()_cutcells", bl_cut);
+    //! Round 3, OpenMP step 2: threaded as in FillInGhost (docs/r3-openmp.md, section 9). A cut-cell fit reads U only in
+    //! fluid cells (pmask 1) and writes only its own ghost cell and its InterceptData: every thread count gives the same bits.
+    const int nthreads = prepareFitThreads();
     for (auto &&solid : interfaces[lev])
     {
+        std::vector<CutCellBox> boxes;
+        std::vector<std::pair<int, InterceptData *>> items;
         for (amrex::MFIter mfi(U[lev]); mfi.isValid(); ++mfi)
         {
-            amrex::Array4<int const> const &pmask = PMask[lev].const_array(mfi);
-            amrex::Array4<int const> cv;
-            if (gcov) cv = gcov->const_array(mfi);
-            amrex::Array4<amrex::Real> const &Vel = U[lev].array(mfi);
-            auto &icpt_data = solid->getInterceptData()[mfi];
-            //! the valid box, if it is grids[lev]'s own box (enables a cheap containment test)
-            const amrex::Box vbx = (mfi.index() < static_cast<int>(grids[lev].size()) &&
-                                    grids[lev][mfi.index()] == mfi.validbox()) ? mfi.validbox() : amrex::Box();
-
-            for (auto &&idt : icpt_data)
+            CutCellBox b;
+            b.pmask = PMask[lev].const_array(mfi);
+            if (gcov) b.cv = gcov->const_array(mfi);
+            b.f = U[lev].array(mfi);
+            b.vbx = (mfi.index() < static_cast<int>(grids[lev].size()) &&
+                     grids[lev][mfi.index()] == mfi.validbox()) ? mfi.validbox() : amrex::Box();
+            const int ib = static_cast<int>(boxes.size());
+            boxes.push_back(b);
+            for (auto &idt : solid->getInterceptData()[mfi]) items.emplace_back(ib, &idt);
+        }
+        const long nitems = static_cast<long>(items.size());
+#ifdef AMREX_USE_OMP
+#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && nitems > 1)
+#endif
+        {
+            ghostVelocity &gU = ghostUOf(amrex::OpenMP::get_thread_num());
+#ifdef AMREX_USE_OMP
+#pragma omp for schedule(dynamic, 8)
+#endif
+            for (long n = 0; n < nitems; n++)
             {
-                ghost_U.fillGhostVelocity(idt, pmask, Vel, grids[lev], dx, prob_lo, Mu, vbx, gcov ? &cv : nullptr);
+                const CutCellBox &b = boxes[items[n].first];
+                InterceptData &idt = *items[n].second;
+                amrex::Array4<amrex::Real> const &Vel = b.f;
+                gU.fillGhostVelocity(idt, b.pmask, Vel, grids[lev], dx, prob_lo, Mu, b.vbx, gcov ? &b.cv : nullptr);
 
                 bool contains_nan = false;
                 {
@@ -2172,16 +2348,22 @@ void incFSI::FillInVelocityComponents(int lev)
 
                     if (contains_nan)
                     {
-                        ERROR_LOG
-                            << "incFSI::FillInVelocityComponents:\ninf/nan in ghost vel"
-                            << "\tcell:" << idt.cellid_ << "\n"
-                            << "\t" << ug << ", " << vg << ", " << wg << "\n";
-                        exit(1);
+#ifdef AMREX_USE_OMP
+#pragma omp critical(incfsi_fatal)
+#endif
+                        {
+                            ERROR_LOG
+                                << "incFSI::FillInVelocityComponents:\ninf/nan in ghost vel"
+                                << "\tcell:" << idt.cellid_ << "\n"
+                                << "\t" << ug << ", " << vg << ", " << wg << "\n";
+                            exit(1);
+                        }
                     }
                 }
             }
         }
     }
+    gatherFitThreadCounters();
 
     BL_PROFILE_VAR_STOP(bl_cut);
     cutFitCacheLog(ghost_U, "U", WriteLogNow);
@@ -2280,7 +2462,6 @@ void incFSI::FillInVelocityComponents(int lev)
     amrex::Real verify_maxdiff = 0.0;
     long n_cached = 0, n_computed = 0;
     std::vector<double> tmp_w;
-    std::vector<amrex::Long> fit_tab;   //! R1-1b
     //! R1-1b: start loading the next cell's weights, and the pattern record of the cell after it, while this cell is
     //! summed (a cell's weights are about 10 KB, read once per pass from a dictionary far larger than the caches).
     //! A hint to the processor only: no effect on any value.
@@ -2304,41 +2485,77 @@ void incFSI::FillInVelocityComponents(int lev)
     {
         BL_PROFILE_VAR_START(bl_fivc_work);
         if (outer_remote) remoteEvalOuterLayer(lev, outer);
+        //! Round 3, OpenMP step 2 (docs/r3-openmp.md, section 9): the layer's cells, listed across the rank's boxes, are
+        //! shared among the threads cell by cell, each thread with its own fit object. A cell of layer `outer` reads U
+        //! only in cells that pass ghostVelocity::inOuterLayerStencil(outer, pmask): fluid, cut cells and the earlier
+        //! layers, never a cell of its own layer (pmask 100 + outer); it writes only its own U and its own cache entry.
+        //! So every thread count gives the same bits. The counters are integer sums, the verify difference a maximum.
+        struct LayerBox
+        {
+            amrex::Array4<int> pmask;
+            amrex::Array4<amrex::Real> vel;
+            const std::vector<amrex::IntVect> *cells;
+            std::vector<OuterFitEntry> *entries;
+            std::vector<amrex::Long> tab;   //! R1-1b: offsets of the stencil block cells in this box's U
+            amrex::Long ns = 0;             //! U's component stride
+        };
+        std::vector<LayerBox> lboxes;
+        std::vector<std::pair<int, int>> litems;   //! (box in lboxes, cell in its layer list)
         for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
         {
-            amrex::Array4<int> const &pmask = PMask[lev].array(mfi);
-            amrex::Array4<amrex::Real> const &Vel = U[lev].array(mfi);
+            LayerBox lb;
+            lb.pmask = PMask[lev].array(mfi);
+            lb.vel = U[lev].array(mfi);
             auto &Index_Additional_Layers = Index_Additional_Layers_LD[lev][mfi];
-
-            if (!use_cache)
+            lb.cells = &Index_Additional_Layers[outer];
+            lb.entries = nullptr;
+            if (use_cache)
             {
-                for (auto &&cell : Index_Additional_Layers[outer])
+                auto &entries = outer_fit_cache_[mfi.LocalIndex()][outer];
+                if (entries.size() != Index_Additional_Layers[outer].size())
                 {
-                    ghost_U.setOuterLayerData(outer, cell, pmask, Vel, dx, prob_lo);
-                    ghost_U.fillOuterLayerVelocity(outer, cell, Vel);
+                    entries.assign(Index_Additional_Layers[outer].size(), OuterFitEntry());
                 }
-                continue;
+                lb.entries = &entries;
+                //! R1-1b: offsets of the stencil block cells in this box's U, and U's component stride (for the pattern
+                //! weights), read from element addresses at the box's first valid cell
+                if (use_patterns)
+                {
+                    const amrex::Box vbx = mfi.validbox();
+                    const amrex::IntVect c0 = vbx.smallEnd();
+                    ghostVelocity::outerFitOffsetTable(stencil_, U[lev].const_array(mfi), c0, lb.tab);
+                    lb.ns = lb.vel.ptr(c0[0], c0[1], c0[2], 1) - lb.vel.ptr(c0[0], c0[1], c0[2], 0);
+                }
             }
+            const int ib = static_cast<int>(lboxes.size());
+            for (int n = 0; n < static_cast<int>(lb.cells->size()); n++) litems.emplace_back(ib, n);
+            lboxes.push_back(std::move(lb));
+        }
+        const long nl = static_cast<long>(litems.size());
+#ifdef AMREX_USE_OMP
+#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && nl > 1) reduction(+ : n_cached, n_computed) reduction(max : verify_maxdiff)
+#endif
+        {
+            ghostVelocity &gU = ghostUOf(amrex::OpenMP::get_thread_num());
+#ifdef AMREX_USE_OMP
+#pragma omp for schedule(dynamic, 32)
+#endif
+            for (long q = 0; q < nl; q++)
+            {
+                LayerBox &lb = lboxes[litems[q].first];
+                const size_t n = static_cast<size_t>(litems[q].second);
+                amrex::Array4<int> const &pmask = lb.pmask;
+                amrex::Array4<amrex::Real> const &Vel = lb.vel;
+                amrex::IntVect cell = (*lb.cells)[n];
 
-            auto &entries = outer_fit_cache_[mfi.LocalIndex()][outer];
-            if (entries.size() != Index_Additional_Layers[outer].size())
-            {
-                entries.assign(Index_Additional_Layers[outer].size(), OuterFitEntry());
-            }
-            //! R1-1b: offsets of the stencil block cells in this box's U, and U's component stride (for the pattern
-            //! weights), read from element addresses at the box's first valid cell
-            amrex::Long fit_ns = 0;
-            if (use_patterns)
-            {
-                const amrex::Box vbx = mfi.validbox();
-                const amrex::IntVect c0 = vbx.smallEnd();
-                ghostVelocity::outerFitOffsetTable(stencil_, U[lev].const_array(mfi), c0, fit_tab);
-                fit_ns = Vel.ptr(c0[0], c0[1], c0[2], 1) - Vel.ptr(c0[0], c0[1], c0[2], 0);
-            }
-            for (size_t n = 0; n < Index_Additional_Layers[outer].size(); n++)
-            {
-                auto &cell = Index_Additional_Layers[outer][n];
-                OuterFitEntry &e = entries[n];
+                if (!use_cache)
+                {
+                    gU.setOuterLayerData(outer, cell, pmask, Vel, dx, prob_lo);
+                    gU.fillOuterLayerVelocity(outer, cell, Vel);
+                    continue;
+                }
+
+                OuterFitEntry &e = (*lb.entries)[n];
                 if (e.valid && e.remote)
                 {
                     //! written by remoteEvalOuterLayer
@@ -2351,9 +2568,12 @@ void incFSI::FillInVelocityComponents(int lev)
                     {
                         AMREX_ASSERT(Vel.contains(cell[0] - stencil_, cell[1] - stencil_, cell[2] - stencil_) &&
                                      Vel.contains(cell[0] + stencil_, cell[1] + stencil_, cell[2] + stencil_));
-                        const size_t nn = Index_Additional_Layers[outer].size();
-                        prefetchPattern(n + 1 < nn ? entries[n + 1].pat : nullptr, n + 2 < nn ? entries[n + 2].pat : nullptr);
-                        ghostVelocity::applyCachedFitPattern(Vel.ptr(cell, 0), fit_ns, fit_tab.data(),
+                        //! the next two items of the list (usually this thread's next cells)
+                        const OuterFitPattern *p1 = nullptr, *p2 = nullptr;
+                        if (q + 1 < nl) p1 = (*lboxes[litems[q + 1].first].entries)[litems[q + 1].second].pat;
+                        if (q + 2 < nl) p2 = (*lboxes[litems[q + 2].first].entries)[litems[q + 2].second].pat;
+                        prefetchPattern(p1, p2);
+                        ghostVelocity::applyCachedFitPattern(Vel.ptr(cell, 0), lb.ns, lb.tab.data(),
                                                              e.pat->cells.data(), e.pat->w9.data(),
                                                              static_cast<int>(e.pat->cells.size()));
                     }
@@ -2362,8 +2582,8 @@ void incFSI::FillInVelocityComponents(int lev)
                     if (fit_verify)
                     {
                         const amrex::Real c0 = Vel(cell, 0), c1 = Vel(cell, 1), c2 = Vel(cell, 2);
-                        ghost_U.setOuterLayerData(outer, cell, pmask, Vel, dx, prob_lo);
-                        ghost_U.fillOuterLayerVelocity(outer, cell, Vel);
+                        gU.setOuterLayerData(outer, cell, pmask, Vel, dx, prob_lo);
+                        gU.fillOuterLayerVelocity(outer, cell, Vel);
                         verify_maxdiff = std::max({verify_maxdiff, std::abs(Vel(cell, 0) - c0),
                                                    std::abs(Vel(cell, 1) - c1), std::abs(Vel(cell, 2) - c2)});
                         Vel(cell, 0) = c0; Vel(cell, 1) = c1; Vel(cell, 2) = c2;   // keep the cached result
@@ -2371,8 +2591,8 @@ void incFSI::FillInVelocityComponents(int lev)
                 }
                 else
                 {
-                    ghost_U.setOuterLayerData(outer, cell, pmask, Vel, dx, prob_lo, &e.pts);
-                    ghost_U.fillOuterLayerVelocityWithWeights(cell, Vel, e.w);
+                    gU.setOuterLayerData(outer, cell, pmask, Vel, dx, prob_lo, &e.pts);
+                    gU.fillOuterLayerVelocityWithWeights(cell, Vel, e.w);
                     e.valid = true;
                     n_computed++;
                 }

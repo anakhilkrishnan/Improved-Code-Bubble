@@ -1,6 +1,6 @@
 # Round 3, part 1: the OpenMP build
 
-Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done (0031, section 7), and confirmed on your Threadripper (p0033); the rule of section 4 is decided. What the other libraries need: section 8 (0032). What a larger `max_grid_size` does, per level, and a dependence of the drop's results on the boxes found with it: `docs/r3-max-grid-size.md` (0033).
+Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done (0031, section 7), and confirmed on your Threadripper (p0033); the rule of section 4 is decided. What the other libraries need: section 8 (0032). What a larger `max_grid_size` does, per level, and a dependence of the drop's results on the boxes found with it: `docs/r3-max-grid-size.md` (0033; its cause found and fixed behind a switch in 0036). Step 2, the solver's own loops on threads: section 9 (from 0037).
 
 ## 1. What OpenMP will change, and what it will not
 
@@ -136,3 +136,47 @@ What follows:
 - **Taking hypre's threads would be one of the commits discussed beforehand** (section 4), your call then. If its iteration counts grow with the thread count, the smoother is the setting to look at, again your call.
 
 **For the GPU build,** your AMG settings (PMIS coarsening 8, extended+e interpolation 18, smoother 6, lexicographic order) are all on hypre's list of options that run on GPUs (hypre's manual, "GPU-supported Options"). The GPU smoother does different arithmetic from the CPU one, so results change there too (R3-15).
+
+## 9. Step 2: the solver's loops on threads (from 0037)
+
+**The rule of section 4 holds for every loop below: any thread count gives the same bits as one thread.** A loop is shared among threads only where each item (a cell, a fit) writes only its own outputs and reads nothing another item of the same loop writes; lists and caches are filled in a fixed order; sums stay in their order. Each commit is checked locally at 1, 2 and 3 or 4 threads, on AMReX 24.11 and 26.04, and without OpenMP.
+
+**How the work is shared.** AMReX threads a box loop through `MFIter`: with tiling, each thread takes tiles of the boxes. Most of this solver's heavy work is not spread over the boxes: it sits on the cells near the interfaces, and those cells lie in the few boxes the interfaces pass through (in `wall-small` half of the finest boxes have none). Sharing boxes or tiles would leave most threads idle. So the heavy loops list their items across all of a rank's boxes (the cut cells of an interface, the cells of an outer layer, the tube cells of a box) and share the list among the threads. The 3D box loops (step 2's last item) use `MFIter` tiling.
+
+### 9.1 The ghost-fluid fits (0037)
+
+In your Threadripper profiles at 1 rank (p0033) these are 45 % of `drop-small` and 30 % of `wall-small`: the cut-cell fits of the velocity (`FillInVelocityComponents()_cutcells`, 30 % and 15 %) and of the pressure (`FillInGhostCLS()`, 9 % and 4 %), the outer-layer fits (`FIVC_layer_work`, 6 % and 2 %) and the fits of new stencil patterns (`incFSI::assignOuterFitPatterns()`, 3 % and 9 %).
+
+- **Cut-cell fits** (`FillInVelocityComponents`, `FillInGhost` in `incFSI_interface.cpp`). For each interface, its cut cells on all of the rank's boxes form one list, shared among the threads in chunks of 8 (`schedule(dynamic)`: the fits differ in cost). A cut-cell fit reads the velocity or pressure only in fluid cells (`pmask` 1) and writes only its own ghost cell and its own `InterceptData` (the stored stencil, weights or factors of the fit caches). No fit reads another's output, so the order of the fits does not matter. The interfaces stay one after the other, as before: a cell cut by two interfaces gets the second one's fit, as it always did.
+- **Outer layers** (`FillInVelocityComponents`). Layer by layer, as before; within a layer, its cells on all boxes form one list, shared in chunks of 32. A cell of layer L reads only cells that pass `ghostVelocity::inOuterLayerStencil(L, pmask)`: fluid, cut cells and layers 0 to L−1, never a cell of layer L (its `pmask` is 100 + L). It writes only its own velocity and its own cache entry. The counters of cached and computed fits are integer sums; the verify mode's difference is a maximum. The exchange after each layer stays where it was, outside the threaded loop.
+- **New stencil patterns** (`assignOuterFitPatterns`), in four phases that give the dictionary of the one loop, entry for entry: (1) every cell's pattern key from the masks, threaded; (2) each key looked up in the dictionary, threaded (lookups only, nothing is inserted); (3) on one thread, in the order of the one loop (boxes, layers, cells), the keys not found, each with the first cell that has it: the cell that computed that pattern's fit in the one loop; (4) those fits, threaded (each fit is independent), then inserted in that same order.
+- **Each thread has its own fit objects.** `ghostVelocity` and `ghostPressure` hold the scratch of the fit in hand (the stencil's offsets and values, the matrices) and counters. Thread 0 uses the solver's `ghost_U` and `ghost_P`; each further thread uses a copy (`incFSI::prepareFitThreads`, made outside threaded regions, so the inputs are read once). After each pass the copies' counters are added to `ghost_U`'s and `ghost_P`'s, integers in any order.
+- **What stays on one thread:** everything with MPI: the distribution of fit weights to other ranks, the remote evaluation of fits, and the exchanges between layers. With your default settings at 1 rank none of these runs; at 8 ranks only the exchanges.
+
+**Found on the way: the fallback average reads stale scratch.** When a cut-cell fit has fewer than 3 stencil cells beyond its interface points, or its least-squares system is singular down to second order, it falls back to the plain average of its points (`computeWeightedAvg` in `ghostVelocity.cpp` and `ghostPressure.cpp`). That average runs over the whole scratch vectors of the fit object (about 735 entries for `stencil = 4`), not over the fit's own entries: it also takes the entries an earlier, larger fit left there, and, in entries no fit has filled yet, uninitialised memory. So its value depends on which fits the object ran before. On one thread that history is fixed (the same run gives the same value); with threads it depends on how the cells were shared, so a run that uses the fallback could differ between thread counts at those cells.
+- **None of the test cases uses it:** no local run of either case has a fallback. The solver writes " Inside first ", " Second first " or " Third first " to the log when a cut-cell fit drops to a lower order or to the average, and none of the local logs has one; your logs can be searched for them.
+- **A run with threads now says so when it happens:** "incFSI: N cut-cell fit(s) fell back to the plain average with T threads; their values depend on the thread schedule", at most three times per run and rank.
+- **`ghost.fallback_avg_fix = 1`** averages over the fit's own points only. Default 0, so nothing changes; making 1 the default changes results wherever the fallback is used (nowhere in the test cases): your decision.
+
+**Log files in OpenMP builds.** AMReX's `PrintToFile` adds the thread number to the file name in a build with OpenMP: the log is `log.0.0`, not `log.0` (since step 1). A message written from inside a threaded loop goes to `log.0.<thread>`, so the fit messages above can land in `log.0.1`, `log.0.2`, … The same holds for `ErrorLog`.
+
+**Checks** (local; the drop: 32³ base, 2 levels, `max_grid_size` 16, 4 steps; `wall-small` with 5 levels, 4 steps; against the runs of 0036's code with the default settings):
+
+| build | runs | result |
+|---|---|---|
+| AMReX 24.11 with OpenMP | drop at 1, 2, 3 and 4 threads; drop at 2 ranks × 2 threads; wall at 2 threads | identical (checkpoints, `Data.dat`, modes files) |
+| AMReX 24.11 with OpenMP, other fit settings, 2 threads against 1 | `ghost.outer_fit_patterns = 0` (per-cell weights); `ghost.outer_fit_cache = 0` (no weights); `ghost.cut_fit_cache = 1` (cut-cell weights); `ghost.cut_fit_cache_verify = 1` with `ghost.outer_fit_cache_verify = 1` | identical |
+| AMReX 26.04 with OpenMP | drop at 1 and 2 threads | identical (to the AMReX 26.04 run of 0031) |
+| AMReX 24.11 without OpenMP | drop | identical |
+
+**Time on this 2-core machine** (the drop at 1 rank; seconds, from the profiles; the second core takes the work it can):
+
+| | 1 thread | 2 threads |
+|---|---|---|
+| cut-cell fits, velocity | 12.21 | 7.31 |
+| cut-cell fits, pressure | 3.74 | 2.28 |
+| outer-layer fits | 2.63 | 1.66 |
+| new patterns | 2.60 | 1.55 |
+| whole run | 34.6 | 25.5 |
+
+The wall at 2 threads: 52.2 → 45.6 s; hypre, a third of it, stays on one thread. What 4, 8 or 16 threads give needs your Threadripper.

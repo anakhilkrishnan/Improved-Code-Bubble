@@ -72,6 +72,8 @@ public:
 	//! cut-cell fit cache (ghost.cut_fit_cache): 0 none, 1 weights (A6, InterceptData::vel_fit_w),
 	//! 2 factors (R1-3b, InterceptData::vel_fac; every pass bit-identical to 0)
 	void setCutFitCache(int on, int verify) { cut_fit_cache_ = on; cut_fit_verify_ = verify; }
+	int cutFitCache() const { return cut_fit_cache_; }     //! Round 3: for the per-thread copies (incFSI::prepareFitThreads)
+	int cutFitVerify() const { return cut_fit_verify_; }
 	//! R1-3b: solution of the stored velocity fit for the right-hand side bw (as cachedFitRhs builds it), with the
 	//! operations of the first-pass solve (u/v reduction of bw with the stored QR of V, then the constrained solve)
 	static Eigen::VectorXd solveCutFitFactors(const CutFitFactors &f, const Eigen::Ref<const Eigen::VectorXd> &bw);
@@ -82,6 +84,12 @@ public:
 	                  const amrex::Array4<int const> *cover, Eigen::VectorXd &bw);
 	long cut_fit_cached_ = 0, cut_fit_computed_ = 0;   //! counters (reset by the caller)
 	double cut_fit_verify_max_ = 0.0;                 //! verify mode: max |cached - direct| of the outputs
+	//! Round 3: cut-cell fits that fell back to the plain average (computeWeightedAvg), counted (reset by the caller).
+	//! With ghost.fallback_avg_fix = 0 (default) that average runs over the whole scratch vectors, so it also takes
+	//! the entries an earlier, larger fit left beyond this fit's own (and, before any fit filled them, uninitialised
+	//! memory): its value depends on which fits this object ran before. With threads that history depends on the
+	//! schedule. 1: the average over this fit's own entries (results change where it is used). docs/r3-openmp.md, section 9.
+	long fallback_avg_ = 0;
 	void fillOuterLayerVelocityWithWeights(amrex::IntVect &cell, amrex::Array4<amrex::Real> const &U, std::vector<double> &wts);
 	//! apply cached weights: U(cell, a) = sum_i sum_comp wts[(a*3+comp)*N+i] * U(pts[i], comp)
 	static void applyCachedFit(const amrex::IntVect &cell, amrex::Array4<amrex::Real> const &U,
@@ -298,6 +306,7 @@ public:
 		Eigen::HouseholderQR<Eigen::MatrixXd> qrV_;   //! QR of V of the last reduced fit (A4 weights)
 		Eigen::MatrixXd Vw_;                          //! R1-3: weights of the reduced cut-cell fit (reused storage)
 		int reduce_uv_ = 1;
+		int fallback_avg_fix_ = 0;   //! ghost.fallback_avg_fix (see fallback_avg_)
 		int cut_fit_cache_ = 0, cut_fit_verify_ = 0;
 		Eigen::VectorXd b_, d_;
 

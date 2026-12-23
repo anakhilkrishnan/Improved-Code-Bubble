@@ -16,6 +16,10 @@ ghostPressure::ghostPressure()
     amrex::ParmParse pp;
     pp.query("stencil", stencilSize);
     pp.query("PORDER", PORDER);
+    {
+        amrex::ParmParse ppg("ghost");
+        ppg.query("fallback_avg_fix", fallback_avg_fix_);
+    }
 
     nMax = (2 * stencilSize + 1) * (2 * stencilSize + 1) * (2 * stencilSize + 1) + 6;
 
@@ -267,8 +271,20 @@ void ghostPressure::computeWeightedAvg
     InterceptData &idt
 )
 {
-    double sum_w = wi_.sum();
-    double sum_sol = wi_.dot(P_);
+    fallback_avg_++;
+    double sum_w, sum_sol;
+    if (!fallback_avg_fix_)
+    {
+        //! the original: over the whole scratch vectors (see ghostVelocity::fallback_avg_)
+        sum_w = wi_.sum();
+        sum_sol = wi_.dot(P_);
+    }
+    else
+    {
+        //! ghost.fallback_avg_fix = 1: over this fit's own entries (interface and stencil)
+        sum_w = wi_.head(nTotal).sum();
+        sum_sol = wi_.head(nTotal).dot(P_.head(nTotal));
+    }
 
     P(idt.cellid_) = sum_sol / sum_w;
 

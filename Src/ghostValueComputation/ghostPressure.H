@@ -48,6 +48,7 @@ public:
 	{
 		IF_bc = bc;
 	}
+	amrex::LinOpBCType interfaceBCType() const { return IF_bc; }
 
 	void setInterfaceData
 	(
@@ -78,6 +79,8 @@ public:
 	//! cut-cell fit cache (ghost.cut_fit_cache): 0 none, 1 weights (A5, InterceptData::p_fit_w),
 	//! 2 factors (R1-3b, InterceptData::p_fac; every pass bit-identical to 0)
 	void setCutFitCache(int on, int verify) { cut_fit_cache_ = on; cut_fit_verify_ = verify; }
+	int cutFitCache() const { return cut_fit_cache_; }     //! Round 3: for the per-thread copies (incFSI::prepareFitThreads)
+	int cutFitVerify() const { return cut_fit_verify_; }
 	//! R1-3b: solution of the stored pressure fit for rhs = [interface P; stencil P] (as cachedFitRhs builds it), with
 	//! the solve of the first pass (constraintLeastSquares::getSolutionVec(b = stencil part, d = interface part))
 	static Eigen::VectorXd solveCutFitFactors(const CutFitFactors &f, const Eigen::Ref<const Eigen::VectorXd> &rhs);
@@ -87,6 +90,7 @@ public:
 	                  const amrex::Array4<int const> *cover, Eigen::VectorXd &rhs);
 	long cut_fit_cached_ = 0, cut_fit_computed_ = 0;   //! counters (reset by the caller)
 	double cut_fit_verify_max_ = 0.0;                 //! verify mode: max |cached - direct| (P and P_comp)
+	long fallback_avg_ = 0;   //! Round 3: fits that fell back to computeWeightedAvg (see ghostVelocity::fallback_avg_)
 
 private:
 /**************************** functions *********************************/
@@ -141,6 +145,7 @@ private:
 	const double exp_ = 0.0;
 
 	amrex::LinOpBCType IF_bc;
+	int fallback_avg_fix_ = 0;   //! ghost.fallback_avg_fix (see ghostVelocity::fallback_avg_)
 	int cut_fit_cache_ = 0, cut_fit_verify_ = 0;
 
 	// order of accuracy of the polynomial expansion of variable (Pressure)

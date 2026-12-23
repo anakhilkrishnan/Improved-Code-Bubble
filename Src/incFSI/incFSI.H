@@ -35,6 +35,8 @@ Date: Mon Dec 21 16:40:52 2020
 
 #include <ghostPressure.H>
 #include <ghostVelocity.H>
+#include <memory>
+#include <vector>
 
 namespace mycode
 {
@@ -553,6 +555,21 @@ private:
 
 	ghostPressure ghost_P;
 	ghostVelocity ghost_U;
+
+	//! Round 3, OpenMP step 2 (docs/r3-openmp.md, section 9): the fit objects hold per-fit scratch (matrices, the
+	//! stencil of the fit in hand) and counters, so each thread needs its own. Thread 0 uses ghost_U and ghost_P,
+	//! thread t > 0 uses ghost_U_thr_[t - 1] and ghost_P_thr_[t - 1]: copies of them, made by prepareFitThreads()
+	//! outside threaded regions (a copy carries the settings read from the inputs). Empty without OpenMP.
+	std::vector<std::unique_ptr<ghostVelocity>> ghost_U_thr_;
+	std::vector<std::unique_ptr<ghostPressure>> ghost_P_thr_;
+	//! makes the copies (once per thread count), gives them ghost_U's and ghost_P's cache settings and zero counters;
+	//! returns the number of threads a threaded fit loop will use
+	int prepareFitThreads();
+	//! after a threaded loop: adds the copies' counters to ghost_U's and ghost_P's and zeroes them (integer sums
+	//! and a maximum: the same totals in any order)
+	void gatherFitThreadCounters();
+	ghostVelocity &ghostUOf(int t) { return t == 0 ? ghost_U : *ghost_U_thr_[t - 1]; }
+	ghostPressure &ghostPOf(int t) { return t == 0 ? ghost_P : *ghost_P_thr_[t - 1]; }
 
 }; /*End class incFSI */
 

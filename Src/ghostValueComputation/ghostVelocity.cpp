@@ -53,6 +53,7 @@ ghostVelocity::ghostVelocity()
     {
         amrex::ParmParse ppg("ghost");
         ppg.query("reduce_uv", reduce_uv_);
+        ppg.query("fallback_avg_fix", fallback_avg_fix_);
     }
 
     int nMax = (2 * stencilSize_ + 1) * (2 * stencilSize_ + 1) * (2 * stencilSize_ + 1) + 6;
@@ -435,10 +436,24 @@ void ghostVelocity::computeWeightedAvg
     amrex::Array4<amrex::Real> const &U
 )
 {
-    double sum_w = wi_.sum();
-    double sum_sol_u = wi_.dot(U_);
-    double sum_sol_v = wi_.dot(V_);
-    double sum_sol_w = wi_.dot(W_);
+    fallback_avg_++;
+    double sum_w, sum_sol_u, sum_sol_v, sum_sol_w;
+    if (!fallback_avg_fix_)
+    {
+        //! the original: over the whole scratch vectors (see fallback_avg_ in ghostVelocity.H)
+        sum_w = wi_.sum();
+        sum_sol_u = wi_.dot(U_);
+        sum_sol_v = wi_.dot(V_);
+        sum_sol_w = wi_.dot(W_);
+    }
+    else
+    {
+        //! ghost.fallback_avg_fix = 1: over this fit's own entries (interface rows have weight 0)
+        sum_w = wi_.head(nTotal_).sum();
+        sum_sol_u = wi_.head(nTotal_).dot(U_.head(nTotal_));
+        sum_sol_v = wi_.head(nTotal_).dot(V_.head(nTotal_));
+        sum_sol_w = wi_.head(nTotal_).dot(W_.head(nTotal_));
+    }
 
     U(idt.cellid_, 0) = sum_sol_u / sum_w;
     U(idt.cellid_, 1) = sum_sol_v / sum_w;

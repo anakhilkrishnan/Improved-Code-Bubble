@@ -689,3 +689,18 @@ Each entry gives:
   - **Default 0:** exactly the loops of before (the widened range is then the box's own), so this commit changes no result. Making it the default is your decision (PROGRESS).
 - **Effect on results:** none with the default. With the switch on: the drop as a one-box run gives it today (locally after 4 steps up to 6.3e-5 of the largest velocity in the liquid and 2.2e-3 in the non-fluid band); round-off between box sizes and rank counts; the wall case and one-box runs identical.
 - **Checked by Claude:** switch off identical to the earlier runs (drop and wall on AMReX 24.11, drop on AMReX 26.04 with OpenMP); switch on: the drop at sizes 16, 32, 64 and at 2 ranks round-off, `drop-small` at 32 against 128 round-off, one-box runs and the wall identical to the switch off, 1 against 2 threads identical; the switch-on runs identical to the local test build that found the cause.
+
+## 0037: OpenMP step 2: the ghost-fluid fits on threads (2026-12-23)
+
+- **Commit:** "OpenMP step 2: the cut-cell and outer-layer fits on threads, results unchanged", on `main`
+- **Item:** Round 3, the OpenMP build, step 2 (`docs/r3-openmp.md`, section 9.1)
+- **Files:** `Src/incFSI/incFSI_interface.cpp` (`FillInGhost`, `FillInVelocityComponents`, `assignOuterFitPatterns`, new `prepareFitThreads` and `gatherFitThreadCounters`), `Src/incFSI/incFSI.H` (per-thread fit objects), `Src/ghostValueComputation/ghostVelocity.H`/`.cpp` and `ghostPressure.H`/`.cpp` (setting getters, the fallback counter and `ghost.fallback_avg_fix`); `docs/r3-openmp.md` (status, new section 9); `PROGRESS.md`; `CHANGES.md`.
+- **What and why:** the fits are 45 % of `drop-small` and 30 % of `wall-small` at 1 rank (p0033). They now run on all of a rank's threads:
+  - **cut-cell fits** of velocity and pressure: each interface's cut cells on all boxes form one list, shared among the threads;
+  - **outer-layer fits:** layer by layer; each layer's cells on all boxes form one list;
+  - **new stencil patterns:** keys and lookups threaded, the new patterns picked in the old order, their fits threaded, inserted in the old order;
+  - **one fit object per thread:** copies of `ghost_U` and `ghost_P`, whose counters are added up after each pass.
+  Each item writes only its own outputs and reads nothing another item of the loop writes, so any thread count gives the same bits. MPI stays outside threaded regions.
+- **Found:** the plain-average fallback of a cut-cell fit (`computeWeightedAvg`) averages the whole scratch vectors of its fit object, entries left by earlier fits and uninitialised memory included. With threads its value would depend on the schedule. No test case uses it. A threaded run now says when it happens; `ghost.fallback_avg_fix = 1` averages the fit's own points (default 0: unchanged).
+- **Effect on results:** none (any thread count, and without OpenMP).
+- **Checked by Claude:** identical to 0036's runs: drop at 1, 2, 3 and 4 threads, at 2 ranks × 2 threads, wall at 2 threads (AMReX 24.11 with OpenMP); drop at 1 and 2 threads (AMReX 26.04 with OpenMP); drop without OpenMP; 2 threads against 1 with `ghost.outer_fit_patterns = 0`, `ghost.outer_fit_cache = 0`, `ghost.cut_fit_cache = 1`, and the two verify modes. Time here, drop at 1 rank: 34.6 s at 1 thread, 25.5 s at 2 (the fits 21.2 → 12.8 s).
