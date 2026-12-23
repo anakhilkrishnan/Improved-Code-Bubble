@@ -16,17 +16,17 @@ Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top p
 
 - **Going from 32³ to 64³ boxes cuts each such field by 31 %,** and the cells that halo exchanges fill by the same share.
 - **With MPI only, large boxes cost balance:** fewer, bigger boxes are harder to spread evenly over 96 ranks. With threads, a rank splits its large boxes into tiles, one per thread, so the boxes can grow without idle cores.
-- **A new box layout changes results at round-off** (hypre's matrix is numbered by box, and the GMRES path changes with it). That is within the bar you set for Round 3. The wall case does so; the drop case does not yet (`docs/r3-max-grid-size.md`, section 5).
+- **A new box layout changes results at round-off** (hypre's matrix is numbered by box, and the GMRES path changes with it). That is within the bar you set for Round 3. The wall case does so; the drop case does so with `ghost.bc_fill_beside_box = 1` (0036; `docs/r3-max-grid-size.md`, section 11), and beyond round-off without it.
 
 **Memory that each rank holds for itself goes down with fewer ranks.** In your runs most memory lies outside AMReX's arrays (`wall-medium`, np = 96: peaks of 649–862 MB per rank against 169–232 MB of arrays). Part of it is per rank whatever the work: the MPI library and its buffers, hypre's setup, AMReX's communication caches, and the outer-layer pattern dictionary, which holds a copy of the same patterns on every rank that meets them. Fewer ranks hold fewer such copies. How much this saves will be measured (step 4), not guessed.
 
-**Time goes down only for code that runs in threaded loops.** Today almost nothing does: 4 of the 124 box loops are tiled, and 5 regions have an OpenMP directive. If a node ran 8 ranks × 12 threads before the heavy loops were threaded, everything else would run on one core in twelve, and the run would get slower. So the heavy loops are threaded first, in the order of the profiles, and the mix of ranks and threads changes only after that.
+**Time goes down only for code that runs in threaded loops.** Before step 2 almost nothing did: 4 of the 124 box loops were tiled, and 5 regions had an OpenMP directive (step 2 since: section 9). If a node ran 8 ranks × 12 threads before the heavy loops were threaded, everything else would run on one core in twelve, and the run would get slower. So the heavy loops are threaded first, in the order of the profiles, and the mix of ranks and threads changes only after that.
 
 **A gain you get for free:** at np = 96, 20–22 % of the run is waiting for the few ranks that hold the interface. Threads give those ranks more cores for exactly that work.
 
 **hypre is the open question.** It takes 30–48 % of the Bubble-wall runs. The cluster's hypre has no OpenMP, so in a threaded build it would run on one thread per rank: with fewer ranks it would get slower. hypre can be built with OpenMP, but its threaded AMG often scales less well than its MPI version, and its threads change results with the thread count (section 8). This is measured in step 5 before a final mix of ranks and threads is chosen. The other libraries need no OpenMP build of their own (section 8).
 
-## 2. Where the code stands (current `main`)
+## 2. Where the code stood before step 2 (2026-12-22)
 
 | item | count | why it matters for threads |
 |---|---|---|
@@ -141,7 +141,7 @@ What follows:
 
 **The rule of section 4 holds for every loop below: any thread count gives the same bits as one thread.** A loop is shared among threads only where each item (a cell, a fit) writes only its own outputs and reads nothing another item of the same loop writes; lists and caches are filled in a fixed order; sums stay in their order. Each commit is checked locally at 1, 2 and 3 or 4 threads, on AMReX 24.11 and 26.04, and without OpenMP.
 
-**How the work is shared.** AMReX threads a box loop through `MFIter`: with tiling, each thread takes tiles of the boxes. Most of this solver's heavy work is not spread over the boxes: it sits on the cells near the interfaces, and those cells lie in the few boxes the interfaces pass through (in `wall-small` half of the finest boxes have none). Sharing boxes or tiles would leave most threads idle. So the heavy loops list their items across all of a rank's boxes (the cut cells of an interface, the cells of an outer layer, the tube cells of a box) and share the list among the threads. The 3D box loops (step 2's last item) use `MFIter` tiling.
+**How the work is shared.** AMReX threads a box loop through `MFIter`: with tiling, each thread takes tiles of the boxes. Most of this solver's heavy work is not spread over the boxes: it sits on the cells near the interfaces, and those cells lie in the few boxes the interfaces pass through (in `wall-small` half of the finest boxes have none). Sharing boxes or tiles would leave most threads idle. So the heavy loops list their items across all of a rank's boxes (the cut cells of an interface, the cells of an outer layer, the tube cells of a box) and share the list among the threads. The box loops whose box is the solver's own (face boxes) are cut into slabs of planes, one per thread (section 9.4); loops that build an ordered list (matrix rows, intercepts) build each plane on one thread and join the planes in order (sections 9.3, 9.4).
 
 ### 9.1 The ghost-fluid fits (0037)
 
