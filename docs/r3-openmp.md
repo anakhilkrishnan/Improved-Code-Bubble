@@ -1,6 +1,6 @@
 # Round 3, part 1: the OpenMP build
 
-Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done (0031, section 7), and confirmed on your Threadripper (p0033); the rule of section 4 is decided. What the other libraries need: section 8 (0032). What a larger `max_grid_size` does, per level, and a dependence of the drop's results on the boxes found with it: `docs/r3-max-grid-size.md` (0033; its cause found and fixed behind a switch in 0036). Step 2, the solver's own loops on threads: section 9 (0037–0040); where it stands and what to run on the Threadripper: section 9.5.
+Status: 2026-12-23. Your decision of 2026-12-22: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done (0031, section 7), and confirmed on your Threadripper (p0033); the rule of section 4 is decided. What the other libraries need: section 8 (0032). What a larger `max_grid_size` does, per level, and a dependence of the drop's results on the boxes found with it: `docs/r3-max-grid-size.md` (0033; its cause found and fixed behind a switch in 0036). Step 2, the solver's own loops on threads: section 9 (0037–0040, 0042), confirmed on your Threadripper at 1 to 16 threads (p0041, section 10). The cluster runs: section 11.
 
 ## 1. What OpenMP will change, and what it will not
 
@@ -151,7 +151,7 @@ In your Threadripper profiles at 1 rank (p0033) these are 45 % of `drop-small` a
 - **Outer layers** (`FillInVelocityComponents`). Layer by layer, as before; within a layer, its cells on all boxes form one list, shared in chunks of 32. A cell of layer L reads only cells that pass `ghostVelocity::inOuterLayerStencil(L, pmask)`: fluid, cut cells and layers 0 to L−1, never a cell of layer L (its `pmask` is 100 + L). It writes only its own velocity and its own cache entry. The counters of cached and computed fits are integer sums; the verify mode's difference is a maximum. The exchange after each layer stays where it was, outside the threaded loop.
 - **New stencil patterns** (`assignOuterFitPatterns`), in four phases that give the dictionary of the one loop, entry for entry: (1) every cell's pattern key from the masks, threaded; (2) each key looked up in the dictionary, threaded (lookups only, nothing is inserted); (3) on one thread, in the order of the one loop (boxes, layers, cells), the keys not found, each with the first cell that has it: the cell that computed that pattern's fit in the one loop; (4) those fits, threaded (each fit is independent), then inserted in that same order.
 - **Each thread has its own fit objects.** `ghostVelocity` and `ghostPressure` hold the scratch of the fit in hand (the stencil's offsets and values, the matrices) and counters. Thread 0 uses the solver's `ghost_U` and `ghost_P`; each further thread uses a copy (`incFSI::prepareFitThreads`, made outside threaded regions, so the inputs are read once). After each pass the copies' counters are added to `ghost_U`'s and `ghost_P`'s, integers in any order.
-- **What stays on one thread:** everything with MPI: the distribution of fit weights to other ranks, the remote evaluation of fits, and the exchanges between layers. With your default settings at 1 rank none of these runs; at 8 ranks only the exchanges.
+- **Corrected 2026-12-23:** this list first said that at 8 ranks only the exchanges stay on one thread. That was wrong. With more than one rank the cut-cell fits are spread over all ranks by other routines (`distributeCutFitWeights`, `remoteEvalCutFits`), which 0037 did not thread. Your p0041 profiles showed it; done in 0042 (section 9.6).
 
 **Found on the way: the fallback average reads stale scratch.** When a cut-cell fit has fewer than 3 stencil cells beyond its interface points, or its least-squares system is singular down to second order, it falls back to the plain average of its points (`computeWeightedAvg` in `ghostVelocity.cpp` and `ghostPressure.cpp`). That average runs over the whole scratch vectors of the fit object (about 735 entries for `stencil = 4`), not over the fit's own entries: it also takes the entries an earlier, larger fit left there, and, in entries no fit has filled yet, uninitialised memory. So its value depends on which fits the object ran before. On one thread that history is fixed (the same run gives the same value); with threads it depends on how the cells were shared, so a run that uses the fallback could differ between thread counts at those cells.
 - **None of the test cases uses it:** no local run of either case has a fallback. The solver writes " Inside first ", " Second first " or " Third first " to the log when a cut-cell fit drops to a lower order or to the average, and none of the local logs has one; your logs can be searched for them.
@@ -235,37 +235,105 @@ Checks as in 9.1 (1, 2, 3 and 4 threads; 2 ranks × 2 threads; the wall; AMReX 2
 
 **Memory with threads.** Each thread allocates through its own area of the C library's allocator (glibc gives each thread an "arena"). Memory freed in one area is reused only by that area, so a process's peak (VmHWM) can grow with the thread count even when AMReX's arrays do not. If the memory logs show that, `MALLOC_ARENA_MAX=2` (or 4) in the environment of the run caps the number of areas, at some cost in allocation speed. Not tried here.
 
-**The test setting (since 0041, your decision of 2026-12-23):** `inputs.drop-small` and `inputs.wall-small` set `ghost.bc_fill_beside_box = 1` and `ghost.fallback_avg_fix = 1`, as results must not depend on how the domain is divided. The code's own defaults are still 0, and the `-medium` inputs are unchanged. Making 1 the default comes later.
+**The test setting (since 0041, your decision of 2026-12-23):** `inputs.drop-small` and `inputs.wall-small` set `ghost.bc_fill_beside_box = 1` and `ghost.fallback_avg_fix = 1`, as results must not depend on how the domain is divided. The code's own defaults are still 0, and the `-medium` inputs follow since 0042. Making 1 the default comes later.
 
-**What to run** (after `git pull`; the build picks up the new files by itself; the runs are labelled p0041), in two calls, one per rank count, so that no run is made twice:
+**Run on your Threadripper on 2026-12-23 (p0041):** results in section 10. The next run is in section 11.
+
+- **More threads than cores cost far more than they give:** here 2 ranks × 2 threads on 2 cores took 113 s against 31 s for 2 ranks × 1 thread, because waiting threads keep the cores busy. With `OMP_WAIT_POLICY=PASSIVE` in the environment (waiting threads sleep) the same kind of run took 21 s. Not needed when every thread has a core of its own.
+
+### 9.6 The cut-cell fits at more than one rank (0042)
+
+**What was missed.** With one rank, each rank fits its own cut cells: the loops threaded in 0037. With more than one rank, the default (`ghost.cut_fit_distribute = 1`) spreads the fits evenly over all ranks, because the cut cells sit on the few ranks that hold the interface. Those routines were not threaded. At 8 ranks they took 13.9 s of the drop's 39.4 s and 5.1 s of the wall's 33.2 s, the same at 1, 2 and 4 threads (p0041).
+
+**Four loops, now on threads,** each over a list whose places are set before the loop, so the buffers sent by MPI are those of the one loop, number for number:
+- **the owner's stencil search and task description** (`distributeCutFitWeights`): each cut cell writes its own stencil and its own part of the send buffer;
+- **the helper's fits** (`..._compute`): each received task has its slot in the store of factors and its place in the return buffer; each thread has its own fit objects and work boxes;
+- **the owner's right-hand sides** (`remoteEvalCutFits`, every pass): a right-hand side's length is known from its fit, so its place in the send buffer is too;
+- **the helper's solves** (`..._compute`, every pass): 26 or 10 numbers per solve, in the order received.
+
+Every MPI call stays outside the threaded loops, on the main thread.
+
+**Checks** (local, 4 steps, against the code of 0036): the drop at 2 ranks × 1, 2 and 3 threads; the wall at 2 ranks × 1 and 2 threads; the drop with these routines switched on at 1 rank, 1 and 2 threads; at 2 ranks × 2 threads with `ghost.cut_fit_cache = 1`, the same with `ghost.cut_fit_remote = 0`, `ghost.cut_fit_distribute_verify = 1`, and both test switches on; AMReX 26.04 with OpenMP, drop and wall at 2 × 2; without OpenMP at 2 ranks. All identical.
+
+**Time here** (the drop, these routines switched on at 1 rank, 1 → 2 threads): the fits 10.8 → 6.1 s, the solves 7.1 → 3.9 s, the whole run 39.6 → 27.4 s.
+
+## 10. Your Threadripper runs of step 2 (p0041, 2026-12-23)
+
+**Every threaded run is identical to the 1-thread run,** at 1 rank × 2, 4, 8 and 16 threads and at 8 ranks × 2 and 4, drop and wall. The wall at 1 thread is identical to p0033. The drop at 1 thread differs from p0033 on purpose (the box fix is on), and with both switches off it is identical to p0033 at 8 ranks (your compare). Files: `Exec/results-p0041/`.
+
+Time in seconds: the whole run, and what is left of it without hypre (its solve, set-up and our hand-over to it). Peak memory (`VmHWM`) per rank, the largest.
+
+| ranks × threads | drop | without hypre | peak | wall | without hypre | peak |
+|---|---|---|---|---|---|---|
+| 1 × 1 | 158.6 | 120.0 | 5,414 MB | 113.9 | 58.9 | 4,753 MB |
+| 1 × 2 | 106.6 | 68.4 | 5,417 MB | 89.4 | 34.3 | 4,769 MB |
+| 1 × 4 | 79.5 | 41.1 | 5,471 MB | 76.3 | 21.5 | 4,832 MB |
+| 1 × 8 | 67.8 | 29.5 | 5,567 MB | 71.5 | 16.4 | 4,857 MB |
+| 1 × 16 | 61.2 | 22.8 | 5,718 MB | 68.7 | 13.8 | 4,932 MB |
+| 8 × 1 | 39.4 | 28.8 | 756 MB | 33.2 | 15.4 | 752 MB |
+| 8 × 2 | 35.7 | 25.1 | 778 MB | 31.0 | 13.2 | 759 MB |
+| 8 × 4 | 33.0 | 22.6 | 794 MB | 29.6 | 11.7 | 794 MB |
+
+- **Without hypre, 8 threads do as well as 8 ranks:** 29.5 against 28.8 s in the drop, 16.4 against 15.4 s in the wall.
+- **The heaviest loops scale well:** from 1 to 16 threads the cut-cell velocity fits run 12.7 times faster, the pressure fits 9–11 times, the level set 9–10 times, the new patterns 9–11 times. The outer-layer sums (4–5 times) and the Poisson assembly (2.5–4 times, almost no gain past 8 threads) scale less.
+- **hypre is the limit:** on one thread it takes 38 s of the drop's 61 s and 55 of the wall's 69 s at 1 × 16. With 8 ranks it takes 10.6 and 17.8 s. This is why 8 ranks beat 8 threads in total.
+- **At 8 ranks threads gave only 12–19 %** (8 × 1 to 8 × 4), because of the routines of section 9.6. That is fixed in 0042 and to be measured.
+- **Memory:** threads add little: 6 % (drop) and 4 % (wall) from 1 to 16 threads, 5–6 % from 8 × 1 to 8 × 4. The allocator areas of section 9.5 are not a problem here.
+
+## 11. What to run next: a short Threadripper check, then the cluster
+
+### 11.1 Threadripper, 8 ranks only (about 5 minutes)
 
 ```bash
-cd /data/Akhil/Improved-Code-Bubble/Exec
-bash test_this_patch_on_threadripper.sh --np 1 --threads "1 2 4 8 16"
-mv results-p0041/summary-p0041.txt results-p0041/summary-p0041-np1.txt   # the second call writes its own summary
-bash test_this_patch_on_threadripper.sh --np 8 --threads "1 2 4"
+cd /data/Akhil/Improved-Code-Bubble && git pull
+cd Exec && bash test_this_patch_on_threadripper.sh --np 8 --threads "1 2 4"
 ```
 
-Then one more run of the drop with both switches off, to check the threaded code against p0033 directly:
+Labelled p0042, compared with p0041. Every compare should be IDENTICAL. The times show what 0042 brings; 1 rank is unchanged and need not be run.
+
+### 11.2 Cluster: AMReX 24.11 with OpenMP, once
+
+The same way as the profiler installs (`Exec/Bubble-Drop/tests/README.md`, section 1): the saved settings with one more line changed, installed next to the current one.
 
 ```bash
-cd Bubble-Drop
-tests/run_test.sh tests/inputs.drop-small 8 drop-small-np8-switches-off ghost.bc_fill_beside_box=0 ghost.fallback_avg_fix=0
-tests/compare_runs.sh runs/drop-small-np8-p0033 runs/drop-small-np8-switches-off > ../results-p0041/compare-drop-np8-switches-off-vs-p0033.txt
+module load gnu8/8.3.0 openmpi/4.0.5
+cd <amrex-24.11 source folder>
+grep -n "^AMREX_INSTALL_DIR\|^USE_OMP \|PROFILE = " GNUmakefile   # expect: the install you use now, USE_OMP = FALSE, both PROFILE lines TRUE
+cp GNUmakefile GNUmakefile.before-omp
+sed -i -e '/^AMREX_INSTALL_DIR = /s| *$|-omp|' -e 's|^USE_OMP = .*|USE_OMP = TRUE|' GNUmakefile
+make -j 16 && make install
+cp GNUmakefile.before-omp GNUmakefile                              # back to the settings of before
+grep -c AMREX_USE_OMP <your install>-omp/include/AMReX_Config.H    # expect 1 or more
 ```
 
-What to expect:
+If the first `grep` shows another install or no `MEM_PROFILE` line, stop there and send me its output. hypre stays as it is, without OpenMP. Then point `AMREX_HOME` (or `build-local.sh`) at the `-omp` install and build both cases, `make deepclean` first. The new code has been compiled here with a newer GCC only, not with the cluster's 8.3; if it stops there, send the first error.
 
-| compare | expected |
-|---|---|
-| any threaded run against the 1-thread run of p0041 (drop and wall) | IDENTICAL |
-| the wall at 1 thread against p0033 | IDENTICAL |
-| the drop at 1 thread against p0033 | **DIFFERENT, on purpose:** the box fix changes it (in the local drop after 4 steps, velocities in the liquid by up to 6e-5 of the largest, 2e-3 in the non-fluid band near the walls) |
-| the drop with the switches off against p0033 | IDENTICAL |
+### 11.3 Cluster: seven runs on 2 nodes
 
-- **Thread counts:** keep ranks × threads within the free physical cores (16 at 1 rank, 32 at 8 ranks × 4 above); drop the largest count if the machine is shared at the time. Too many threads cost far more than they give: here 2 ranks × 2 threads on 2 cores took 113 s against 31 s for 2 ranks × 1 thread, because waiting threads keep the cores busy.
-- **Send back:** the folder `Exec/results-p0041/` (commit and push it, as before). From the profiles I will read how each threaded region scales and what is left on one thread.
-- **Checked here with both switches on** (AMReX 24.11 with OpenMP): the local drop at 1, 2 and 4 threads and at 2 ranks × 1 and 2 threads, `wall-small` (5 levels) and `drop-small` at 1 and 2 threads, 4 steps each: identical at every thread count; the wall also identical to the runs before the threading; the drop at `max_grid_size` 16 against 32 at round-off.
-- **The script runs threaded runs with `mpirun --bind-to none`** (section 6): enough for these checks and a first look at the times. Binding each rank to its own cores, for the timings of step 4, comes with step 4.
+All on the same 96 cores: 96 ranks × 1 thread, 48 × 2, 24 × 4. Since 0042 the `-medium` inputs set both switches to 1, like the small ones. Each run took about 1.5 to 2 minutes at 0022.
 
-**Next, as you decide:** step 4 (ranks × threads per node, and `max_grid_size` 64) needs your Threadripper numbers first; the decisions open from this work are `ghost.bc_fill_beside_box = 1` (0036) and `ghost.fallback_avg_fix = 1` (0037) as defaults, and later hypre's threads (step 5).
+```bash
+cd Exec/Bubble-Drop
+RUNS=1 sbatch tests/slurm_test.sh tests/inputs.drop-medium p0042-off ghost.bc_fill_beside_box=0 ghost.fallback_avg_fix=0
+RUNS=1 sbatch tests/slurm_test.sh tests/inputs.drop-medium p0042
+RUNS=1 sbatch --exclusive --ntasks=48 --cpus-per-task=2 tests/slurm_test.sh tests/inputs.drop-medium p0042
+RUNS=1 sbatch --exclusive --ntasks=24 --cpus-per-task=4 tests/slurm_test.sh tests/inputs.drop-medium p0042
+cd ../Bubble-wall
+RUNS=1 sbatch tests/slurm_test.sh tests/inputs.wall-medium p0042
+RUNS=1 sbatch --exclusive --ntasks=48 --cpus-per-task=2 tests/slurm_test.sh tests/inputs.wall-medium p0042
+RUNS=1 sbatch --exclusive --ntasks=24 --cpus-per-task=4 tests/slurm_test.sh tests/inputs.wall-medium p0042
+```
+
+**Look at the first threaded job before the others count:** its `job.<id>.out` prints where the first two ranks were bound. With 2 threads each should have 2 cores (`core 0`, `core 1`), not 1 core with 2 hardware threads. If `mpiexec` refuses the binding or it looks different, send me those lines.
+
+**Then the compares** (put your 0022 folders' names in):
+
+| compare | with | expected |
+|---|---|---|
+| `medium-np96-p0042-off-a` | your 0022 `drop-medium` run, `compare_runs.sh` | IDENTICAL (closes the open np = 96 checks of R1-1b and R1-9) |
+| `wall-medium-np96-p0042-a` | your 0022 `wall-medium` run, `compare_runs.sh` | IDENTICAL |
+| the 48 × 2 and 24 × 4 runs | the 96 × 1 run of the same case, `chk_layout_diff.py` | round-off: another rank count changes the order of sums and hypre's path |
+
+**What it decides.** Without hypre, threads do as well as ranks (section 10), and they remove part of the waiting for the ranks that hold the interface (about 15–17 s of a run at 96 ranks). hypre loses ranks: at 48 × 2 it runs on half as many cores. If its solve is limited by memory speed more than by cores, it loses little and 48 × 2 wins; if not, step 5 (hypre with OpenMP) comes before any mix is chosen.
+
+**Send back** from each run folder `profile.txt`, `memlog` and `run_info.txt`, and the compare outputs.

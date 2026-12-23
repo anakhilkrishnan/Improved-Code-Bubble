@@ -113,6 +113,8 @@ sbatch tests/slurm_test.sh tests/inputs.drop-medium     # 96 ranks on 2 nodes, d
 
 Extra settings work the same way after the tag (`sbatch tests/slurm_test.sh tests/inputs.drop-medium c0 ghost.cut_fit_cache=0`), and `RUNS=1 sbatch ...` makes one run instead of a pair. Options given to `sbatch` override the defaults at the top of the script, e.g. `sbatch --partition=<name> --nodes=1 --ntasks=32 tests/slurm_test.sh tests/inputs.drop-medium`. The debug partition needs at least 2 nodes / 96 CPUs. Its log goes to `job.<id>.out` and `job.<id>.err`; the compare result is also saved in `runs/medium-np96-compare.txt`.
 
+With a build that has OpenMP, `--cpus-per-task` sets the threads per rank (since 0042): `RUNS=1 sbatch --exclusive --ntasks=48 --cpus-per-task=2 tests/slurm_test.sh tests/inputs.drop-medium new` runs 48 ranks × 2 threads on the same 96 cores into `runs/medium-np48-t2-new-a`, each rank bound to its own cores.
+
 Each run gets its own folder under `runs/` with the inputs, `run_info.txt` (commit, ranks, CPU model, SLURM job and nodes, wall time), `stdout.txt`, `profile.txt`, `log`, `Data.dat`, the two checkpoints and the final plotfile.
 
 ## 3. Compare

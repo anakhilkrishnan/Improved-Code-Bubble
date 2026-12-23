@@ -1163,60 +1163,108 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
     std::vector<Ref> refs;
     std::vector<long> cost;
     const amrex::iMultiFab *gcov = gridCover(lev);
+    //! Round 3, OpenMP step 2 (docs/r3-openmp.md, section 9.6): the new cut cells are listed in the order of the one loop
+    //! (interfaces, boxes, cells); their stencil searches run on threads (each writes only its own InterceptData), the
+    //! tasks are chosen in the list's order, and their descriptions are written on threads, each into its own TD doubles
+    const int nthreads = prepareFitThreads();
+    struct NewCell
+    {
+        InterceptData *idt;
+        int solid;
+        bool want_p;
+        amrex::Array4<int const> pmask, cv;
+        amrex::Array4<amrex::Real> vel, p;
+        amrex::Box vbx;
+    };
+    std::vector<NewCell> cells;
     int nsolid = 0;
     for (auto &&solid : interfaces[lev])
     {
         const bool want_p = (p_int_bc[nsolid] == amrex::LinOpBCType::Dirichlet);
         for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
         {
-            amrex::Array4<int const> const &pmask = PMask[lev].const_array(mfi);
-            amrex::Array4<int const> cv;
-            if (gcov) cv = gcov->const_array(mfi);
-            amrex::Array4<amrex::Real> const &Vel = U[lev].array(mfi);
-            amrex::Array4<amrex::Real> const &P = Pressure[lev].array(mfi);
-            auto &icpt_data = solid->getInterceptData()[mfi];
-            const amrex::Box vbx = (mfi.index() < static_cast<int>(grids[lev].size()) &&
-                                    grids[lev][mfi.index()] == mfi.validbox()) ? mfi.validbox() : amrex::Box();
-            for (auto &&idt : icpt_data)
+            NewCell c;
+            c.solid = nsolid;
+            c.want_p = want_p;
+            c.pmask = PMask[lev].const_array(mfi);
+            if (gcov) c.cv = gcov->const_array(mfi);
+            c.vel = U[lev].array(mfi);
+            c.p = Pressure[lev].array(mfi);
+            c.vbx = (mfi.index() < static_cast<int>(grids[lev].size()) &&
+                     grids[lev][mfi.index()] == mfi.validbox()) ? mfi.validbox() : amrex::Box();
+            for (auto &&idt : solid->getInterceptData()[mfi])
             {
                 if (idt.cut_dist) continue;
                 idt.cut_dist = 1;
-                //! the owner's own stencil search records idt.vel_pts (the A6 recording); the pressure fit selects
-                //! the same cells in the same order (pmask == 1, in grids), so its search is skipped as well
-                ghost_U.setInterfaceData(idt, pmask, Vel, grids[lev], dx, prob_lo, vbx, gcov ? &cv : nullptr);
-                if (idt.p_pts.empty()) idt.p_pts = idt.vel_pts;
-                const int N = static_cast<int>(idt.vel_pts.size());
-                //! fillGhostVelocity / fillGhostAndComputeWeights reach the cached 3rd-order fits only for N >= 10
-                if (N < 10 || idt.vel_fit_rows == 3 * N) continue;
-                std::vector<uint32_t> bits(NW, 0u);
-                for (const auto &q : idt.vel_pts)
-                {
-                    const amrex::IntVect d = q - idt.cellid_ + amrex::IntVect(r);
-                    AMREX_ALWAYS_ASSERT(d.min() >= 0 && d.max() < w);
-                    const int t = (d[2] * w + d[1]) * w + d[0];
-                    bits[t / 32] |= (1u << (t % 32));
-                }
-                const size_t o = task.size();
-                task.resize(o + TD, 0.0);
-                double *T = &task[o];
-                for (int c = 0; c < 3; c++) T[c] = idt.cellid_[c];
-                T[3] = nsolid;
-                T[4] = want_p ? 1.0 : 0.0;
-                T[5] = idt.n_intercepts;
-                for (int q = 0; q < 6; q++)
-                {
-                    T[6 + q] = idt.type_[q];
-                    T[12 + q] = idt.frac_[q];
-                    T[18 + q] = idt.psix_[q];
-                    T[24 + q] = idt.psiy_[q];
-                    T[30 + q] = idt.psiz_[q];
-                }
-                for (int q = 0; q < NW; q++) T[36 + q] = static_cast<double>(bits[q]);
-                refs.push_back({&idt, N, nsolid, want_p, pmask, Vel, P, vbx});
-                cost.push_back(N + idt.n_intercepts);
+                c.idt = &idt;
+                cells.push_back(c);
             }
         }
         nsolid++;
+    }
+    const long ncells = static_cast<long>(cells.size());
+#ifdef AMREX_USE_OMP
+#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && ncells > 1)
+#endif
+    {
+        ghostVelocity &gU = ghostUOf(amrex::OpenMP::get_thread_num());
+#ifdef AMREX_USE_OMP
+#pragma omp for schedule(dynamic, 8)
+#endif
+        for (long n = 0; n < ncells; n++)
+        {
+            const NewCell &c = cells[n];
+            InterceptData &idt = *c.idt;
+            //! the owner's own stencil search records idt.vel_pts (the A6 recording); the pressure fit selects
+            //! the same cells in the same order (pmask == 1, in grids), so its search is skipped as well
+            gU.setInterfaceData(idt, c.pmask, c.vel, grids[lev], dx, prob_lo, c.vbx, gcov ? &c.cv : nullptr);
+            if (idt.p_pts.empty()) idt.p_pts = idt.vel_pts;
+        }
+    }
+    for (const NewCell &c : cells)
+    {
+        const int N = static_cast<int>(c.idt->vel_pts.size());
+        //! fillGhostVelocity / fillGhostAndComputeWeights reach the cached 3rd-order fits only for N >= 10
+        if (N < 10 || c.idt->vel_fit_rows == 3 * N) continue;
+        refs.push_back({c.idt, N, c.solid, c.want_p, c.pmask, c.vel, c.p, c.vbx});
+        cost.push_back(N + c.idt->n_intercepts);
+    }
+    const long ntasks = static_cast<long>(refs.size());
+    task.assign(static_cast<size_t>(ntasks) * TD, 0.0);
+#ifdef AMREX_USE_OMP
+#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && ntasks > 1)
+#endif
+    {
+        std::vector<uint32_t> bits(NW);
+#ifdef AMREX_USE_OMP
+#pragma omp for schedule(static)
+#endif
+        for (long n = 0; n < ntasks; n++)
+        {
+            const InterceptData &idt = *refs[n].idt;
+            std::fill(bits.begin(), bits.end(), 0u);
+            for (const auto &q : idt.vel_pts)
+            {
+                const amrex::IntVect d = q - idt.cellid_ + amrex::IntVect(r);
+                AMREX_ALWAYS_ASSERT(d.min() >= 0 && d.max() < w);
+                const int t = (d[2] * w + d[1]) * w + d[0];
+                bits[t / 32] |= (1u << (t % 32));
+            }
+            double *T = &task[static_cast<size_t>(n) * TD];
+            for (int c = 0; c < 3; c++) T[c] = idt.cellid_[c];
+            T[3] = refs[n].solid;
+            T[4] = refs[n].want_p ? 1.0 : 0.0;
+            T[5] = idt.n_intercepts;
+            for (int q = 0; q < 6; q++)
+            {
+                T[6 + q] = idt.type_[q];
+                T[12 + q] = idt.frac_[q];
+                T[18 + q] = idt.psix_[q];
+                T[24 + q] = idt.psiy_[q];
+                T[30 + q] = idt.psiz_[q];
+            }
+            for (int q = 0; q < NW; q++) T[36 + q] = static_cast<double>(bits[q]);
+        }
     }
 
     //! 2. balanced contiguous partition of the global task list
@@ -1266,20 +1314,67 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
     if (rtot > 0)
     {
         BL_PROFILE("incFSI::distributeCutFitWeights()_compute");
-        ghostVelocity gv;
-        ghostPressure gp;
         int cache_mode = 0, cache_verify = 0;
         cutFitCacheParams(cache_mode, cache_verify);
-        gv.setCutFitCache(cache_mode, 0);   //! 1: the helper computes weights; 2 (R1-3b): it keeps the factors
-        gp.setCutFitCache(cache_mode, 0);
-        gp.setInterfaceBCType(amrex::LinOpBCType::Dirichlet);
-        amrex::BoxArray noba;   //! never queried: every stencil cell lies in the label box (vbx)
+        //! Round 3 (docs/r3-openmp.md, section 9.6): the received tasks are shared among the threads. What a task returns
+        //! has a size known from its description, so its place in rw, and its slot in cut_remote_store_, are set before
+        //! the threaded loop: the same buffers as one loop over the tasks. Each thread has fit objects and label and value
+        //! boxes of its own (made here, outside the threaded region: the constructors read the inputs).
+        struct Task { int src, slot; const double *T; int cnt; size_t o, nw; };
+        std::vector<Task> tasks;
+        size_t nrw = 0;
         for (int src = 0; src < nprocs; src++)
         {
             const int nt = rcount[src] / TD;
+            const int slot0 = remote ? static_cast<int>(cut_remote_store_[src].size()) : 0;
+            if (remote) cut_remote_store_[src].resize(slot0 + nt);
             for (int t = 0; t < nt; t++)
             {
-                const double *T = &rtask[rdispl[src] + t * TD];
+                Task k;
+                k.src = src;
+                k.slot = slot0 + t;
+                k.T = &rtask[rdispl[src] + static_cast<size_t>(t) * TD];
+                k.cnt = 0;
+                for (int q = 0; q < NW; q++)
+                {
+                    for (uint32_t v = static_cast<uint32_t>(k.T[36 + q]); v; v &= v - 1) k.cnt++;
+                }
+                const size_t np = static_cast<size_t>(k.T[5]) + k.cnt;
+                k.nw = remote ? 0 : static_cast<size_t>(3 * k.cnt) * 26;
+                if (k.T[4] != 0.0) k.nw += (remote ? 0 : np * 10) + np;
+                k.o = nrw;
+                nrw += k.nw;
+                wcount_out[src] += static_cast<int>(k.nw);
+                tasks.push_back(k);
+            }
+        }
+        rw.resize(nrw);
+        const long nt_all = static_cast<long>(tasks.size());
+        n_helped = nt_all;
+        struct Scratch { ghostVelocity gv; ghostPressure gp; amrex::IArrayBox lab; amrex::FArrayBox fv, fp; };
+        std::vector<std::unique_ptr<Scratch>> scratch(nthreads);
+        for (auto &sc : scratch)
+        {
+            sc = std::make_unique<Scratch>();
+            sc->gv.setCutFitCache(cache_mode, 0);   //! 1: the helper computes weights; 2 (R1-3b): it keeps the factors
+            sc->gp.setCutFitCache(cache_mode, 0);
+            sc->gp.setInterfaceBCType(amrex::LinOpBCType::Dirichlet);
+        }
+#ifdef AMREX_USE_OMP
+#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && nt_all > 1)
+#endif
+        {
+            Scratch &sc = *scratch[amrex::OpenMP::get_thread_num()];
+            ghostVelocity &gv = sc.gv;
+            ghostPressure &gp = sc.gp;
+            amrex::BoxArray noba;   //! never queried: every stencil cell lies in the label box (vbx)
+#ifdef AMREX_USE_OMP
+#pragma omp for schedule(dynamic, 8)
+#endif
+            for (long n = 0; n < nt_all; n++)
+            {
+                const Task &k = tasks[n];
+                const double *T = k.T;
                 InterceptData s{};
                 s.cellid_ = amrex::IntVect(static_cast<int>(T[0]), static_cast<int>(T[1]), static_cast<int>(T[2]));
                 const bool want_p = T[4] != 0.0;
@@ -1294,45 +1389,37 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
                 }
                 amrex::Box bx(s.cellid_, s.cellid_);
                 bx.grow(r);
-                amrex::IArrayBox lab(bx, 1);
-                lab.setVal<amrex::RunOn::Host>(0);
-                amrex::FArrayBox fv(bx, 3), fp(bx, 1);
-                fv.setVal<amrex::RunOn::Host>(0.0);
-                fp.setVal<amrex::RunOn::Host>(0.0);
-                amrex::Array4<int> const &la = lab.array();
-                int cnt = 0;
+                sc.lab.resize(bx, 1);   //! the same size every time: the memory is kept
+                sc.fv.resize(bx, 3);
+                sc.fp.resize(bx, 1);
+                sc.lab.setVal<amrex::RunOn::Host>(0);
+                sc.fv.setVal<amrex::RunOn::Host>(0.0);
+                sc.fp.setVal<amrex::RunOn::Host>(0.0);
+                amrex::Array4<int> const &la = sc.lab.array();
                 for (int tt = 0; tt < W3; tt++)
                 {
                     if (static_cast<uint32_t>(T[36 + tt / 32]) & (1u << (tt % 32)))
                     {
-                        const int i = tt % w, j = (tt / w) % w, k = tt / (w * w);
-                        la(s.cellid_[0] - r + i, s.cellid_[1] - r + j, s.cellid_[2] - r + k) = 1;
-                        cnt++;
+                        const int i = tt % w, j = (tt / w) % w, kk = tt / (w * w);
+                        la(s.cellid_[0] - r + i, s.cellid_[1] - r + j, s.cellid_[2] - r + kk) = 1;
                     }
                 }
-                gv.fillGhostVelocity(s, lab.const_array(), fv.array(), noba, dx, prob_lo, Mu, bx);
+                const int cnt = k.cnt;
+                double *out = rw.data() + k.o;
+                gv.fillGhostVelocity(s, sc.lab.const_array(), sc.fv.array(), noba, dx, prob_lo, Mu, bx);
                 AMREX_ALWAYS_ASSERT(static_cast<int>(s.vel_pts.size()) == cnt && s.vel_fit_rows == 3 * cnt);
-                size_t nw = 0;
-                if (!remote)
-                {
-                    rw.insert(rw.end(), s.vel_fit_w.begin(), s.vel_fit_w.end());
-                    nw += s.vel_fit_w.size();
-                }
+                if (!remote) out = std::copy(s.vel_fit_w.begin(), s.vel_fit_w.end(), out);
                 if (want_p)
                 {
-                    gp.setInterfaceData(s, lab.const_array(), fp.array(), noba, dx, prob_lo, bx);
+                    gp.setInterfaceData(s, sc.lab.const_array(), sc.fp.array(), noba, dx, prob_lo, bx);
                     s.Interpolation_weights.resize(gp.getNTotal());
-                    gp.fillGhostAndComputeWeights(fp.array(), s);
+                    gp.fillGhostAndComputeWeights(sc.fp.array(), s);
                     AMREX_ALWAYS_ASSERT(s.p_fit_rows == s.n_intercepts + cnt &&
                                         static_cast<int>(s.Interpolation_weights.size()) == s.p_fit_rows);
-                    if (!remote)
-                    {
-                        rw.insert(rw.end(), s.p_fit_w.begin(), s.p_fit_w.end());
-                        nw += s.p_fit_w.size();
-                    }
-                    rw.insert(rw.end(), s.Interpolation_weights.begin(), s.Interpolation_weights.end());
-                    nw += s.Interpolation_weights.size();
+                    if (!remote) out = std::copy(s.p_fit_w.begin(), s.p_fit_w.end(), out);
+                    out = std::copy(s.Interpolation_weights.begin(), s.Interpolation_weights.end(), out);
                 }
+                AMREX_ALWAYS_ASSERT(out == rw.data() + k.o + k.nw);
                 if (remote)
                 {
                     CutRemoteEntry e;
@@ -1340,10 +1427,8 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
                     e.vw = std::move(s.vel_fit_w);
                     e.vf = std::move(s.vel_fac);    //! R1-3b: the factors (empty with weights)
                     if (want_p) { e.np = s.p_fit_rows; e.pw = std::move(s.p_fit_w); e.pf = std::move(s.p_fac); }
-                    cut_remote_store_[src].push_back(std::move(e));
+                    cut_remote_store_[k.src][k.slot] = std::move(e);
                 }
-                wcount_out[src] += static_cast<int>(nw);
-                n_helped++;
             }
         }
     }
@@ -1458,46 +1543,81 @@ void incFSI::remoteEvalCutFits(int lev, int which)
     const amrex::Real *dx = geom[lev].CellSize();
     const int ncoef = (which == 0) ? 26 : 10;
 
-    //! owner: [slot, n, rhs(n)] per remote fit, grouped by helper rank
-    std::vector<std::vector<double>> sb(nprocs);
+    //! owner: [slot, n, rhs(n)] per remote fit, grouped by helper rank. Round 3 (docs/r3-openmp.md, section 9.6): the size
+    //! of a right-hand side is known from the fit (vel_fit_rows, p_fit_rows), so every fit's place in the send buffer is
+    //! set first, in the order of the one loop (interfaces, boxes, cells), and the threads fill the places
+    struct Rhs
+    {
+        InterceptData *idt;
+        int solid;
+        size_t o;                       //! place in the send buffer (first relative to its helper's part)
+        amrex::Array4<int const> pmask, cv;
+        amrex::Array4<amrex::Real> f;   //! U or Pressure
+        amrex::Box vbx;
+    };
+    std::vector<Rhs> items;
     std::vector<std::vector<InterceptData *>> who(nprocs);
+    std::vector<int> sc(nprocs, 0), sd(nprocs), rc(nprocs), rd(nprocs);
     const amrex::iMultiFab *gcov = gridCover(lev);
-    Eigen::VectorXd rhs;
     int nsolid = 0;
     for (auto &&solid : interfaces[lev])
     {
-        if (which == 1) ghost_P.setInterfaceBCType(p_int_bc[nsolid]);
         for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
         {
-            amrex::Array4<int const> const &pmask = PMask[lev].const_array(mfi);
-            amrex::Array4<int const> cv;
-            if (gcov) cv = gcov->const_array(mfi);
-            const amrex::Box vbx = (mfi.index() < static_cast<int>(grids[lev].size()) &&
-                                    grids[lev][mfi.index()] == mfi.validbox()) ? mfi.validbox() : amrex::Box();
+            Rhs it;
+            it.solid = nsolid;
+            it.pmask = PMask[lev].const_array(mfi);
+            if (gcov) it.cv = gcov->const_array(mfi);
+            it.f = (which == 0) ? U[lev].array(mfi) : Pressure[lev].array(mfi);
+            it.vbx = (mfi.index() < static_cast<int>(grids[lev].size()) &&
+                      grids[lev][mfi.index()] == mfi.validbox()) ? mfi.validbox() : amrex::Box();
             for (auto &&idt : solid->getInterceptData()[mfi])
             {
                 if (!(which == 0 ? idt.vel_remote : idt.p_remote)) continue;
-                if (which == 0)
-                    ghost_U.cachedFitRhs(idt, pmask, U[lev].array(mfi), grids[lev], dx, prob_lo, vbx, gcov ? &cv : nullptr, rhs);
-                else
-                    ghost_P.cachedFitRhs(idt, pmask, Pressure[lev].array(mfi), grids[lev], dx, prob_lo, vbx, gcov ? &cv : nullptr, rhs);
-                auto &b = sb[idt.remote_rank];
-                b.push_back(idt.remote_slot);
-                b.push_back(static_cast<double>(rhs.size()));
-                b.insert(b.end(), rhs.data(), rhs.data() + rhs.size());
+                it.idt = &idt;
+                it.o = static_cast<size_t>(sc[idt.remote_rank]);
+                sc[idt.remote_rank] += 2 + (which == 0 ? idt.vel_fit_rows : idt.p_fit_rows);
+                items.push_back(it);
                 who[idt.remote_rank].push_back(&idt);
             }
         }
         nsolid++;
     }
-
-    std::vector<int> sc(nprocs), sd(nprocs), rc(nprocs), rd(nprocs);
-    std::vector<double> sbuf;
-    for (int q = 0; q < nprocs; q++)
+    int stot = 0;
+    for (int q = 0; q < nprocs; q++) { sd[q] = stot; stot += sc[q]; }
+    std::vector<double> sbuf(std::max(stot, 1));
+    const long nitems = static_cast<long>(items.size());
+    const int nthreads = prepareFitThreads();
+#ifdef AMREX_USE_OMP
+#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && nitems > 1)
+#endif
     {
-        sd[q] = static_cast<int>(sbuf.size());
-        sc[q] = static_cast<int>(sb[q].size());
-        sbuf.insert(sbuf.end(), sb[q].begin(), sb[q].end());
+        const int tid = amrex::OpenMP::get_thread_num();
+        ghostVelocity &gU = ghostUOf(tid);
+        ghostPressure &gP = ghostPOf(tid);
+        Eigen::VectorXd rhs;
+#ifdef AMREX_USE_OMP
+#pragma omp for schedule(static)
+#endif
+        for (long m = 0; m < nitems; m++)
+        {
+            const Rhs &it = items[m];
+            InterceptData &idt = *it.idt;
+            if (which == 0)
+            {
+                gU.cachedFitRhs(idt, it.pmask, it.f, grids[lev], dx, prob_lo, it.vbx, gcov ? &it.cv : nullptr, rhs);
+            }
+            else
+            {
+                gP.setInterfaceBCType(p_int_bc[it.solid]);
+                gP.cachedFitRhs(idt, it.pmask, it.f, grids[lev], dx, prob_lo, it.vbx, gcov ? &it.cv : nullptr, rhs);
+            }
+            AMREX_ALWAYS_ASSERT(rhs.size() == (which == 0 ? idt.vel_fit_rows : idt.p_fit_rows));
+            double *b = &sbuf[sd[idt.remote_rank] + it.o];
+            b[0] = idt.remote_slot;
+            b[1] = static_cast<double>(rhs.size());
+            std::copy(rhs.data(), rhs.data() + rhs.size(), b + 2);
+        }
     }
     MPI_Alltoall(sc.data(), 1, MPI_INT, rc.data(), 1, MPI_INT, comm);
     int rtot = 0;
@@ -1510,10 +1630,13 @@ void incFSI::remoteEvalCutFits(int lev, int which)
     std::vector<double> obuf;
     {
         BL_PROFILE("incFSI::remoteEvalCutFits()_compute");
-        Eigen::VectorXd v, sol;
+        //! Round 3 (docs/r3-openmp.md, section 9.6): each record gives ncoef numbers, so its place in obuf is its number in
+        //! the order received; the records are shared among the threads (each solves with its own fit's factors)
+        struct Rec { int src, slot, n, k; };
+        std::vector<Rec> recs;
         for (int src = 0; src < nprocs; src++)
         {
-            od[src] = static_cast<int>(obuf.size());
+            od[src] = ncoef * static_cast<int>(recs.size());
             int k = rd[src];
             const int kend = rd[src] + rc[src];
             while (k < kend)
@@ -1521,12 +1644,29 @@ void incFSI::remoteEvalCutFits(int lev, int which)
                 const int slot = static_cast<int>(rbuf[k]);
                 const int n = static_cast<int>(rbuf[k + 1]);
                 k += 2;
+                recs.push_back({src, slot, n, k});
+                k += n;
+                oc[src] += ncoef;
+            }
+        }
+        const long nrecs = static_cast<long>(recs.size());
+        obuf.resize(static_cast<size_t>(ncoef) * nrecs);
+#ifdef AMREX_USE_OMP
+#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && nrecs > 1)
+#endif
+        {
+            Eigen::VectorXd v, sol;
+#ifdef AMREX_USE_OMP
+#pragma omp for schedule(dynamic, 8)
+#endif
+            for (long m = 0; m < nrecs; m++)
+            {
+                const int src = recs[m].src, slot = recs[m].slot, n = recs[m].n;
                 AMREX_ALWAYS_ASSERT(src < static_cast<int>(cut_remote_store_.size()) &&
                                     slot < static_cast<int>(cut_remote_store_[src].size()));
                 const CutRemoteEntry &e = cut_remote_store_[src][slot];
                 v.resize(n);
-                for (int q = 0; q < n; q++) v[q] = rbuf[k + q];
-                k += n;
+                for (int q = 0; q < n; q++) v[q] = rbuf[recs[m].k + q];
                 if (which == 0)
                 {
                     AMREX_ALWAYS_ASSERT(n == e.nv);
@@ -1553,8 +1693,7 @@ void incFSI::remoteEvalCutFits(int lev, int which)
                         sol = Wm.transpose() * v.head(n);        //! as ghostPressure::CLS: Wm^T P_.head(nTotal)
                     }
                 }
-                obuf.insert(obuf.end(), sol.data(), sol.data() + ncoef);
-                oc[src] += ncoef;
+                std::copy(sol.data(), sol.data() + ncoef, obuf.data() + static_cast<size_t>(ncoef) * m);
             }
         }
     }

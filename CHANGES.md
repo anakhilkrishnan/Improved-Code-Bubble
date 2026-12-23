@@ -750,3 +750,14 @@ Each entry gives:
 - **The test setting (your decision):** `ghost.bc_fill_beside_box = 1` and `ghost.fallback_avg_fix = 1` in the two small inputs files. The code's defaults stay 0; the `-medium` inputs are unchanged.
 - **Effect on results:** none in the code. The `drop-small` runs change, as recorded in 0036, so their first compare with p0033 is DIFFERENT on purpose; `wall-small` does not change.
 - **Checked by Claude:** with both on, AMReX 24.11 with OpenMP, 4 steps: the local drop at 1, 2 and 4 threads and 2 ranks × 1 and 2 threads, `wall-small` (5 levels) and `drop-small` at 1 and 2 threads, all identical across thread counts; the wall identical to before the threading.
+
+## 0042: OpenMP step 2: the cut-cell fits at more than one rank; threads in the SLURM script; the cluster plan (2026-12-23)
+
+- **Commit:** "OpenMP step 2: the distributed cut-cell fits on threads, results unchanged", on `main`
+- **Item:** Round 3, the OpenMP build, step 2 (`docs/r3-openmp.md`, sections 9.6, 10 and 11)
+- **Files:** `Src/incFSI/incFSI_interface.cpp` (`distributeCutFitWeights`, `remoteEvalCutFits`); `Exec/Bubble-Drop/tests/slurm_test.sh`, `README.md`; `inputs.drop-medium`, `inputs.wall-medium`; `docs/r3-openmp.md`; `PROGRESS.md`; `CHANGES.md`.
+- **What and why:** your p0041 profiles showed that at 8 ranks threads gave only 12–19 %. With more than one rank the cut-cell fits are spread over all ranks by routines that 0037 had not threaded (13.9 of the drop's 39.4 s, 5.1 of the wall's 33.2 s), and the note wrongly said that only exchanges were left. Their four loops (stencil search and task description, the helper's fits, the right-hand sides, the helper's solves) now run on threads. Every item's place in the MPI buffers is set before the loop, so the buffers are those of the one loop; MPI stays outside threaded loops.
+- **`slurm_test.sh`:** `--cpus-per-task` sets the threads per rank, each rank bound to its own cores. One thread per rank is launched exactly as before.
+- **The `-medium` inputs** set `ghost.bc_fill_beside_box = 1` and `ghost.fallback_avg_fix = 1`, like the small ones since 0041. The code's defaults stay 0.
+- **Effect on results:** none in the code. `drop-medium` changes through its inputs.
+- **Checked by Claude:** identical to 0036's code: drop at 2 ranks × 1, 2, 3 threads, wall at 2 ranks × 1, 2 threads, the other modes of these routines, both switches on, AMReX 26.04 with OpenMP at 2 × 2, and without OpenMP. The SLURM script with a stand-in job on one machine; not on a cluster, and the code not with GCC 8.3.
