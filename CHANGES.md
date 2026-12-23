@@ -644,3 +644,16 @@ Each entry gives:
   - **For the GPU:** Eigen's dynamic-size matrices cannot run in GPU kernels (the fits need fixed-size matrices or our own small solves, R3-14); Boost.Math runs only when a level is made and in the modal analysis, so it can stay on the CPU; your AMG settings are all on hypre's list of GPU options.
 - **Effect on results:** none (no solver code touched).
 - **Checked by Claude:** in the sources: hypre 2.32.0 (`par_relax.c`, `vector.c`, `par_amg.c` for the default smoothing order, the manual's GPU options), Algoim (`hocp.hpp` and what it includes), AMReX 24.11 and 26.04 (`AMReX_ParallelDescriptor.cpp`: `MPI_Init` unless built for `MPI_THREAD_MULTIPLE`), and the solver's inputs (`hypre.bamg_*`, `LS_Reinit.use_FMM`) and calls.
+
+## 0033: Round 3: what a larger max_grid_size does; a box-independent checkpoint compare (2026-12-23)
+
+- **Commit:** "Round 3: what a larger max_grid_size does; a box-independent checkpoint compare", on `main`
+- **Item:** Round 3, the OpenMP build, before step 4 (your question, 2026-12-23: the effect of a larger `max_grid_size`, and how it works across levels)
+- **Files:** new `docs/r3-max-grid-size.md`; new `Exec/Bubble-Drop/tests/chk_layout_diff.py` and its link in `Exec/Bubble-wall/tests`; `Exec/Bubble-Drop/tests/README.md` (section 3), `Exec/Bubble-wall/tests/README.md` (the list of scripts); `docs/r3-openmp.md` (status, step 4); `docs/README.md` (one row); `PROGRESS.md`; `CHANGES.md`.
+- **What and why:**
+  - **How AMReX applies it:** one value per level (the last one repeats) and per direction, a multiple of the level's blocking factor; it cuts each level's region into boxes without changing the region; when a level has fewer boxes than ranks AMReX cuts again, down to the blocking factor. So at 48–96 ranks a larger value hardly changes anything in our test cases, and it pays off with few ranks, which threads bring.
+  - **Measured:** the full-size grids of `drop-small` and `wall-small` at 32, 64 and 128 (cells stored per valid cell, ghost copies, balance at 8, 48 and 96 ranks), and local runs of both cases at several sizes (time, memory, GMRES iterations, results).
+  - **Found:** the drop's results depend on how boxes are cut, beyond round-off: velocities in the ghost-fluid band outside the drop near the domain walls, from the first step, reaching the liquid through the level set. The wall's results do not. Recorded as an item to fix before step 4.
+  - **`chk_layout_diff.py`:** `compare_runs.sh` and `chk_diff.py` need the same boxes in both runs; this script compares two checkpoints cell by cell, whatever the boxes, for fluid and non-fluid cells separately.
+- **Effect on results:** none (no solver code touched).
+- **Checked by Claude:** the runs at the inputs' own sizes give checkpoints and `Data.dat` identical to the earlier reference runs; `chk_layout_diff.py` reports a run against itself as identical (exit 0), runs on 1 and 2 ranks as round-off, and a missing run with exit 2; it runs through the wall folder's link. The note's numbers were read from the profiles, memory logs, solver logs and checkpoints by script.

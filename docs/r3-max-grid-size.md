@@ -1,0 +1,128 @@
+# Round 3: what a larger `max_grid_size` does to this solver
+
+Status: 2026-12-23, your question before the ranks × threads step (`docs/r3-openmp.md`, step 4): does a larger `amr.max_grid_size` work in our favour, and how does it work across AMR levels? Measured locally (AMReX 24.11, 2 cores) and from the grids of `drop-small` and `wall-small` at full size. Your Threadripper runs (section 8) are the check at 8 ranks.
+
+## 1. In short
+
+- **AMReX takes one value per level** (`amr.max_grid_size = 64 64 32`, the last value repeating), and also one per direction. Each value must be a multiple of that level's blocking factor. It changes only how a level's region is cut into boxes, not which cells the level covers.
+- **It is a ceiling, not a setting.** When a level has fewer boxes than ranks, AMReX cuts its boxes smaller again, down to the blocking factor. At 48 or 96 ranks this undoes a larger value almost completely in our test cases. The value pays off only with few ranks, which is what threads bring.
+- **With few ranks it saves memory and ghost-cell work.** Locally at 1 rank, AMReX's arrays peaked 20 % lower in the wall (32 → 64) and 22 % lower in the drop (32 → 64); the time spent filling ghost cells halved. At 1 rank the wall ran 15 % faster and the drop no faster (within this machine's noise); at 2 ranks neither, as fewer, larger boxes split less evenly.
+- **The wall case gives the same results with any box size,** up to round-off, as with another rank count.
+- **The drop case does not.** Velocities in the ghost-fluid band outside the drop, where that band reaches the domain walls, depend on how the boxes are cut: by up to 0.5 % of their size after one step. Through the level set this reaches the liquid: after 4 local steps, velocity differences of 3e-9 (16 → 32) and 6e-5 (32 → 64) of the largest velocity, against 2e-10 for another rank count. This is in today's code; it showed now because the boxes changed. It should be found and fixed before step 4 (section 5).
+
+## 2. How AMReX uses `max_grid_size`
+
+From AMReX's `AmrCore/AMReX_AmrMesh.cpp` and `.H` (24.11; 26.04 is the same):
+
+- **One value per level.** `amr.max_grid_size = 64 64 64 32 32` gives level 0 to 2 a size of 64 and levels 3 and 4 a size of 32; with fewer values than levels, the last one is repeated. `amr.max_grid_size_x`, `_y`, `_z` set one direction. The same holds for `amr.blocking_factor`.
+- **Each level's value must be a multiple of that level's blocking factor,** or AMReX stops at the start (checked: `amr.max_grid_size = 24` with blocking factor 16 ends with "max_grid_size not divisible by blocking_factor"). With your blocking factors: the drop (32) takes 32, 64, 128; the wall (16) takes 16, 32, 48, 64, 128.
+- **What a level covers is decided before the cutting:** tagged cells, `n_error_buf`, the blocking factor and `grid_eff` give the region; `max_grid_size` then cuts it into boxes no longer than the value. Checked: every level of every run below covers exactly the same cells whatever the value.
+- **Too few boxes for the ranks: AMReX cuts again** (`refine_grid_layout`, on by default). It halves the box size until the level has at least as many boxes as ranks, or the size reaches the blocking factor. This happens at every regrid, for every level.
+- **Defaults:** 32 in 3D on CPUs, 64 in a GPU build. GPU kernels want many cells per launch.
+- **The solver itself reads none of this.** The only reader of `max_grid_size` in `Src` (in `amrexMesh.cpp`) is commented out. What depends on the boxes: the order of the Poisson unknowns (hypre's matrix is numbered box by box), the order of sums over boxes, and the size of per-box scratch arrays. Plus the drop's case of section 5.
+
+## 3. What larger boxes change: memory and ghost cells
+
+Each field carries `Nghost = 5` ghost layers per box, so the cells stored per valid cell fall as boxes grow. The grids of `drop-small` (2 levels, blocking factor 32) and `wall-small` (6 levels, blocking factor 16) at full size, at initialisation, cut as AMReX would cut them for each rank count:
+
+| case | `max_grid_size` | boxes, 1 rank | cells stored per valid cell: 1 rank | 8 ranks | 48 ranks | 96 ranks |
+|---|---|---|---|---|---|---|
+| drop-small | 32 | 72 | 2.26 | 2.26 | 2.26 | 2.26 |
+| drop-small | 64 | 9 | 1.55 | 1.63 | 2.26 | 2.26 |
+| drop-small | 128 | 2 | 1.29 | 1.63 | 2.26 | 2.26 |
+| wall-small | 32 | 107 | 2.35 | 2.39 | 3.03 | 3.53 |
+| wall-small | 64 | 28 | 1.79 | 1.99 | 2.96 | 3.46 |
+| wall-small | 128 | 13 | 1.60 | 1.92 | 2.92 | 3.42 |
+
+- **At 48 and 96 ranks the value hardly matters:** AMReX cuts the boxes down again to give every rank a box. In `wall-small` at 96 ranks it cuts levels 0–4 into 16³ boxes and the finest level into 32×32×16 boxes, whatever the value: 3.5 cells stored per valid cell. This is the case for threads: 8 ranks × 12 threads keep large boxes; 96 ranks cannot.
+- **Ghost cells copied from neighbouring boxes** (halo exchanges within a level), at 1 rank: drop-small 2.0 M (32) → 0.53 M (64) → 0; wall-small 2.4 M → 1.0 M → 0.54 M. Between ranks at 8 ranks: drop-small 0.85 M → 0.67 M; wall-small 1.73 M → 1.28 M (64).
+- **Balance with MPI only gets worse.** At 8 ranks, the share of the finest level's cells on the busiest rank (cells: mean over max) in `wall-small`: 0.96 (32), 0.66 (64), 0.78 (128). With threads, a rank splits its large boxes into tiles, so this costs nothing there.
+- **The interface work is unbalanced already,** whatever the box size: in `wall-small` the cells within 3 cells of the interface sit in 28 of the 56 finest boxes, and at 8 ranks the busiest rank holds about twice the mean (0.51–0.53 for all three sizes). At 96 ranks: 0.18. `drop-small` is the exception: its drop surface passes through every box.
+- **The drop at 96 ranks:** `drop-small` has 64 finest boxes even at size 32 (its blocking factor of 32 stops AMReX from cutting further), so 32 of 96 ranks get no finest-level box.
+
+## 4. Local runs: time, memory, solver iterations
+
+The local drop (32³ base, 2 levels, blocking factor 16, so sizes 16, 32, 64) and `wall-small` with 5 levels, 4 steps each, regrid at step 4. Times in seconds, slowest rank; two runs at 1 rank to show the noise of this 2-core machine. "Fills" are AMReX's ghost-cell fills and the boundary fills; "array work" is `setVal`, `Copy` and averaging down. Memory from AMReX's memory profiler: the peak of AMReX's arrays (Fab) and of the process (VmHWM), 1 rank.
+
+| case | size | 1 rank (two runs) | fills | array work | interface fits | hypre | 2 ranks | 1 rank × 2 threads | Fab peak | VmHWM | GMRES iterations |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| drop | 16 | 41.1, 45.1 | 3.5, 4.1 | 0.66, 0.75 | 25.1, 27.2 | 5.1, 5.8 | 34.5 | 47.2 | 270 MB | 1576 MB | 74 |
+| drop | 32 | 34.3, 37.0 | 1.3, 1.4 | 0.36, 0.39 | 21.3, 22.9 | 5.3, 5.9 | 26.7 | 38.4 | 156 MB | 1334 MB | 74 |
+| drop | 64 | 34.9, 39.0 | 0.55, 0.62 | 0.30, 0.35 | 21.5, 23.7 | 6.1, 6.9 | 27.8 | 35.9 | 121 MB | 1185 MB | 75 |
+| wall | 32 | 67.0, 68.6 | 4.5, 4.9 | 1.54, 1.65 | 11.2, 12.0 | 36.7, 36.5 | 46.4 | 62.2 | 734 MB | 2090 MB | 73 |
+| wall | 64 | 59.0, 56.3 | 2.1, 2.1 | 1.09, 1.01 | 10.0, 9.8 | 33.4, 31.5 | 47.8 | 59.6 | 585 MB | 1965 MB | 73 |
+| wall | 64 64 64 32 32 | 63.8 | 3.9 | | | 34.8 | | | 681 MB | 2044 MB | 73 |
+
+- **Memory:** AMReX's arrays −20 % in the wall (32 → 64) and −22 % in the drop (32 → 64; −55 % from 16). The process peak falls less (−6 % wall, −11 % drop): most of a rank's memory lies outside AMReX's arrays.
+- **Ghost-cell fills and array work** halve at each doubling, as expected.
+- **hypre** needed the same number of iterations; in the wall it was 9–14 % faster with larger boxes.
+- **At 2 ranks** the larger size gained nothing: fewer, larger boxes split less evenly over 2 ranks.
+- **2 threads** changed little, within this machine's noise (the wall at 32 was 8 % faster, the drop at 16 slower): only AMReX's own loops run on threads so far (step 1). The solver's loops come in step 2.
+- **Per level:** 64 on the three coarse levels and 32 on the two finest gave about a third of the wall's gain: the two levels kept at 32 hold about half of this case's cells.
+
+## 5. Results: the wall is fine; the drop depends on the boxes
+
+`tests/chk_layout_diff.py` (new, section 8) compares two checkpoints cell by cell, whatever their boxes, and splits fluid cells (every level set negative) from non-fluid ones (inside a bubble, outside the drop). Largest difference on the finest level, relative to the field's largest value:
+
+| runs (4 steps unless noted) | velocity, fluid | velocity, non-fluid | pressure, fluid | drop level set, fluid |
+|---|---|---|---|---|
+| drop, size 16, 1 rank against 2 ranks (the round-off yardstick) | 1.6e-10 | 5.4e-11 | 9.4e-12 | 9.0e-14 |
+| drop, 16 against 32, 1 rank | 3.5e-9 | 1.3e-3 | 8.9e-11 | 4.5e-10 |
+| drop, 32 against 64, 1 rank | 6.3e-5 | 2.2e-3 | 2.4e-6 | 5.3e-6 |
+| drop, 16 against 32, after 1 step | 6.2e-10 | 2.9e-3 | 1.3e-11 | 0 |
+| drop-small (full size), 32 against 64, after 1 step | 5.0e-9 | 3.7e-9 | 1.1e-11 | 0 |
+| drop-small (full size), 32 against 128, after 1 step | 5.8e-9 | 2.0e-3 | 1.1e-11 | 0 |
+| wall, 32, 1 rank against 2 ranks (yardstick) | 7.5e-10 | 2.1e-10 | 6.7e-10 | (bubble) 2.5e-12 |
+| wall, 32 against 64, 1 rank | 4.0e-10 | 1.3e-10 | 2.2e-10 | (bubble) 1.1e-12 |
+| wall, 32 against 64 64 64 32 32 | 9.6e-11 | 1.4e-10 | 1.2e-10 | (bubble) 6.5e-13 |
+
+In the drop's first-step rows, velocities are still tiny (about 1e-10), so a relative difference of 1e-9 there is round-off in absolute terms (1e-18).
+
+**The wall:** box size changes results as much as the rank count does, at round-off, from the order of sums and hypre's path. The same holds for `wall-small` at full size after one step (32 against 64).
+
+**The drop:** the differences start in the non-fluid region, right from the first step:
+- **Where:** in the ghost-fluid band outside the drop, 1 to 6 cells beyond the interface, where that band reaches the domain walls (the largest within 0–4 cells of a wall). The drop's surface (radius 7 in a box of half-width 8) comes within 4 cells of the walls in the local case and within 8 in `drop-small`. Farther from the walls the band agrees to round-off.
+- **How large:** up to 0.3–0.5 % of the velocities in that band after one step, and 0.2 % after 4 steps.
+- **Not caused by AMR:** the same happens on a single level (section 7).
+- **Not every change of boxes shows it:** `drop-small` at 32 and 64 agree after one step, at 32 and 128 they do not; locally 16 against 32 and 32 against 64 both differ.
+- **How it reaches the liquid:** the level set is moved with these velocities on the non-fluid side of its tube, and reinitialisation carries the difference to the interface: after 4 steps the drop's level set in the liquid differs by up to 8e-5 in length (the cell is 0.25; 32 against 64), and the velocities and pressure follow.
+
+**What this means:** values the solver computes depend on how the boxes are cut, beyond round-off. Today's runs are not affected, because the boxes never change between the runs we compare. They will change with a new box size, with a different mix of ranks and threads, and whenever AMReX cuts boxes for many ranks. The cause is not found yet. Within one run, every box holds the same values in the ghost cells outside the domain (checked in the checkpoints), so no box works from stale ghost values at that point; the band's own computation near the walls is the next place to look: the cut-cell and outer-layer fills (`FillInVelocityComponents`, `FillInGhostCLS`) and how they read cells beyond a box's edge and beyond the domain. A fix makes the drop's results independent of the boxes, and so changes them: a commit to discuss beforehand.
+
+## 6. What follows for the OpenMP plan
+
+1. **Before step 4: the drop's dependence on the boxes** (section 5), found and fixed, so that the larger boxes of step 4 change results only at round-off. A new item; its fix changes the drop's results in the non-fluid band near the walls and, slightly, the liquid.
+2. **The heavy loops tiled first (step 2).** An untiled loop gives each thread whole boxes. With large boxes and few per rank (16 boxes on 8 ranks is 2 per rank), threads would wait. Tiled, a rank splits its boxes among its threads.
+3. **Step 4 then measures** 32 and 64, uniform and per level, with ranks × threads. From sections 3–4: expect about −20 % of AMReX's arrays and half the ghost-cell work per doubling, the balance kept by tiles, and AMReX re-cutting the boxes if ranks outnumber them.
+4. **For the GPU build, 64 or 128,** AMReX's GPU default and what kernels need.
+
+## 7. Per level: what to choose
+
+- **The syntax** is in section 2. A value per level is useful when levels differ: coarse levels cover large, simple regions and carry little work per cell, so large boxes cost nothing there; the finest level carries the interface work.
+- **With MPI only,** smaller boxes on the finest level help balance; larger boxes on coarse levels save memory and copies. With threads and tiles, one large value everywhere is simplest.
+- **Where the cells are decides the gain:** in `wall-small` at full size the two finest levels hold 78 % of the cells (2.4 M of 3.0 M), so a value per level that keeps them at 32 keeps most of the cost (section 4, last row: about half the cells kept at 32, a third of the gain).
+- **The blocking factor sets the floor:** AMReX never cuts below it, so the drop's 32 means at most 72 boxes in `drop-small`, whatever the rank count.
+
+## 8. On the Threadripper (optional, any time; no rebuild)
+
+Two runs with the `run.exe` you have, against your 0027 runs at 8 ranks:
+
+```bash
+cd Exec/Bubble-Drop
+tests/run_test.sh tests/inputs.drop-small 8 drop-small-np8-m64 amr.max_grid_size=64
+tests/chk_layout_diff.py runs/drop-small-np8-p0027 runs/drop-small-np8-m64 > runs/drop-small-np8-m64/layout-diff.txt
+cd ../Bubble-wall
+tests/run_test.sh tests/inputs.wall-small 8 wall-small-np8-m64 amr.max_grid_size=64
+tests/chk_layout_diff.py runs/wall-small-np8-p0027 runs/wall-small-np8-m64 > runs/wall-small-np8-m64/layout-diff.txt
+```
+
+- **Send:** from each new run folder, `profile.txt`, `memlog` and `layout-diff.txt`.
+- **Expect:** AMReX's arrays lower in both; time at 8 ranks about the same (the balance of section 3); the wall's differences at round-off; the drop's non-fluid velocities near the walls different, and whether the liquid moves after 8 steps is what the drop run shows.
+- **`compare_runs.sh` cannot compare these runs** (it needs the same boxes); `chk_layout_diff.py` can.
+
+## 9. How these numbers were obtained
+
+- **Builds:** current `main`, against AMReX 24.11 with the memory profiler (no OpenMP) for the 1- and 2-rank runs, and with OpenMP for the threaded ones. The runs at the inputs' own sizes (16 for the local drop, 32 for the wall) give checkpoints and `Data.dat` identical to the earlier reference runs (`compare_runs.sh`).
+- **Grids at full size:** `drop-small` and `wall-small` started with `MaxIter = 0` (they take one step), at sizes 32, 64 and 128, 1 rank. Section 3 reads the boxes from their checkpoints and cuts them for 8, 48 and 96 ranks as AMReX does (`ChopGrids`, `maxSize`), then maps boxes to ranks with AMReX's space-filling curve weighted by cells (as `lb.memory_order = 0`). Interface cells: within 3 finest cells of a level set's zero.
+- **Reproducing the drop's dependence quickly:** `tests/inputs.drop-small` with `amr.max_level=0 MaxIter=1 ChkInt=1`, at `amr.max_grid_size=32` and `64` (about 12 s each); `chk_layout_diff.py` shows the non-fluid velocities differing by 0.5 %.
+- **Caveats:** this machine has 2 cores and its timings vary by about 10 % between runs; the local cases are smaller than yours; 4 steps.

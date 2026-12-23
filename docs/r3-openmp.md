@@ -1,6 +1,6 @@
 # Round 3, part 1: the OpenMP build
 
-Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done here (0031, section 7) and waits for your run; the rule of section 4 is decided. What the other libraries need: section 8 (0032).
+Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done here (0031, section 7) and waits for your run; the rule of section 4 is decided. What the other libraries need: section 8 (0032). What a larger `max_grid_size` does, per level, and a dependence of the drop's results on the boxes found with it: `docs/r3-max-grid-size.md` (0033).
 
 ## 1. What OpenMP will change, and what it will not
 
@@ -53,7 +53,7 @@ The level-set code (R1-9) is already in the threaded form, apart from the tiling
    - our Poisson code: assembly and the coarse/fine fill;
    - fills, boundary conditions, masks, and whatever the profiles show next.
 3. **The rest of the per-step work,** until the share left on one thread is small.
-4. **The mix of ranks and threads, and larger boxes:** for example 48 × 1, 8 × 6, 4 × 12 and 2 × 24 per node, with `max_grid_size` 32 and 64. Memory and halo traffic are measured here.
+4. **The mix of ranks and threads, and larger boxes:** for example 48 × 1, 8 × 6, 4 × 12 and 2 × 24 per node, with `max_grid_size` 32 and 64. Memory and halo traffic are measured here. Before it: the drop's results must stop depending on how boxes are cut, and the heavy loops must be tiled (`docs/r3-max-grid-size.md`, sections 5 and 6).
 5. **hypre with OpenMP,** against hypre on one thread per rank, measured together with step 4 (section 8). Until then the solver links the hypre you have, without OpenMP.
 
 The GPU build follows. The kernels of steps 2–3 are the GPU kernels; the fits go through the pattern dictionary and batched solves (rule P2), and hypre gets its CUDA build (R3-15).
