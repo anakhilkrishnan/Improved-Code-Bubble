@@ -725,3 +725,18 @@ Each entry gives:
   - **What stays on one thread:** the pinned-row count is an integer sum; the per-box set-up and hypre's own assembly and solve are not threaded.
 - **Effect on results:** none (any thread count, and without OpenMP).
 - **Checked by Claude:** identical to 0036's runs: drop at 1, 2 and 4 threads, wall at 2 and 4 threads, drop at 2 ranks × 2 threads (AMReX 24.11 with OpenMP); drop at 2 threads (AMReX 26.04 with OpenMP); drop without OpenMP; `poisson.index_cache = 0` at 2 threads against 1. Time here: the drop's assembly 0.74 → 0.63 s at 2 threads, the wall's 3.06 → 2.81 s.
+
+## 0040: OpenMP step 2: velocity steps, intercepts and modal rows on threads; where step 2 stands (2026-12-23)
+
+- **Commit:** "OpenMP step 2: velocity steps, intercepts and modal rows on threads, results unchanged", on `main`
+- **Item:** Round 3, the OpenMP build, step 2 (`docs/r3-openmp.md`, sections 9.4 and 9.5)
+- **Files:** `Src/Utility/ThreadFor.H` (`threadBoxFor`), `Src/incFSI/incFSI_PredictVel.cpp`, `Src/incFSI/incFSI_CorrectVel.cpp`, `Src/incFSI/incFSI_interface.cpp` (`GhostCellIdentification`, `SpHModalAnalysis`); `docs/r3-openmp.md` (sections 9.4, 9.5, status); `PROGRESS.md`; `CHANGES.md`.
+- **What and why:** the next loops of the profiles, each 0.1–1.6 % of a run:
+  - **the velocity steps** (predictor, corrector, cell/face averages, the pressure equation's right-hand side), by slabs of planes per thread (`threadBoxFor`);
+  - **the intercepts,** plane by plane with lists appended in order;
+  - **the modal-analysis rows;**
+  - **variables made per cell:** two loops used variables shared by all cells (written, then read, in each cell); they are now each cell's own.
+  Freeing the previous step's intercept records, the larger part of the intercept region, stays on one thread: done on threads it was 3 times slower (allocator locks).
+- **Notes:** section 9.5 says where step 2 stands, what the Threadripper run should be, and what to send back. In p0033 at 1 rank our threaded loops cover about 62 % of `drop-small` and 40 % of `wall-small`; hypre (24 % and 48 %) is the limit until step 5.
+- **Effect on results:** none (any thread count, and without OpenMP).
+- **Checked by Claude:** identical to 0036's runs: drop at 1, 2 and 4 threads, at 2 ranks × 2 threads, wall at 2 threads (AMReX 24.11 with OpenMP); drop and wall at 2 threads (AMReX 26.04 with OpenMP); drop without OpenMP. 2 threads against 1: drop at `max_grid_size` 32, `drop-small` on one level at 64 (the threaded intercept path).

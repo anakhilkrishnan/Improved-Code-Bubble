@@ -268,12 +268,7 @@ void incFSI::GhostCellIdentification(int lev)
     const amrex::Real *dx = geom[lev].CellSize();
     const amrex::Real *prob_lo = geom[lev].ProbLo();
 
-    amrex::Real dPsi_L[AMREX_SPACEDIM], dPsi_R[AMREX_SPACEDIM];
-    amrex::Real frac, Curv_L, Curv_R;
-    amrex::Real cu_;
-    amrex::Real distance;
     const amrex::Real dist_TOL = dx[0];
-    bool Is_Intersect, Retain;
 
     for (auto &&solid : interfaces[lev])
     {
@@ -315,9 +310,17 @@ void incFSI::GhostCellIdentification(int lev)
             /// take intersection with domain box as we do not want to compute for cells outside domain
             amrex::Box isect = gbx & geom[lev].Domain();
 
-            amrex::ParallelFor(isect,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+            //! the intercepts of cell (i, j, k), appended to out; n_icpt and n_l count the cut cells. Round 3: the
+            //! scratch values of a cell (frac, normals, curvatures, flags) are its own variables; they were variables
+            //! of the function, shared by all cells and written before being read in each cell: the same values
+            auto cell_icpt = [&](std::vector<InterceptData> &out, int &n_icpt, int &n_l, int i, int j, int k)
             {
+                amrex::Real dPsi_L[AMREX_SPACEDIM], dPsi_R[AMREX_SPACEDIM];
+                amrex::Real frac, Curv_L, Curv_R;
+                amrex::Real cu_;
+                amrex::Real distance;
+                bool Is_Intersect, Retain;
+                amrex::ignore_unused(cu_, distance, Retain);
                 if (psi(i, j, k) >= 0.0)
                 {
                     pmask(i, j, k) = 0;
@@ -753,15 +756,62 @@ void incFSI::GhostCellIdentification(int lev)
                         if (do_curvature_regularization)
                             RegularizeCurvature(idata, dx);
 
-                        N_Intercept++;
-                        l++;
+                        n_icpt++;
+                        n_l++;
 
                         /// add idata to icpt_data vect
-                        icpt_data.push_back(std::move(idata));
+                        out.push_back(std::move(idata));
                     }
                 }
                 pmask_temp(i, j, k) = pmask(i, j, k);
-            });
+            };
+
+            //! Round 3 (docs/r3-openmp.md, section 9.4): with threads, plane by plane (k), each plane's intercepts in a
+            //! list of the thread's own, appended to the box's list in plane order: the list of the one loop. A cell
+            //! reads psi and writes only its own masks and intercepts; the counts are integer sums.
+            //! (boxes of fewer than 32768 cells stay on one thread: most cells only test psi, and a plane of a small box
+            //! is less work than handing it to a thread)
+            const int gci_threads = amrex::OpenMP::get_max_threads();
+            if (gci_threads > 1 && isect.ok() && isect.length(2) > 1 && isect.numPts() >= 32768)
+            {
+                int n_icpt = 0, n_l = 0;
+#ifdef AMREX_USE_OMP
+#pragma omp parallel num_threads(gci_threads) reduction(+ : n_icpt, n_l)
+#endif
+                {
+                    std::vector<InterceptData> part;
+#ifdef AMREX_USE_OMP
+#pragma omp for ordered schedule(dynamic, 1)
+#endif
+                    for (int k = isect.smallEnd(2); k <= isect.bigEnd(2); k++)
+                    {
+                        part.clear();
+                        for (int j = isect.smallEnd(1); j <= isect.bigEnd(1); j++)
+                        {
+                            for (int i = isect.smallEnd(0); i <= isect.bigEnd(0); i++)
+                            {
+                                cell_icpt(part, n_icpt, n_l, i, j, k);
+                            }
+                        }
+#ifdef AMREX_USE_OMP
+#pragma omp ordered
+#endif
+                        {
+                            for (auto &d : part) icpt_data.push_back(std::move(d));
+                        }
+                    }
+                }
+                N_Intercept += n_icpt;
+                l += n_l;
+            }
+            else
+            {
+                amrex::ParallelFor(isect,
+                [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+                {
+                    cell_icpt(icpt_data, N_Intercept, l, i, j, k);
+                });
+            }
 
             icpt_data.shrink_to_fit();
         }
@@ -5562,15 +5612,20 @@ void incFSI::SpHModalAnalysis()
             const std::vector<cutPoint> &points = local_cut_points[nsolid];
             const int np = static_cast<int>(points.size());
             Eigen::MatrixXd W(np, ncols + 1);
-            double local_sum = 0.0;
+            //! Round 3 (docs/r3-openmp.md, section 9.4): each point fills its own row (sphRows.fill only reads its
+            //! tables), on threads; the radii are then added up on one thread, in point order, as before
+#ifdef AMREX_USE_OMP
+#pragma omp parallel for schedule(static) if (np >= 256 && amrex::OpenMP::get_max_threads() > 1)
+#endif
             for (int i = 0; i < np; i++)
             {
                 amrex::Real r, th, ph;
                 angles(points[i], solid, r, th, ph);
                 sphRows.fill(th, ph, W.data() + i, np);
                 W(i, ncols) = r;
-                local_sum += r;
             }
+            double local_sum = 0.0;
+            for (int i = 0; i < np; i++) local_sum += W(i, ncols);
             //! the mean radius, added up in rank order: the same value on every rank
             std::vector<double> sums(nprocs);
             MPI_Allgather(&local_sum, 1, MPI_DOUBLE, sums.data(), 1, MPI_DOUBLE, globalComm);

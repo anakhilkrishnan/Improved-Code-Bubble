@@ -25,6 +25,13 @@
 	maximum does not depend on the order in which it is taken. GPU builds
 	keep their own reduction (amrex::ReduceOps) in the caller.
 
+	threadBoxFor(bx, f) calls f(i, j, k) for the cells of bx, as
+	amrex::ParallelFor(bx, f) does; with threads, bx is cut into one slab of
+	planes (k) per thread. For box loops whose box is not the MFIter's own
+	(face boxes chosen by the solver, say), where AMReX's tiling does not
+	apply. The same guarantee is asked of f: cell (i, j, k) writes only its
+	own outputs and reads nothing another cell writes.
+
 ************************************************************************/
 
 #include <AMReX_Gpu.H>
@@ -35,8 +42,10 @@
 namespace mycode
 {
 
-//! fewest items per thread for which a threaded region is worth its start-up (a few microseconds)
+//! fewest items per thread for which a threaded region is worth its start-up (a few microseconds): list items (a tube
+//! cell's stencil arithmetic) and box cells (a few operations each)
 constexpr int kThreadForMinPerThread = 64;
+constexpr long kThreadBoxMinPerThread = 1024;
 
 //! true if a list of n items is shared among threads (CPU build with OpenMP, more than one thread, no active region)
 inline bool threadForActive(int n)
@@ -67,6 +76,34 @@ void threadFor(int n, F const &f)
 	}
 #endif
 	amrex::ParallelFor(n, f);
+}
+
+template <typename F>
+void threadBoxFor(const amrex::Box &bx, F const &f)
+{
+#if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
+	const long npts = bx.ok() ? static_cast<long>(bx.numPts()) : 0;
+	if (bx.length(2) > 1 && npts >= 2 * kThreadBoxMinPerThread && amrex::OpenMP::get_max_threads() > 1
+	    && !amrex::OpenMP::in_parallel())
+	{
+		const int klo = bx.smallEnd(2), nk = bx.length(2);
+#pragma omp parallel
+		{
+			const int t = amrex::OpenMP::get_thread_num(), nt = amrex::OpenMP::get_num_threads();
+			const int kb = klo + static_cast<int>(static_cast<long>(nk) * t / nt);
+			const int ke = klo + static_cast<int>(static_cast<long>(nk) * (t + 1) / nt) - 1;
+			if (kb <= ke)
+			{
+				amrex::Box sub(bx);
+				sub.setSmall(2, kb);
+				sub.setBig(2, ke);
+				amrex::ParallelFor(sub, f);
+			}
+		}
+		return;
+	}
+#endif
+	amrex::ParallelFor(bx, f);
 }
 
 #if !defined(AMREX_USE_GPU)

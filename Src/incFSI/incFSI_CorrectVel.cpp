@@ -1,6 +1,7 @@
 #include <incFSI.H>
 #include <MLPoisson.H>
 #include <AMReX_MultiFabUtil.H>
+#include <ThreadFor.H>
 
 namespace mycode
 {
@@ -22,7 +23,8 @@ void incFSI::AMGPressurePoisson()
             amrex::Array4<amrex::Real const> const &zvel = w[lev].const_array(mfi);
             amrex::Array4<int const> const &mask = PMask[lev].const_array(mfi);
 
-            amrex::ParallelFor(bx,
+            //! Round 3: on threads (ThreadFor.H); each cell writes only its own right-hand side
+            threadBoxFor(bx,
             [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
             {
                 if (mask(i,j,k) == 1)
@@ -144,6 +146,9 @@ void incFSI::AMGPressurePoisson()
     }
 }
 
+//! Round 3 (docs/r3-openmp.md, section 9.4): the box loops run on threads through threadBoxFor (ThreadFor.H); the
+//! pressure gradient of a face is now a variable of the cell's own (it was one variable shared by all cells of a loop,
+//! written and read within each cell: the same values, now safe on threads)
 void incFSI::ComputeFinalVelocityField(int lev)
 {
     BL_PROFILE("ComputeFinalVelocityField()");
@@ -151,7 +156,6 @@ void incFSI::ComputeFinalVelocityField(int lev)
     const amrex::Real *dx = geom[lev].CellSize();
 
     /// correct x-component
-    amrex::Real gradPx;
     for (amrex::MFIter mfi(u[lev]); mfi.isValid(); ++mfi)
     {
         const amrex::Box& bx = mfi.validbox();
@@ -161,12 +165,12 @@ void incFSI::ComputeFinalVelocityField(int lev)
 
         amrex::Box box = get_valid_face_box(lev, bx, 0);
 
-        amrex::ParallelFor(box,
+        threadBoxFor(box,
         [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
         {
             if (umask(i,j,k) == 1)
             {
-                gradPx = (p(i, j, k) - p(i - 1, j, k)) / dx[0];
+                const amrex::Real gradPx = (p(i, j, k) - p(i - 1, j, k)) / dx[0];
                 if (Projection)
                 {
                     xvel(i, j, k) -= gradPx;
@@ -180,7 +184,6 @@ void incFSI::ComputeFinalVelocityField(int lev)
     }
 
     /// compute y-component
-    amrex::Real gradPy;
     for (amrex::MFIter mfi(v[lev]); mfi.isValid(); ++mfi)
     {
         const amrex::Box& bx = mfi.validbox();
@@ -190,12 +193,12 @@ void incFSI::ComputeFinalVelocityField(int lev)
 
         amrex::Box box = get_valid_face_box(lev, bx, 1);
 
-        amrex::ParallelFor(box,
+        threadBoxFor(box,
         [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
         {
             if (vmask(i,j,k) == 1)
             {
-                gradPy = (p(i, j, k) - p(i, j - 1, k)) / dx[1];
+                const amrex::Real gradPy = (p(i, j, k) - p(i, j - 1, k)) / dx[1];
                 if (Projection)
                 {
                     yvel(i, j, k) -= gradPy;
@@ -209,7 +212,6 @@ void incFSI::ComputeFinalVelocityField(int lev)
     }
 
     /// compute z-component
-    amrex::Real gradPz;
     for (amrex::MFIter mfi(w[lev]); mfi.isValid(); ++mfi)
     {
         const amrex::Box& bx = mfi.validbox();
@@ -219,12 +221,12 @@ void incFSI::ComputeFinalVelocityField(int lev)
 
         amrex::Box box = get_valid_face_box(lev, bx, 2);
 
-        amrex::ParallelFor(box,
+        threadBoxFor(box,
         [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
         {
             if (wmask(i,j,k) == 1)
             {
-                gradPz = (p(i, j, k) - p(i, j, k - 1)) / dx[2];
+                const amrex::Real gradPz = (p(i, j, k) - p(i, j, k - 1)) / dx[2];
                 if (Projection)
                 {
                     zvel(i, j, k) -= gradPz;
@@ -249,7 +251,7 @@ void incFSI::ComputeFinalVelocityField(int lev)
             amrex::Array4<amrex::Real const> const &pstar = Pstar[lev].const_array(mfi);
             amrex::Array4<int const> const &mask = PMask[lev].const_array(mfi);
 
-            amrex::ParallelFor(bx,
+            threadBoxFor(bx,
             [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
             {
                 if (mask(i, j, k) == 1)

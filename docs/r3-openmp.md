@@ -1,6 +1,6 @@
 # Round 3, part 1: the OpenMP build
 
-Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done (0031, section 7), and confirmed on your Threadripper (p0033); the rule of section 4 is decided. What the other libraries need: section 8 (0032). What a larger `max_grid_size` does, per level, and a dependence of the drop's results on the boxes found with it: `docs/r3-max-grid-size.md` (0033; its cause found and fixed behind a switch in 0036). Step 2, the solver's own loops on threads: section 9 (from 0037).
+Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done (0031, section 7), and confirmed on your Threadripper (p0033); the rule of section 4 is decided. What the other libraries need: section 8 (0032). What a larger `max_grid_size` does, per level, and a dependence of the drop's results on the boxes found with it: `docs/r3-max-grid-size.md` (0033; its cause found and fixed behind a switch in 0036). Step 2, the solver's own loops on threads: section 9 (0037–0040); where it stands and what to run on the Threadripper: section 9.5.
 
 ## 1. What OpenMP will change, and what it will not
 
@@ -208,3 +208,43 @@ In your profiles at 1 rank: `Interface::TubeComputeLevelSetRHS()` is 7.7 % of `d
 **Checks:** as in 9.1: identical to 0036's runs at 1, 2 and 4 threads (drop and wall), at 2 ranks × 2 threads, AMReX 26.04 at 2 threads, without OpenMP, and with the cell-numbering cache off (`poisson.index_cache = 0`, the path that computes every stencil anew) at 2 threads against 1.
 
 **Time here:** the drop's assembly 0.74 → 0.63 s at 2 threads, the wall's 3.06 → 2.81 s. These two cores scale poorly for this kind of work (memory and hash lookups more than arithmetic), and their timings vary by 10–30 % from run to run; the Threadripper will show what the plane-by-plane split gives at 4 to 16 threads.
+
+### 9.4 Velocity steps, intercepts, modal rows (0040)
+
+The next loops in the profiles, each 0.1–1.6 % of a run:
+
+- **The velocity steps** (`incFSI_PredictVel.cpp`, `incFSI_CorrectVel.cpp`): the predictor (`ComputeIntermediateVelocity`, 0.4 % of `drop-small` and 1.3 % of `wall-small`), the averages between the face and cell velocities (`ComputeCollocatedVelocityField`, `ComputeStaggeredVelocityField`), the corrector (`ComputeFinalVelocityField`) and the right-hand side of the pressure equation (`AMGPressurePoisson`). Their boxes are the valid box or the solver's face boxes (`get_valid_face_box`), which AMReX's tiling does not know, so `threadBoxFor` (new in `ThreadFor.H`) cuts each such box into one slab of planes per thread (boxes of fewer than 2048 cells stay on one thread). Each cell writes only its own value of one field and reads other fields. In the corrector, the pressure gradient was one variable shared by all cells of a loop (written, then read, in each cell); it is now each cell's own: the same values, and safe on threads.
+- **The intercepts** (`GhostCellIdentification`, `GCI_intercepts`: 1.4 % of `drop-small`, 0.9 % of `wall-small`): each cell finds where the interface crosses its six faces and appends a record to its box's list. With threads, plane by plane, as in the assembly: each plane's records in a list of the thread's own, appended to the box's list in plane order, so the list is the one of the one loop. The cell's scratch values (the crossing fraction, normals, curvatures, flags) were variables of the whole function, written before being read in each cell; they are now the cell's own. Boxes of fewer than 32768 cells stay on one thread (most cells only test the sign of psi, and a plane of a small box is less work than handing it to a thread).
+  - **Most of this region's time is not the cells:** it is freeing the previous step's records, which hold the fit caches of 0037 (stencils, weights, factors). Here that took 0.24 s of the region's 0.36 s (the drop at `max_grid_size` 32, 4 steps). Freeing them on threads was tried and was 3 times slower: the records were allocated by different threads, and freeing memory of another thread's allocator area takes its lock. So they are freed on one thread, as before.
+- **The modal analysis** (`SpH_rows`: 1.6 % of `drop-small`): each interface point fills its row of the least-squares matrix (spherical harmonics up to degree 9), on threads; the radii are then added up on one thread, in point order, as before.
+
+Checks as in 9.1 (1, 2, 3 and 4 threads; 2 ranks × 2 threads; the wall; AMReX 26.04, the wall included; without OpenMP), plus the drop at `max_grid_size` 32 and `drop-small` on one level at `max_grid_size` 64, where the intercepts take the threaded path: all identical.
+
+### 9.5 Where step 2 stands, and what to run on the Threadripper
+
+**On threads now**, by the shares of your p0033 profiles at 1 rank:
+
+| | `drop-small` | `wall-small` |
+|---|---|---|
+| this solver's loops, threaded in 0037–0040 | about 62 % | about 40 % |
+| AMReX's own work (ghost-cell exchanges and fills, copies, `setVal`), threaded inside AMReX since step 1 | about 9 % | about 6 % |
+| hypre (solve, set-up, its assembly): one thread per rank until step 5 | about 24 % | about 48 % |
+| the rest on one thread (each below 0.5 %: boundary fills of our own, masks, the tube identification, the bubble volumes and details, files) | about 5 % | about 6 % |
+
+**What that allows** (Amdahl's law, per rank, if the threaded parts scaled perfectly): the drop about 2.1 times faster at 4 threads, 2.6 at 8, 3.0 at 16; the wall about 1.5 at 4 and 1.7 at 8. hypre is the limit, and in the wall decisively: step 5 (hypre with OpenMP) is where the wall's gain lies. Its threads change results with the thread count (section 8), so that is your decision when we get there.
+
+**Memory with threads.** Each thread allocates through its own area of the C library's allocator (glibc gives each thread an "arena"). Memory freed in one area is reused only by that area, so a process's peak (VmHWM) can grow with the thread count even when AMReX's arrays do not. If the memory logs show that, `MALLOC_ARENA_MAX=2` (or 4) in the environment of the run caps the number of areas, at some cost in allocation speed. Not tried here.
+
+**What to run** (after `git pull`; the build picks up the new files by itself):
+
+```bash
+cd /data/Akhil/Improved-Code-Bubble/Exec
+bash test_this_patch_on_threadripper.sh --np "1 8" --threads "1 2 4"
+```
+
+- **Expect:** every compare IDENTICAL: the 1-thread runs against your p0033 runs, and the 2- and 4-thread runs against this patch's 1-thread runs.
+- **For more threads per rank,** a second call with only one rank: `bash test_this_patch_on_threadripper.sh --np 1 --threads "8 16"` (keep ranks × threads within the cores the machine has free).
+- **Send back:** the folder `Exec/results-p<N>/` the script fills (commit and push it, as before). From the profiles I will read how each threaded region scales and what is left on one thread.
+- **The script runs threaded runs with `mpirun --bind-to none`** (section 6): enough for these checks and a first look at the times. Binding each rank to its own cores, for the timings of step 4, comes with step 4.
+
+**Next, as you decide:** step 4 (ranks × threads per node, and `max_grid_size` 64) needs your Threadripper numbers first; the decisions open from this work are `ghost.bc_fill_beside_box = 1` (0036) and `ghost.fallback_avg_fix = 1` (0037) as defaults, and later hypre's threads (step 5).

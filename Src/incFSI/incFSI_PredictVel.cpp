@@ -1,8 +1,11 @@
 #include <incFSI.H>
+#include <ThreadFor.H>
 
 namespace mycode
 {
 
+//! Round 3 (docs/r3-openmp.md, section 9.4): the box loops of this file run on threads through threadBoxFor
+//! (ThreadFor.H): each cell writes only its own value and reads only other fields, so any thread count gives the same bits.
 void incFSI::ComputeIntermediateVelocity(int lev)
 {
     BL_PROFILE("ComputeIntermediateVelocity()");
@@ -22,7 +25,7 @@ void incFSI::ComputeIntermediateVelocity(int lev)
 
         amrex::Box box = get_valid_face_box(lev, bx, 0);
 
-        amrex::ParallelFor(box,
+        threadBoxFor(box,
         [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
         {
             if(umask(i,j,k) == 1)
@@ -83,7 +86,7 @@ void incFSI::ComputeIntermediateVelocity(int lev)
 
         amrex::Box box = get_valid_face_box(lev, bx, 1);
 
-        amrex::ParallelFor(box,
+        threadBoxFor(box,
         [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
         {
             if(vmask(i,j,k) == 1)
@@ -144,7 +147,7 @@ void incFSI::ComputeIntermediateVelocity(int lev)
 
         amrex::Box box = get_valid_face_box(lev, bx, 2);
 
-        amrex::ParallelFor(box,
+        threadBoxFor(box,
         [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (wmask(i,j,k) == 1)
@@ -212,7 +215,7 @@ void incFSI::ComputeCollocatedVelocityField(int lev)
         amrex::Array4<int const> const &vmask = VMask[lev].const_array(mfi);
         amrex::Array4<int const> const &wmask = WMask[lev].const_array(mfi);
 
-        amrex::ParallelFor(bx,
+        threadBoxFor(bx,
         [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (mask(i,j,k) == 1)
@@ -318,7 +321,7 @@ void incFSI::ComputeStaggeredVelocityField(int lev)
             gbx.growHi(dir, 1);
         }
 
-        amrex::ParallelFor(gbx,
+        threadBoxFor(gbx,
         [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (umask(i,j,k) != 1)
