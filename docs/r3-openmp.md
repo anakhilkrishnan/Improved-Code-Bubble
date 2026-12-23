@@ -277,19 +277,48 @@ Time in seconds: the whole run, and what is left of it without hypre (its solve,
 - **Without hypre, 8 threads do as well as 8 ranks:** 29.5 against 28.8 s in the drop, 16.4 against 15.4 s in the wall.
 - **The heaviest loops scale well:** from 1 to 16 threads the cut-cell velocity fits run 12.7 times faster, the pressure fits 9–11 times, the level set 9–10 times, the new patterns 9–11 times. The outer-layer sums (4–5 times) and the Poisson assembly (2.5–4 times, almost no gain past 8 threads) scale less.
 - **hypre is the limit:** on one thread it takes 38 s of the drop's 61 s and 55 of the wall's 69 s at 1 × 16. With 8 ranks it takes 10.6 and 17.8 s. This is why 8 ranks beat 8 threads in total.
-- **At 8 ranks threads gave only 12–19 %** (8 × 1 to 8 × 4), because of the routines of section 9.6. That is fixed in 0042 and to be measured.
+- **At 8 ranks threads gave only 12–19 %** (8 × 1 to 8 × 4), because of the routines of section 9.6. Fixed in 0042; measured below.
 - **Memory:** threads add little: 6 % (drop) and 4 % (wall) from 1 to 16 threads, 5–6 % from 8 × 1 to 8 × 4. The allocator areas of section 9.5 are not a problem here.
+
+**With 0042 (p0042, the same day, 8 ranks).** All compares identical: 1 thread against p0041, 2 and 4 threads against 1. Files: `Exec/results-p0042/`.
+
+| ranks × threads | drop, p0041 | drop, p0042 | without hypre, p0042 | wall, p0041 | wall, p0042 | without hypre, p0042 |
+|---|---|---|---|---|---|---|
+| 8 × 1 | 39.4 | 38.3 | 27.7 | 33.2 | 32.8 | 15.0 |
+| 8 × 2 | 35.7 | 28.9 | 18.3 | 31.0 | 27.7 | 10.4 |
+| 8 × 4 | 33.0 | **22.5** | 13.2 | 29.6 | **26.1** | 8.5 |
+
+- **The missed routines now scale:** from 1 to 4 threads 12.9 → 5.1 s in the drop and 4.7 → 1.9 s in the wall (p0041 at 4 threads: 13.8 and 5.1 s). What is left of them is mostly the exchange between ranks (`remoteEvalCutFits()` outside its compute part, 1.6 s in the drop).
+- **4 threads now make 8 ranks 1.7 times faster in the drop** (1.2 before) **and 1.26 times in the wall** (1.12 before).
+- **hypre is what is left:** 9–10 of the drop's 22.5 s and 17.6 of the wall's 26.1 s at 8 × 4. Without it the wall runs 1.8 times faster on 4 threads.
+- **Memory:** the largest process peak at 8 × 4 is 817 MB (drop) and 783 MB (wall), against 733 and 749 MB at 8 × 1.
 
 ## 11. What to run next: a short Threadripper check, then the cluster
 
-### 11.1 Threadripper, 8 ranks only (about 5 minutes)
+### 11.1 Threadripper, 8 ranks only (done 2026-12-23: section 10)
 
 ```bash
 cd /data/Akhil/Improved-Code-Bubble && git pull
 cd Exec && bash test_this_patch_on_threadripper.sh --np 8 --threads "1 2 4"
 ```
 
-Labelled p0042, compared with p0041. Every compare should be IDENTICAL. The times show what 0042 brings; 1 rank is unchanged and need not be run.
+Labelled p0042, compared with p0041. Every compare was IDENTICAL.
+
+**Optional, while the cluster jobs queue (about 3 minutes, no rebuild):** the same 32 cores filled with 32 × 1 and 16 × 2 instead of 8 × 4. This is the cluster's question on one machine: ranks or threads, for the same cores.
+
+```bash
+cd /data/Akhil/Improved-Code-Bubble/Exec
+for c in drop wall; do
+  case $c in drop) d=Bubble-Drop ;; wall) d=Bubble-wall ;; esac
+  ( cd $d
+    tests/run_test.sh tests/inputs.$c-small 32 $c-small-np32-p0042
+    OMP_NUM_THREADS=2 MPIRUN="mpirun --bind-to none" tests/run_test.sh tests/inputs.$c-small 16 $c-small-np16-t2-p0042
+    for r in np32 np16-t2; do
+      cp runs/$c-small-$r-p0042/profile.txt ../results-p0042/profile-$c-$r-p0042.txt
+      cp runs/$c-small-$r-p0042/memlog ../results-p0042/memlog-$c-$r-p0042
+    done )
+done
+```
 
 ### 11.2 Cluster: AMReX 24.11 with OpenMP, once
 
