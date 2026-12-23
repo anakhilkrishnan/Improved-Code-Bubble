@@ -713,3 +713,15 @@ Each entry gives:
 - **What and why:** the level set is about 9 % of `drop-small` at 1 rank (p0033), nearly all of it in loops over the tube cells of a box. These cells lie in the one or two boxes the interface passes through, so the loops share each box's list among the threads (`threadFor`, new in `ThreadFor.H`): the start of the reinitialisation, the right-hand side, the three Runge-Kutta stages, and the advection's source and update. The residual is a maximum (`threadForMax`), the same in any order. GPU builds and builds without OpenMP run `amrex::ParallelFor`, as before; GPU builds keep `ReduceOps` for the residual.
 - **Effect on results:** none (any thread count, and without OpenMP).
 - **Checked by Claude:** identical to 0036's runs: drop at 1, 2 and 4 threads, at 2 ranks × 2 threads, wall at 2 threads (AMReX 24.11 with OpenMP); drop at 2 threads (AMReX 26.04 with OpenMP); drop without OpenMP. Time here, drop at 1 rank: the right-hand side 2.06 → 1.33 s at 2 threads.
+
+## 0039: OpenMP step 2: the Poisson assembly on threads (2026-12-23)
+
+- **Commit:** "OpenMP step 2: the Poisson assembly on threads, results unchanged", on `main`
+- **Item:** Round 3, the OpenMP build, step 2 (`docs/r3-openmp.md`, section 9.3)
+- **Files:** `Src/MLPoisson/MLPoisson_solve.cpp` (the assembly, the coarse/fine stencil lookup), `Src/LinearSolver/IJRowBuffer.H` (chunks); `docs/r3-openmp.md` (section 9.3); `PROGRESS.md`; `CHANGES.md`.
+- **What and why:** the assembly is 3 % of `drop-small` and 6 % of `wall-small` at 1 rank (p0033).
+  - **Rows on threads:** each box's rows are built plane by plane, each plane by one thread into its own chunk, and the chunks are appended in plane order. hypre gets the arrays of the one loop.
+  - **The stencil cache:** the coarse/fine ghost stencils come from a cache filled on first use. Until a whole assembly of a level has filled it, it is filled inside a critical section. After that, lookups take no lock; a cell new to the matrix since then computes its stencil on the side, and it joins the cache after the box.
+  - **What stays on one thread:** the pinned-row count is an integer sum; the per-box set-up and hypre's own assembly and solve are not threaded.
+- **Effect on results:** none (any thread count, and without OpenMP).
+- **Checked by Claude:** identical to 0036's runs: drop at 1, 2 and 4 threads, wall at 2 and 4 threads, drop at 2 ranks × 2 threads (AMReX 24.11 with OpenMP); drop at 2 threads (AMReX 26.04 with OpenMP); drop without OpenMP; `poisson.index_cache = 0` at 2 threads against 1. Time here: the drop's assembly 0.74 → 0.63 s at 2 threads, the wall's 3.06 → 2.81 s.

@@ -21,6 +21,15 @@
 	small hash table finds them instead. Both find the same entry, so the
 	row is the same, entry for entry and bit for bit.
 
+	Chunks (Round 3, OpenMP step 2; docs/r3-openmp.md, section 9.3). A
+	thread builds its rows in a buffer of its own, started with
+	resetChunk; appendChunk then appends that buffer's rows to the main
+	buffer, in the order the chunks are appended. A chunk keeps each row's
+	on- and off-rank counts with the row (the main buffer keeps them by row
+	number), and appendChunk adds them to the main buffer's counts. Rows
+	built in chunks and appended in the order of the one loop give the
+	same arrays as rows built in the main buffer by that loop.
+
 ************************************************************************/
 
 #include <AMReX.H>
@@ -58,7 +67,48 @@ public:
 		offd_.assign(nlocal, 0);
 		row_begin_ = 0;
 		in_row_ = false;
+		chunk_ = false;
 	}
+
+	//! Round 3: start (or empty) a chunk of rows for the same row range as the main buffer (ilower(), iupper())
+	void resetChunk(HYPRE_BigInt ilower, HYPRE_BigInt iupper)
+	{
+		ilower_ = ilower;
+		iupper_ = iupper;
+		ncols_.clear();
+		rows_.clear();
+		cols_.clear();
+		vals_.clear();
+		xvals_.clear();
+		bvals_.clear();
+		diag_.clear();
+		offd_.clear();
+		row_begin_ = 0;
+		in_row_ = false;
+		chunk_ = true;
+		if (hashed_) clearHash();
+	}
+
+	//! Round 3: append the rows of chunk c (built after resetChunk with this buffer's row range), in their order
+	void appendChunk(const IJRowBuffer &c)
+	{
+		AMREX_ALWAYS_ASSERT(!chunk_ && c.chunk_ && !in_row_ && !c.in_row_ && c.ilower_ == ilower_ && c.iupper_ == iupper_);
+		for (std::size_t r = 0; r < c.rows_.size(); r++)
+		{
+			const std::size_t lr = static_cast<std::size_t>(c.rows_[r] - ilower_);
+			diag_[lr] += c.diag_[r];
+			offd_[lr] += c.offd_[r];
+		}
+		ncols_.insert(ncols_.end(), c.ncols_.begin(), c.ncols_.end());
+		rows_.insert(rows_.end(), c.rows_.begin(), c.rows_.end());
+		cols_.insert(cols_.end(), c.cols_.begin(), c.cols_.end());
+		vals_.insert(vals_.end(), c.vals_.begin(), c.vals_.end());
+		xvals_.insert(xvals_.end(), c.xvals_.begin(), c.xvals_.end());
+		bvals_.insert(bvals_.end(), c.bvals_.begin(), c.bvals_.end());
+	}
+
+	HYPRE_BigInt ilower() const { return ilower_; }
+	HYPRE_BigInt iupper() const { return iupper_; }
 
 	//! begin row `row` (global number, must be owned by this rank)
 	void beginRow(HYPRE_BigInt row)
@@ -142,8 +192,16 @@ public:
 			if (c[q] >= ilower_ && c[q] <= iupper_) nd++;
 			else no++;
 		}
-		diag_[static_cast<std::size_t>(lr)] += nd;
-		offd_[static_cast<std::size_t>(lr)] += no;
+		if (chunk_)
+		{
+			diag_.push_back(nd);   //! a chunk keeps the counts with the row (appendChunk)
+			offd_.push_back(no);
+		}
+		else
+		{
+			diag_[static_cast<std::size_t>(lr)] += nd;
+			offd_[static_cast<std::size_t>(lr)] += no;
+		}
 		ncols_.push_back(static_cast<HYPRE_Int>(n));
 		rows_.push_back(row_);
 		xvals_.push_back(x);
@@ -227,6 +285,7 @@ private:
 	HYPRE_BigInt row_ = -1;
 	std::size_t row_begin_ = 0;
 	bool in_row_ = false;
+	bool chunk_ = false;   //! Round 3: a chunk (resetChunk): diag_ and offd_ hold one count per row, in row order
 
 	std::vector<HYPRE_Int> ncols_;
 	std::vector<HYPRE_BigInt> rows_;

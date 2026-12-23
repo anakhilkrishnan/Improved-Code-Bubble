@@ -193,3 +193,18 @@ In your profiles at 1 rank: `Interface::TubeComputeLevelSetRHS()` is 7.7 % of `d
 **Checks:** as in 9.1: identical to 0036's runs at 1, 2 and 4 threads, at 2 ranks × 2 threads, the wall at 2 threads, AMReX 26.04 at 2 threads, and without OpenMP.
 
 **Time here** (the drop at 1 rank, seconds): the right-hand side 2.06 → 1.33 at 2 threads, the whole reinitialisation 2.46 → 1.67; the whole run 36.7 → 21.3 (with 0037; this machine's totals vary by about 10 %).
+
+### 9.3 The Poisson assembly (0039)
+
+`MLPoisson::solve()_assemble` builds the matrix rows that go to hypre: 3 % of `drop-small` and 6 % of `wall-small` at 1 rank in your profiles. Since R1-8 (0022) every row is built in place in the arrays handed to hypre (`IJRowBuffer`), one row after the other, in the order of the levels, the boxes and the cells (k, then j, then i).
+
+- **Plane by plane.** With threads, each box's rows are built one plane (fixed k) at a time; each plane is built by one thread into a chunk of its own (`IJRowBuffer::resetChunk`), with its own scratch rows, and the chunks are appended to the row buffer in plane order (`appendChunk`, inside `#pragma omp ordered`). The arrays hypre receives are those of the one loop: the same rows in the same order, each built by the same additions in the same order. The on- and off-rank entry counts of each row, which hypre needs for its memory, travel with the chunk and are added to the buffer's counts.
+- **What a row reads:** the masks, the cell numbers, the right-hand side and the intercept data of the cut cells (all only read), and the coarse/fine ghost stencils. Those come from a cache (per cell numbering, emptied at a regrid) that is filled on first use, as is the cache of coarse interpolation weights behind it. A stencil depends only on its cell and the grids, so whichever thread computes it first gets the same numbers.
+  - **The first assembly after a regrid** looks up and fills the cache inside one critical section.
+  - **Later assemblies of the same level** look it up without a lock: a whole assembly of the level has put every stencil its rows need into the cache, so no thread inserts during the level. A row that is new since then (the fluid mask moves with the interface, so a cell can join the matrix between regrids) computes its stencil into the thread's own list, with the weight cache inside the critical section, and those stencils join the cache after the box, on one thread.
+- **The pinned-row count** of singular systems is an integer sum (`reduction`).
+- **Kept on one thread:** the per-box set-up (grid coverage, the map from cut cells to their intercept data; below 1 % of a run), and everything after the rows: hypre's own assembly (`LinearSolver::assembleSystem()`, 1–2 %), its set-up and the solve.
+
+**Checks:** as in 9.1: identical to 0036's runs at 1, 2 and 4 threads (drop and wall), at 2 ranks × 2 threads, AMReX 26.04 at 2 threads, without OpenMP, and with the cell-numbering cache off (`poisson.index_cache = 0`, the path that computes every stencil anew) at 2 threads against 1.
+
+**Time here:** the drop's assembly 0.74 → 0.63 s at 2 threads, the wall's 3.06 → 2.81 s. These two cores scale poorly for this kind of work (memory and hash lookups more than arithmetic), and their timings vary by 10–30 % from run to run; the Threadripper will show what the plane-by-plane split gives at 4 to 16 threads.

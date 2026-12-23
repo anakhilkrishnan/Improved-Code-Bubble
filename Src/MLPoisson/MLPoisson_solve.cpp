@@ -6,11 +6,14 @@
 #include <AMReX_ParmParse.H>
 
 #include <GlobalVariables.H>
+#include <AMReX_OpenMP.H>
 
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
+#include <deque>
+#include <tuple>
 
 namespace mycode
 {
@@ -31,6 +34,9 @@ namespace
         amrex::Vector<std::unique_ptr<amrex::iMultiFab>> crse, fine;   //! getTrIndex(lev, lev - 1), getTrIndex(lev, lev + 1)
         //! c/f ghost stencils (getGhostStencil) of this numbering, per [fine level][fine/coarse row][dir][side], by cell
         std::vector<std::unordered_map<std::uint64_t, Stencil>> gst;
+        //! Round 3: per level, 1 once a whole assembly of that level's rows has filled gst (no entry is erased until
+        //! the cache is rebuilt): the level's later assemblies look entries up without a lock (section 9.3)
+        std::vector<char> gst_complete;
         //! R1-8: the coarse/fine masks of these grids (built at the first solve after the cache is rebuilt)
         amrex::Vector<CFMask> cfmask;
         bool registered = false;
@@ -43,6 +49,7 @@ namespace
         tr_cache.crse.clear();
         tr_cache.fine.clear();
         tr_cache.gst.clear();
+        tr_cache.gst_complete.clear();
         tr_cache.cfmask.clear();
         tr_cache.tri.reset();
         tr_cache.grids.clear();
@@ -238,6 +245,7 @@ void MLPoisson::solve(amrex::Real Time)
             tr_cache.crse.resize(nlevels);
             tr_cache.fine.resize(nlevels);
             tr_cache.gst.assign(static_cast<size_t>(nlevels) * 12, {});
+            tr_cache.gst_complete.assign(static_cast<size_t>(nlevels), 0);
             tr_cache.cfmask.clear();
             for (int lev = 0; lev < nlevels; lev++)
             {
@@ -287,26 +295,74 @@ void MLPoisson::solve(amrex::Real Time)
     //! coarse row). R1-8: returns a reference, not a copy; it stays valid until the next call, and every caller has used
     //! it by then.
     const bool gst_cache = (tridx_p == tr_cache.tri.get());
-    mycode::Stencil gst_scratch;
+    //! Round 3 (docs/r3-openmp.md, section 9.3): the assembly below runs on threads. The cache and getGhostStencil's
+    //! coarse-weight cache are filled on first use. A stencil depends only on its arguments, so whichever thread computes
+    //! it gets the same numbers. Two ways to reach the cache:
+    //! - once a whole assembly of the row's level has filled the cache (gst_complete), no thread inserts during that
+    //!   level's assembly, so lookups need no lock. A cell new to the level's rows since then (the fluid mask moved) is
+    //!   computed (the coarse-weight cache inside one critical section) into the thread's own list, and added to the
+    //!   cache after the box, on one thread;
+    //! - otherwise a thread looks up and fills the cache inside one critical section.
+    //! Map elements keep their address when a map grows, so references stay valid. Without the cache each thread computes
+    //! into its own scratch stencil.
+    const int gst_threads = std::max(1, amrex::OpenMP::get_max_threads());
+    std::vector<mycode::Stencil> gst_scratch(gst_threads);
+    std::vector<std::deque<std::tuple<int, std::uint64_t, mycode::Stencil>>> gst_missed(gst_threads);
     auto ghostStencil = [&](int row_lev, int flev, int clev, int dir, int side, const amrex::IntVect &gcell,
                             const amrex::BoxArray &fgrid, const amrex::Box &fdomain,
                             amrex::Array4<int const> const &cell_id_f, amrex::Array4<int const> const &cell_id_c)
         -> const mycode::Stencil &
     {
-        if (!gst_cache)
+        const int tid = amrex::OpenMP::get_thread_num();
+        if (gst_cache && tr_cache.gst_complete[row_lev])
         {
-            gst_scratch = getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c);
-            return gst_scratch;
+            const int ctx = (row_lev == flev) ? 0 : 1;
+            const int mi = ((flev * 2 + ctx) * 3 + dir) * 2 + side;
+            const std::uint64_t key = cellKey(gcell);
+            const auto &m = tr_cache.gst[mi];
+            auto it = m.find(key);
+            if (it != m.end()) return it->second;
+            auto &dq = gst_missed[tid];
+#ifdef AMREX_USE_OMP
+#pragma omp critical(mlpoisson_gst)
+#endif
+            dq.emplace_back(mi, key, getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c));
+            return std::get<2>(dq.back());
         }
-        const int ctx = (row_lev == flev) ? 0 : 1;
-        auto &m = tr_cache.gst[((flev * 2 + ctx) * 3 + dir) * 2 + side];
-        const std::uint64_t key = cellKey(gcell);
-        auto it = m.find(key);
-        if (it == m.end())
+        const mycode::Stencil *res = nullptr;
+#ifdef AMREX_USE_OMP
+#pragma omp critical(mlpoisson_gst)
+#endif
         {
-            it = m.emplace(key, getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c)).first;
+            if (!gst_cache)
+            {
+                mycode::Stencil &sc = gst_scratch[tid];
+                sc = getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c);
+                res = &sc;
+            }
+            else
+            {
+                const int ctx = (row_lev == flev) ? 0 : 1;
+                auto &m = tr_cache.gst[((flev * 2 + ctx) * 3 + dir) * 2 + side];
+                const std::uint64_t key = cellKey(gcell);
+                auto it = m.find(key);
+                if (it == m.end())
+                {
+                    it = m.emplace(key, getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c)).first;
+                }
+                res = &it->second;
+            }
         }
-        return it->second;
+        return *res;
+    };
+    //! after a box: the stencils computed outside the completed cache go into it (one thread; same values in any order)
+    auto flushMissedStencils = [&]()
+    {
+        for (auto &dq : gst_missed)
+        {
+            for (auto &t : dq) tr_cache.gst[std::get<0>(t)].emplace(std::get<1>(t), std::move(std::get<2>(t)));
+            dq.clear();
+        }
     };
 
     BL_PROFILE_VAR("MLPoisson::solve()_cfmask", bl_cfmask);
@@ -367,8 +423,12 @@ void MLPoisson::solve(amrex::Real Time)
     static const char *const invalid_bc[6] = {"AMG MLPoisson : invalid bc left", "AMG MLPoisson : invalid bc bottom",
                                               "AMG Poisson : invalid bc front",  "AMG MLPoisson : invalid bc right",
                                               "AMG MLPoisson : invalid bc top",  "AMG Poisson : invalid bc back"};
-    //! scratch rows for the faces covered by the finer level (capacity kept from row to row)
+    //! scratch rows for the faces covered by the finer level (capacity kept from row to row); one pair per thread
     SparseRow flux, phi_g;
+    //! Round 3: with threads, each box's rows are built plane by plane (k), each plane by one thread into a chunk of its
+    //! own, and the chunks are appended to the row buffer in plane order: the rows of the one loop, in its order
+    const int asm_threads = std::max(1, amrex::OpenMP::get_max_threads());
+    std::vector<IJRowBuffer> chunk_rb(asm_threads > 1 ? asm_threads : 0);
 
     int n_pinned = 0;   //! rows pinned on this rank (singular systems)
     BL_PROFILE_VAR("MLPoisson::solve()_assemble", bl_assemble);
@@ -487,20 +547,20 @@ void MLPoisson::solve(amrex::Real Time)
                     }
                 }
                 //! add the ghost contribution of cut cell gcell for every interface that has it
-                auto add_cut_cell = [&](amrex::Real &source, const amrex::IntVect &gcell, const amrex::Real &coeff)
+                auto add_cut_cell = [&](IJRowBuffer &rbt, amrex::Real &source, const amrex::IntVect &gcell, const amrex::Real &coeff)
                 {
                     for (size_t s = 0; s < icpt_map.size(); s++)
                     {
                         auto itr = icpt_map[s].find(cellKey(gcell));
                         if (itr != icpt_map[s].end())
                         {
-                            addGhostContro(gcell, rb, source, cellid, coeff, *itr->second, mask, ba_lev, bx, cover_p);
+                            addGhostContro(gcell, rbt, source, cellid, coeff, *itr->second, mask, ba_lev, bx, cover_p);
                         }
                     }
                 };
 
-                amrex::ParallelFor(bx,
-                [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+                //! the row of cell (i, j, k), built in rbt with the scratch rows flux and phi_g; npin counts pinned rows
+                auto build_row = [&](IJRowBuffer &rbt, SparseRow &flux, SparseRow &phi_g, int &npin, int i, int j, int k)
                 {
                     if (mask(i, j, k) == 1 && cfmask(i,j,k) != CFMask::covered)
                     {
@@ -509,8 +569,8 @@ void MLPoisson::solve(amrex::Real Time)
 
                         //! the row of cell P: its diagonal entry first, then one face after the other. Entries of the
                         //! same column are added up (IJRowBuffer::add), in the order of the faces.
-                        rb.beginRow(P);
-                        rb.push(P, P_coeff);
+                        rbt.beginRow(P);
+                        rbt.push(P, P_coeff);
 
                         /// scale rhs by h^2
                         amrex::Real source = rhs(i, j, k) * scale_fact;
@@ -538,14 +598,14 @@ void MLPoisson::solve(amrex::Real Time)
                                 if (bc == amrex::LinOpBCType::Neumann)
                                 {
                                     /// low side: P_w = P_p - dx * P_b; high side: P_e = P_p + dx * P_b
-                                    rb.add(P, coeff);
+                                    rbt.add(P, coeff);
                                     if (hi_side) source += -P_b * dx[dir] * coeff;
                                     else         source += P_b * dx[dir] * coeff;
                                 }
                                 else if (bc == amrex::LinOpBCType::Dirichlet)
                                 {
                                     /// P_w = 2*P_b - P_p
-                                    rb.add(P, -coeff);
+                                    rbt.add(P, -coeff);
                                     source += -2.0 * P_b * coeff;
                                 }
                                 else
@@ -564,7 +624,7 @@ void MLPoisson::solve(amrex::Real Time)
                                 //! (row += gst * coeff)
                                 for (const auto &e : gst.getColEntry())
                                 {
-                                    rb.add(e.first, e.second * coeff);
+                                    rbt.add(e.first, e.second * coeff);
                                 }
                                 source += gst.getSource() * coeff;
                             }
@@ -605,13 +665,13 @@ void MLPoisson::solve(amrex::Real Time)
 
                                 //! the P entry holds -2 coeff for this direction: remove one coeff, as the
                                 //! neighbour cell itself is not used
-                                rb.add(P, coeff);
+                                rbt.add(P, coeff);
 
                                 //! add the flux (here the -ve sign is due to the fine face flux)
                                 const amrex::Real fm = -scale_fact / dx[dir];
                                 for (std::size_t q = 0; q < flux.cols.size(); q++)
                                 {
-                                    rb.add(flux.cols[q], flux.vals[q] * fm);
+                                    rbt.add(flux.cols[q], flux.vals[q] * fm);
                                 }
                                 source += flux.source * fm;
                             }
@@ -620,13 +680,13 @@ void MLPoisson::solve(amrex::Real Time)
                             //! add the contribution from each interface that has this cut cell
                             else if (mask(nb) == 2)
                             {
-                                add_cut_cell(source, nb, coeff);
+                                add_cut_cell(rbt, source, nb, coeff);
                             }
 
                             //! the neighbour is a regular cell
                             else
                             {
-                                rb.add(cellid(nb), coeff);
+                                rbt.add(cellid(nb), coeff);
                             }
                         }
 
@@ -636,10 +696,10 @@ void MLPoisson::solve(amrex::Real Time)
                         if (singular_ && pin_here)
                         {
                             //! pinned row: identity, x = its current value, b = 0
-                            n_pinned++;
-                            rb.clearRow();
-                            rb.push(P, 1.0);
-                            rb.endRow(phi(i, j, k), 0.0);
+                            npin++;
+                            rbt.clearRow();
+                            rbt.push(P, 1.0);
+                            rbt.endRow(phi(i, j, k), 0.0);
                         }
                         else
                         {
@@ -649,10 +709,10 @@ void MLPoisson::solve(amrex::Real Time)
                             //! check inputs for valid values
                             if (hypre_inputs_check)
                             {
-                                const std::size_t nent = rb.rowSize();
+                                const std::size_t nent = rbt.rowSize();
                                 for (std::size_t q = 0; q < nent; q++)
                                 {
-                                    const amrex::Real v = rb.rowVals()[q];
+                                    const amrex::Real v = rbt.rowVals()[q];
                                     if (std::isnan(v) || std::isinf(v))
                                     {
                                         ERROR_LOG << "MLPoisson::solve:\ninf/nan in A"
@@ -665,7 +725,7 @@ void MLPoisson::solve(amrex::Real Time)
                                 for (std::size_t q = 0; q < nent; q++)
                                 {
                                     //! (col indices are ints: they cannot be inf/nan)
-                                    if (rb.rowCols()[q] < 0)
+                                    if (rbt.rowCols()[q] < 0)
                                     {
                                         ERROR_LOG << "MLPoisson::solve:\n-ve col index"
                                                   << "\tlev:" << ilev << "\t"
@@ -691,20 +751,61 @@ void MLPoisson::solve(amrex::Real Time)
                                 }
                             }
 
-                            rb.endRow(x_val, b_val);
+                            rbt.endRow(x_val, b_val);
                         }
                     }
                     else if (number_all && cfmask(i, j, k) != CFMask::covered)
                     {
                         //! non-fluid cell (inside the interface / cut cell): decoupled identity row, x = 0, b = 0
                         const int row = cellid(i, j, k);
-                        rb.beginRow(row);
-                        rb.push(row, 1.0);
-                        rb.endRow(0.0, 0.0);
+                        rbt.beginRow(row);
+                        rbt.push(row, 1.0);
+                        rbt.endRow(0.0, 0.0);
                     }
-                });
+                };
+
+                if (asm_threads > 1 && bx.length(2) > 1)
+                {
+                    const int klo = bx.smallEnd(2), khi = bx.bigEnd(2);
+#ifdef AMREX_USE_OMP
+#pragma omp parallel num_threads(asm_threads) reduction(+ : n_pinned)
+#endif
+                    {
+                        IJRowBuffer &cb = chunk_rb[amrex::OpenMP::get_thread_num()];
+                        SparseRow fl, pg;
+#ifdef AMREX_USE_OMP
+#pragma omp for ordered schedule(dynamic, 1)
+#endif
+                        for (int k = klo; k <= khi; k++)
+                        {
+                            cb.resetChunk(rb.ilower(), rb.iupper());
+                            for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); j++)
+                            {
+                                for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); i++)
+                                {
+                                    build_row(cb, fl, pg, n_pinned, i, j, k);
+                                }
+                            }
+#ifdef AMREX_USE_OMP
+#pragma omp ordered
+#endif
+                            rb.appendChunk(cb);
+                        }
+                    }
+                }
+                else
+                {
+                    amrex::ParallelFor(bx,
+                    [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+                    {
+                        build_row(rb, flux, phi_g, n_pinned, i, j, k);
+                    });
+                }
+                flushMissedStencils();
             }
         }
+        //! every c/f ghost stencil this level's rows need is now in the cache
+        if (gst_cache) tr_cache.gst_complete[ilev] = 1;
     }
 
     BL_PROFILE_VAR_STOP(bl_assemble);
