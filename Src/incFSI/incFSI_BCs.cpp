@@ -1,7 +1,29 @@
 #include <incFSI.H>
+#include <AMReX_ParmParse.H>
 
 namespace mycode
 {
+
+namespace
+{
+//! ghost.bc_fill_beside_box (default 0): 1 lets PMaskBC and CollocatedVelBoundaryConditions also fill the ghost cells
+//! outside a domain face that lie beside the box (in the neighbouring boxes' span, inside the domain sideways). With 0
+//! those cells are left as they were, so a fit that reaches them (the outer-layer ghost-fluid fits near a wall) sees
+//! values that depend on how the level is cut into boxes. With 1 every box layout fills exactly the cells, with exactly
+//! the values, that a single box covering the domain fills today: results no longer depend on the boxes, and runs whose
+//! levels are one box each are unchanged bit for bit (docs/r3-max-grid-size.md, section 11).
+int bcFillBesideBox()
+{
+    static int v = -1;
+    if (v == -1)
+    {
+        v = 0;
+        amrex::ParmParse ppg("ghost");
+        ppg.query("bc_fill_beside_box", v);
+    }
+    return v;
+}
+}
     
 void incFSI::XVelBoundaryConditions(int lev, amrex::Real Time, amrex::MultiFab& mf)
 {
@@ -799,15 +821,22 @@ void incFSI::PMaskBC(int lev)
         auto lo = amrex::lbound(bx);
         auto hi = amrex::ubound(bx);
 
+        //! sideways range of the face fills below: the box's own extent, or with ghost.bc_fill_beside_box = 1 also the
+        //! ngrow ghost cells beside it that lie inside the domain (filled above by FillBoundary from the neighbours)
+        const int tng = bcFillBesideBox() ? ngrow : 0;
+        const int tlx = std::max(lo.x - tng, dlo.x), thx = std::min(hi.x + tng, dhi.x);
+        const int tly = std::max(lo.y - tng, dlo.y), thy = std::min(hi.y + tng, dhi.y);
+        const int tlz = std::max(lo.z - tng, dlo.z), thz = std::min(hi.z + tng, dhi.z);
+
         amrex::Array4<int> const &pmask = PMask[lev].array(mfi);
         amrex::Array4<int> const &pmask_temp = PMaskTemp[lev].array(mfi);
 
         /// left
         if (lo.x == dlo.x)
         {
-            for (int k = lo.z; k <= hi.z; k++)
+            for (int k = tlz; k <= thz; k++)
             {
-                for (int j = lo.y; j <= hi.y; j++)
+                for (int j = tly; j <= thy; j++)
                 {
                     int ig = lo.x - 1;
                     for (int i = lo.x; i < lo.x + ngrow; i++)
@@ -823,12 +852,12 @@ void incFSI::PMaskBC(int lev)
         /// bottom
         if (lo.y == dlo.y)
         {
-            for (int k = lo.z; k <= hi.z; k++)
+            for (int k = tlz; k <= thz; k++)
             {
                 int jg = lo.y - 1;
                 for (int j = lo.y; j < lo.y + ngrow; j++)
                 {
-                    for (int i = lo.x; i <= hi.x; i++)
+                    for (int i = tlx; i <= thx; i++)
                     {
                         pmask(i, jg, k) = pmask(i, j, k);
                         pmask_temp(i, jg, k) = pmask_temp(i, j, k);
@@ -844,9 +873,9 @@ void incFSI::PMaskBC(int lev)
             int kg = lo.z - 1;
             for (int k = lo.z; k < lo.z + ngrow; k++)
             {
-                for (int j = lo.y; j <= hi.y; j++)
+                for (int j = tly; j <= thy; j++)
                 {
-                    for (int i = lo.x; i <= hi.x; i++)
+                    for (int i = tlx; i <= thx; i++)
                     {
                         pmask(i, j, kg) = pmask(i, j, k);
                         pmask_temp(i, j, kg) = pmask_temp(i, j, k);
@@ -859,9 +888,9 @@ void incFSI::PMaskBC(int lev)
         /// right
         if (hi.x == dhi.x)
         {
-            for (int k = lo.z; k <= hi.z; k++)
+            for (int k = tlz; k <= thz; k++)
             {
-                for (int j = lo.y; j <= hi.y; j++)
+                for (int j = tly; j <= thy; j++)
                 {
                     int ig = hi.x + 1;
                     for (int i = hi.x; i > hi.x - ngrow; i--)
@@ -877,12 +906,12 @@ void incFSI::PMaskBC(int lev)
         /// top
         if (hi.y == dhi.y)
         {
-            for (int k = lo.z; k <= hi.z; k++)
+            for (int k = tlz; k <= thz; k++)
             {
                 int jg = hi.y + 1;
                 for (int j = hi.y; j > hi.y - ngrow; j--)
                 {
-                    for (int i = lo.x; i <= hi.x; i++)
+                    for (int i = tlx; i <= thx; i++)
                     {
                         pmask(i, jg, k) = pmask(i, j, k);
                         pmask_temp(i, jg, k) = pmask_temp(i, j, k);
@@ -898,9 +927,9 @@ void incFSI::PMaskBC(int lev)
             int kg = hi.z + 1;
             for (int k = hi.z; k > hi.z - ngrow; k--)
             {
-                for (int j = lo.y; j <= hi.y; j++)
+                for (int j = tly; j <= thy; j++)
                 {
-                    for (int i = lo.x; i <= hi.x; i++)
+                    for (int i = tlx; i <= thx; i++)
                     {
                         pmask(i, j, kg) = pmask(i, j, k);
                         pmask_temp(i, j, kg) = pmask_temp(i, j, k);
@@ -923,7 +952,8 @@ void incFSI::CollocatedVelBoundaryConditions(int lev, int ngrow)
     else
     {
         //! partial halo exchange (only the first ngrow ghost cells); the physical-boundary
-        //! fill below touches only the first ghost layer at domain faces
+        //! fill below touches only the first ghost layer at domain faces (and, with
+        //! ghost.bc_fill_beside_box = 1, the first ngrow cells beside the box)
         U[lev].FillBoundary(0, U[lev].nComp(), amrex::IntVect(ngrow), amrex::Periodicity::NonPeriodic());
     }
 
@@ -945,15 +975,22 @@ void incFSI::CollocatedVelBoundaryConditions(int lev, int ngrow)
         auto lo = amrex::lbound(bx);
         auto hi = amrex::ubound(bx);
 
+        //! sideways range of the face fills below: the box's own extent, or with ghost.bc_fill_beside_box = 1 also the
+        //! exchanged ghost cells beside it that lie inside the domain (filled above by FillBoundary from the neighbours)
+        const int tng = bcFillBesideBox() ? ((ngrow < 0 || ngrow >= U[lev].nGrow()) ? U[lev].nGrow() : ngrow) : 0;
+        const int tlx = std::max(lo.x - tng, dlo.x), thx = std::min(hi.x + tng, dhi.x);
+        const int tly = std::max(lo.y - tng, dlo.y), thy = std::min(hi.y + tng, dhi.y);
+        const int tlz = std::max(lo.z - tng, dlo.z), thz = std::min(hi.z + tng, dhi.z);
+
         /// xlo
         if (lo.x == dlo.x)
         {
             x = prob_lo[0];
             int i = lo.x;
-            for (int k = lo.z; k <= hi.z; k++)
+            for (int k = tlz; k <= thz; k++)
             {
                 z = prob_lo[2] + dx[2] * (k + 0.5);
-                for (int j = lo.y; j <= hi.y; j++)
+                for (int j = tly; j <= thy; j++)
                 {
                     y = prob_lo[1] + dx[1] * (j + 0.5);
                     /// x comp
@@ -1006,10 +1043,10 @@ void incFSI::CollocatedVelBoundaryConditions(int lev, int ngrow)
         {
             y = prob_lo[1];
             int j = lo.y;
-            for (int k = lo.z; k <= hi.z; k++)
+            for (int k = tlz; k <= thz; k++)
             {
                 z = prob_lo[2] + dx[2] * (k + 0.5);
-                for (int i = lo.x; i <= hi.x; i++)
+                for (int i = tlx; i <= thx; i++)
                 {
                     x = prob_lo[0] + dx[0] * (i + 0.5);
                     // x comp
@@ -1062,10 +1099,10 @@ void incFSI::CollocatedVelBoundaryConditions(int lev, int ngrow)
         {
             z = prob_lo[2];
             int k = lo.z;
-            for (int j = lo.y; j <= hi.y; j++)
+            for (int j = tly; j <= thy; j++)
             {
                 y = prob_lo[1] + dx[1] * (j + 0.5);
-                for (int i = lo.x; i <= hi.x; i++)
+                for (int i = tlx; i <= thx; i++)
                 {
                     x = prob_lo[0] + dx[0] * (i + 0.5);
                     // x comp
@@ -1118,10 +1155,10 @@ void incFSI::CollocatedVelBoundaryConditions(int lev, int ngrow)
         {
             x = prob_hi[0];
             int i = hi.x;
-            for (int k = lo.z; k <= hi.z; k++)
+            for (int k = tlz; k <= thz; k++)
             {
                 z = prob_lo[2] + dx[2] * (k + 0.5);
-                for (int j = lo.y; j <= hi.y; j++)
+                for (int j = tly; j <= thy; j++)
                 {
                     y = prob_lo[1] + dx[1] * (j + 0.5);
                     // x comp
@@ -1174,10 +1211,10 @@ void incFSI::CollocatedVelBoundaryConditions(int lev, int ngrow)
         {
             y = prob_hi[1];
             int j = hi.y;
-            for (int k = lo.z; k <= hi.z; k++)
+            for (int k = tlz; k <= thz; k++)
             {
                 z = prob_lo[2] + dx[2] * (k + 0.5);
-                for (int i = lo.x; i <= hi.x; i++)
+                for (int i = tlx; i <= thx; i++)
                 {
                     x = prob_lo[0] + dx[0] * (i + 0.5);
 
@@ -1231,10 +1268,10 @@ void incFSI::CollocatedVelBoundaryConditions(int lev, int ngrow)
         {
             z = prob_hi[2];
             int k = hi.z;
-            for (int j = lo.y; j <= hi.y; j++)
+            for (int j = tly; j <= thy; j++)
             {
                 y = prob_lo[1] + dx[1] * (j + 0.5);
-                for (int i = lo.x; i <= hi.x; i++)
+                for (int i = tlx; i <= thx; i++)
                 {
                     x = prob_lo[0] + dx[0] * (i + 0.5);
 

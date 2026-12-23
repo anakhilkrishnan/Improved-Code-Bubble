@@ -677,3 +677,15 @@ Each entry gives:
   - **Size 64 at 8 ranks:** the drop 8 % faster, its arrays 18–25 % lower at their peak; the wall 7 % slower, its busiest rank's arrays and process peak higher, the waiting in ghost-cell fills nearly doubled: the balance loss with MPI only predicted in the note's section 3. Results at round-off in both; the drop's box dependence (note, section 5) does not show at this layout.
 - **Effect on results:** none (no solver code touched).
 - **Checked by Claude:** the six files equal your uploads byte for byte; the note's numbers were read from the profiles and memory logs by script.
+
+## 0036: The drop's dependence on the boxes: the cause, and a fix behind ghost.bc_fill_beside_box (2026-12-23)
+
+- **Commit:** "Box-independent wall fills behind ghost.bc_fill_beside_box (default off)", on `main`
+- **Item:** Round 3, before step 4 (`docs/r3-max-grid-size.md`, sections 5 and 11)
+- **Files:** `Src/incFSI/incFSI_BCs.cpp` (`PMaskBC`, `CollocatedVelBoundaryConditions`, the input); `docs/r3-max-grid-size.md` (sections 1, 5, 6, new 11); `PROGRESS.md`; `CHANGES.md`.
+- **What and why:**
+  - **The cause:** the outer-layer ghost-fluid fits take every qualifying cell within 4 cells, cells outside the domain included. Outside a wall, `PMaskBC` (the fluid mask) and `CollocatedVelBoundaryConditions` (the first ghost layer of `U`) filled only the cells straight beyond the box's own face. The cells outside the wall but beside the box were filled by neither (`FillBoundary` does not fill outside the domain) and kept older values; layer cells within 2 cells of a wall and of a box edge read them. So the drop's non-fluid band near the walls, and through the level set the liquid, depended on where box edges fall.
+  - **The fix:** `ghost.bc_fill_beside_box = 1` widens the sideways range of both fills to the ghost cells beside the box that lie inside the domain (the ghost width just exchanged, clipped to the domain). Every layout then fills the cells a single box covering the domain fills today, with the same values.
+  - **Default 0:** exactly the loops of before (the widened range is then the box's own), so this commit changes no result. Making it the default is your decision (PROGRESS).
+- **Effect on results:** none with the default. With the switch on: the drop as a one-box run gives it today (locally after 4 steps up to 6.3e-5 of the largest velocity in the liquid and 2.2e-3 in the non-fluid band); round-off between box sizes and rank counts; the wall case and one-box runs identical.
+- **Checked by Claude:** switch off identical to the earlier runs (drop and wall on AMReX 24.11, drop on AMReX 26.04 with OpenMP); switch on: the drop at sizes 16, 32, 64 and at 2 ranks round-off, `drop-small` at 32 against 128 round-off, one-box runs and the wall identical to the switch off, 1 against 2 threads identical; the switch-on runs identical to the local test build that found the cause.

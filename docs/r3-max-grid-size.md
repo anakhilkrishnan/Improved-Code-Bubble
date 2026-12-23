@@ -8,7 +8,7 @@ Status: 2026-12-23, your question before the ranks × threads step (`docs/r3-ope
 - **It is a ceiling, not a setting.** When a level has fewer boxes than ranks, AMReX cuts its boxes smaller again, down to the blocking factor. At 48 or 96 ranks this undoes a larger value almost completely in our test cases. The value pays off only with few ranks, which is what threads bring.
 - **With few ranks it saves memory and ghost-cell work.** Locally at 1 rank, AMReX's arrays peaked 20 % lower in the wall (32 → 64) and 22 % lower in the drop (32 → 64); the time spent filling ghost cells halved. At 1 rank the wall ran 15 % faster and the drop no faster (within this machine's noise); at 2 ranks neither, as fewer, larger boxes split less evenly.
 - **The wall case gives the same results with any box size,** up to round-off, as with another rank count.
-- **The drop case does not.** Velocities in the ghost-fluid band outside the drop, where that band reaches the domain walls, depend on how the boxes are cut: by up to 0.5 % of their size after one step. Through the level set this reaches the liquid: after 4 local steps, velocity differences of 3e-9 (16 → 32) and 6e-5 (32 → 64) of the largest velocity, against 2e-10 for another rank count. This is in today's code; it showed now because the boxes changed. It should be found and fixed before step 4 (section 5).
+- **The drop case does not.** Velocities in the ghost-fluid band outside the drop, where that band reaches the domain walls, depend on how the boxes are cut: by up to 0.5 % of their size after one step. Through the level set this reaches the liquid: after 4 local steps, velocity differences of 3e-9 (16 → 32) and 6e-5 (32 → 64) of the largest velocity, against 2e-10 for another rank count. This is in today's code; it showed now because the boxes changed. Found and fixed, behind a switch that is off until you decide (section 11).
 
 ## 2. How AMReX uses `max_grid_size`
 
@@ -87,11 +87,11 @@ In the drop's first-step rows, velocities are still tiny (about 1e-10), so a rel
 - **Not every change of boxes shows it:** `drop-small` at 32 and 64 agree after one step, at 32 and 128 they do not; locally 16 against 32 and 32 against 64 both differ.
 - **How it reaches the liquid:** the level set is moved with these velocities on the non-fluid side of its tube, and reinitialisation carries the difference to the interface: after 4 steps the drop's level set in the liquid differs by up to 8e-5 in length (the cell is 0.25; 32 against 64), and the velocities and pressure follow.
 
-**What this means:** values the solver computes depend on how the boxes are cut, beyond round-off. Today's runs are not affected, because the boxes never change between the runs we compare. They will change with a new box size, with a different mix of ranks and threads, and whenever AMReX cuts boxes for many ranks. The cause is not found yet. Within one run, every box holds the same values in the ghost cells outside the domain (checked in the checkpoints), so no box works from stale ghost values at that point; the band's own computation near the walls is the next place to look: the cut-cell and outer-layer fills (`FillInVelocityComponents`, `FillInGhostCLS`) and how they read cells beyond a box's edge and beyond the domain. A fix makes the drop's results independent of the boxes, and so changes them: a commit to discuss beforehand.
+**What this means:** values the solver computes depend on how the boxes are cut, beyond round-off. Today's runs are not affected, because the boxes never change between the runs we compare. They will change with a new box size, with a different mix of ranks and threads, and whenever AMReX cuts boxes for many ranks. The cause and the fix are in section 11: two boundary fills leave some ghost cells outside the walls unfilled, and the outer-layer fits read them. The fix makes the drop's results independent of the boxes, and so changes them; it is a switch, off until you decide.
 
 ## 6. What follows for the OpenMP plan
 
-1. **Before step 4: the drop's dependence on the boxes** (section 5), found and fixed, so that the larger boxes of step 4 change results only at round-off. A new item; its fix changes the drop's results in the non-fluid band near the walls and, slightly, the liquid.
+1. **Before step 4: the drop's dependence on the boxes** (section 5): found and fixed behind `ghost.bc_fill_beside_box` (section 11). With the switch on, the larger boxes of step 4 change results only at round-off. Making it the default changes the drop's results in the non-fluid band near the walls and, slightly, the liquid: your decision.
 2. **The heavy loops tiled first (step 2).** An untiled loop gives each thread whole boxes. With large boxes and few per rank (16 boxes on 8 ranks is 2 per rank), threads would wait. Tiled, a rank splits its boxes among its threads.
 3. **Step 4 then measures** 32 and 64, uniform and per level, with ranks × threads. From sections 3–4: expect about −20 % of AMReX's arrays and half the ghost-cell work per doubling, the balance kept by tiles, and AMReX re-cutting the boxes if ranks outnumber them.
 4. **For the GPU build, 64 or 128,** AMReX's GPU default and what kernels need.
@@ -145,3 +145,36 @@ tests/chk_layout_diff.py runs/wall-small-np8-p0027 runs/wall-small-np8-m64 > run
 - **The drop gains:** 8 % less time, AMReX's arrays 18–25 % lower at their peak, the process peak 9–11 % lower, and ghost-cell fills 41 % cheaper. Its finest level covers the whole domain, so at 8 ranks it is 8 boxes of 64³, one per rank; level 0, a single 64³ box at size 64, is cut back into 8 boxes of 32³ for the 8 ranks (section 2).
 - **The wall loses, through balance:** with 56 boxes for 8 ranks instead of 115, the ranks hold more unequal shares. The busiest rank's arrays at step 8 rise from 119 to 140 MB while the lightest fall from 99 to 69 MB, the busiest rank's process peak rises from 747 to 943 MB, the waiting in ghost-cell fills nearly doubles, and the whole run takes 7 % longer. This is section 3's balance figure (0.96 at 32, 0.66 at 64) showing in practice. With threads and tiles (step 4) a rank's large boxes are shared among its threads, and with fewer ranks the shares even out.
 - **Results:** round-off in both (`layout-diff-*-np8-m64-p0033.txt`). The drop: at most 4e-11 of the largest pressure and 1.2e-11 of the largest velocity, in fluid and non-fluid cells alike, so the drop's box dependence of section 5 does not show at this layout (as for `drop-small` at 32 against 64 after one step, section 5). The wall: at most 1.3e-9 of the largest pressure and 3.5e-10 of the largest velocity, as for another rank count.
+
+## 11. The cause, and the fix behind `ghost.bc_fill_beside_box` (2026-12-23)
+
+**The cause.** The outer-layer ghost-fluid fits (`ghostVelocity::setOuterLayerData`) take every cell within 4 cells of the layer cell whose fluid-mask value qualifies, cells outside the domain included. Outside a wall, two routines fill the ghost cells these fits read, and both fill only the cells straight beyond the box's own face:
+- `PMaskBC` mirrors the fluid mask (`PMask`, `PMaskTemp`) into the ghost layers;
+- `CollocatedVelBoundaryConditions` fills the first ghost layer of the cell-centred velocity `U`.
+
+The ghost cells outside a wall but beside the box, in the span of the neighbouring box, are filled by neither: `FillBoundary` fills only ghost cells inside the domain, and the two loops stop at the box's own edges. They keep whatever they held before. A layer cell within 2 cells of a wall and within 2 cells of a box edge reaches them, so which cells enter its fit, and their values, depend on where the box edges fall. A single box covering the domain has no such cells (its face spans the whole wall), which is why the one-box runs differed from the rest.
+
+**How it was found** (the reproducer of section 9, a local build that writes the fields after each stage of the step; not committed):
+- Velocities agree to round-off until the ghost-velocity fill after the pressure correction (`ComputeCutFaceVel` → `FillInVelocityComponents`). Inside it they agree after the cut-cell fits and differ after the first outer layer.
+- All 504 cells of that layer that differ lie 2 cells from a wall and 0–2 cells from a box edge of the 32-box layout.
+- The same with the fit caches off (`ghost.outer_fit_patterns = 0`, `ghost.outer_fit_cache = 0`), so it is the fit itself, not a cache.
+- Fixing the mask fill alone made the difference 10 times smaller; fixing the velocity fill alone changed nothing; both together removed it.
+
+**The fix.** With `ghost.bc_fill_beside_box = 1` the two fills also cover the ghost cells beside the box that lie inside the domain sideways: the box widened by the ghost width just exchanged, clipped to the domain. These cells' sources (the mask and velocity beside the box) were filled by `FillBoundary` a moment before. Every box layout then fills exactly the cells, with exactly the values, that one box covering the domain fills today. Cells outside the domain in two directions (along the domain's edges) stay as before in every layout. The default is 0, which runs exactly the loops of before.
+
+**Checks** (local; the 2-level drop of section 4, 4 steps; `wall-small` with 5 levels, 4 steps; `drop-small` at full size, one step):
+
+| check | result |
+|---|---|
+| switch off: drop, wall (AMReX 24.11); drop (AMReX 26.04 with OpenMP) | identical to the earlier runs (checkpoints, `Data.dat`) |
+| switch on: drop at 16, 32 and 64, and at 2 ranks | round-off: velocity in fluid at most 1.6e-10 of its largest value, in the non-fluid band 5.4e-11 (before: up to 6.3e-5 and 2.2e-3) |
+| switch on: `drop-small` at 32 against 128, one step | round-off (before: 2.0e-3 in the non-fluid band) |
+| switch on: runs whose levels are one box each (drop at 64) | identical to the same runs with the switch off |
+| switch on: the wall case | identical to the switch off: its fits never reach those cells |
+| switch on: AMReX 26.04 with OpenMP, 1 against 2 threads | identical |
+
+**What the switch changes in the drop's results** (switch on against off, at the inputs' own sizes): the local drop after 4 steps, velocity in the liquid by up to 6.3e-5 of its largest value, the drop's level set by up to 8e-5 in length, the non-fluid band by up to 2.2e-3; `drop-small` after one step, the liquid not at all and the non-fluid band by up to 2.0e-3. These are the values a one-box run gives today.
+
+**Your decision:** make `ghost.bc_fill_beside_box = 1` the default, in a commit of its own (it changes the drop's results as above, and the wall's not at all). Until then every run is as before, and the switch can be tried with one line in the inputs.
+
+**A side finding: the modes files depend on the machine.** Here the same executable with the same inputs wrote modes files that differ (in coefficients of about 1e-18, which should be zero) before and after this cloud machine was replaced in the afternoon, while checkpoints and `Data.dat` stayed identical. The likely cause is the system maths library, which picks code for `sin`, `cos`, `exp` and the like by the processor's features, so the last bits of these functions can differ between processors. On one machine the modes files are reproducible (your Threadripper compares have always matched); between machines, such as the Threadripper and the cluster, expect the modes files to differ in these near-zero coefficients.
