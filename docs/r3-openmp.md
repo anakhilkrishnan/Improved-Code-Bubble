@@ -16,7 +16,7 @@ Status: 2026-12-22. Your decision of that day: the OpenMP build is now the top p
 
 - **Going from 32³ to 64³ boxes cuts each such field by 31 %,** and the cells that halo exchanges fill by the same share.
 - **With MPI only, large boxes cost balance:** fewer, bigger boxes are harder to spread evenly over 96 ranks. With threads, a rank splits its large boxes into tiles, one per thread, so the boxes can grow without idle cores.
-- **A new box layout changes results at round-off** (hypre's matrix is numbered by box, and the GMRES path changes with it). That is within the bar you set for Round 3.
+- **A new box layout changes results at round-off** (hypre's matrix is numbered by box, and the GMRES path changes with it). That is within the bar you set for Round 3. The wall case does so; the drop case does not yet (`docs/r3-max-grid-size.md`, section 5).
 
 **Memory that each rank holds for itself goes down with fewer ranks.** In your runs most memory lies outside AMReX's arrays (`wall-medium`, np = 96: peaks of 649–862 MB per rank against 169–232 MB of arrays). Part of it is per rank whatever the work: the MPI library and its buffers, hypre's setup, AMReX's communication caches, and the outer-layer pattern dictionary, which holds a copy of the same patterns on every rank that meets them. Fewer ranks hold fewer such copies. How much this saves will be measured (step 4), not guessed.
 

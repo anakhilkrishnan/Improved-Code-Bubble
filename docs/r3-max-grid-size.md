@@ -83,7 +83,7 @@ In the drop's first-step rows, velocities are still tiny (about 1e-10), so a rel
 **The drop:** the differences start in the non-fluid region, right from the first step:
 - **Where:** in the ghost-fluid band outside the drop, 1 to 6 cells beyond the interface, where that band reaches the domain walls (the largest within 0–4 cells of a wall). The drop's surface (radius 7 in a box of half-width 8) comes within 4 cells of the walls in the local case and within 8 in `drop-small`. Farther from the walls the band agrees to round-off.
 - **How large:** up to 0.3–0.5 % of the velocities in that band after one step, and 0.2 % after 4 steps.
-- **Not caused by AMR:** the same happens on a single level (section 7).
+- **Not caused by AMR:** the same happens on a single level (section 9).
 - **Not every change of boxes shows it:** `drop-small` at 32 and 64 agree after one step, at 32 and 128 they do not; locally 16 against 32 and 32 against 64 both differ.
 - **How it reaches the liquid:** the level set is moved with these velocities on the non-fluid side of its tube, and reinitialisation carries the difference to the interface: after 4 steps the drop's level set in the liquid differs by up to 8e-5 in length (the cell is 0.25; 32 against 64), and the velocities and pressure follow.
 
