@@ -1,0 +1,18 @@
+Patch 0033 (newest entry in CHANGES.md: ## 0033: Round 3: what a larger max_grid_size does; a box-independent checkpoint compare (2026-12-23))
+Commit 9a9e2a6, 0 changed tracked files under Src/ and Exec/; host cfdlab-ada2000
+Finished Wed Dec 23 02:09:56 PM IST 2026, after 17 min
+OpenMP build: drop: yes; wall: yes; threads per rank: 1 2 4
+Times are TinyProfiler totals and hypre's GMRES solve, the maximum over the ranks.
+
+drop np 1: IDENTICAL against p0025 | run time 157.5 s (p0025: 166.8 s) | hypre solve 31.74 s (p0025: 31.77 s)
+drop np 1, 2 threads: IDENTICAL against 1 thread | run time 152.4 s (1 thread: 157.5 s) | hypre solve 31.71 s (1 thread: 31.74 s)
+drop np 1, 4 threads: IDENTICAL against 1 thread | run time 149.4 s (1 thread: 157.5 s) | hypre solve 31.57 s (1 thread: 31.74 s)
+drop np 8: IDENTICAL against p0025 | run time 40.03 s (p0025: 41.07 s) | hypre solve 9.278 s (p0025: 9.165 s)
+drop np 8, 2 threads: IDENTICAL against 1 thread | run time 39.22 s (1 thread: 40.03 s) | hypre solve 9.227 s (1 thread: 9.278 s)
+drop np 8, 4 threads: IDENTICAL against 1 thread | run time 38.42 s (1 thread: 40.03 s) | hypre solve 9.144 s (1 thread: 9.278 s)
+wall np 1: IDENTICAL against p0025 | run time 112.6 s (p0025: 112.9 s) | hypre solve 42.26 s (p0025: 42.02 s)
+wall np 1, 2 threads: IDENTICAL against 1 thread | run time 110.4 s (1 thread: 112.6 s) | hypre solve 42.45 s (1 thread: 42.26 s)
+wall np 1, 4 threads: IDENTICAL against 1 thread | run time 108.7 s (1 thread: 112.6 s) | hypre solve 42.21 s (1 thread: 42.26 s)
+wall np 8: IDENTICAL against p0025 | run time 33.65 s (p0025: 33.4 s) | hypre solve 14.21 s (p0025: 14.14 s)
+wall np 8, 2 threads: IDENTICAL against 1 thread | run time 33.4 s (1 thread: 33.65 s) | hypre solve 14.14 s (1 thread: 14.21 s)
+wall np 8, 4 threads: IDENTICAL against 1 thread | run time 33.16 s (1 thread: 33.65 s) | hypre solve 14.05 s (1 thread: 14.21 s)
