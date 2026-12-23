@@ -235,16 +235,18 @@ Checks as in 9.1 (1, 2, 3 and 4 threads; 2 ranks × 2 threads; the wall; AMReX 2
 
 **Memory with threads.** Each thread allocates through its own area of the C library's allocator (glibc gives each thread an "arena"). Memory freed in one area is reused only by that area, so a process's peak (VmHWM) can grow with the thread count even when AMReX's arrays do not. If the memory logs show that, `MALLOC_ARENA_MAX=2` (or 4) in the environment of the run caps the number of areas, at some cost in allocation speed. Not tried here.
 
-**What to run** (after `git pull`; the build picks up the new files by itself):
+**What to run** (after `git pull`; the build picks up the new files by itself; the runs are labelled p0040), in two calls, one per rank count, so that no run is made twice:
 
 ```bash
 cd /data/Akhil/Improved-Code-Bubble/Exec
-bash test_this_patch_on_threadripper.sh --np "1 8" --threads "1 2 4"
+bash test_this_patch_on_threadripper.sh --np 1 --threads "1 2 4 8 16"
+mv results-p0040/summary-p0040.txt results-p0040/summary-p0040-np1.txt   # the second call writes its own summary
+bash test_this_patch_on_threadripper.sh --np 8 --threads "1 2 4"
 ```
 
-- **Expect:** every compare IDENTICAL: the 1-thread runs against your p0033 runs, and the 2- and 4-thread runs against this patch's 1-thread runs.
-- **For more threads per rank,** a second call with only one rank: `bash test_this_patch_on_threadripper.sh --np 1 --threads "8 16"` (keep ranks × threads within the cores the machine has free).
-- **Send back:** the folder `Exec/results-p<N>/` the script fills (commit and push it, as before). From the profiles I will read how each threaded region scales and what is left on one thread.
+- **Expect:** every compare IDENTICAL: the 1-thread runs against your p0033 runs, and each threaded run against this patch's 1-thread run.
+- **Thread counts:** keep ranks × threads within the cores the machine has free (16 threads at 1 rank, 32 at 8 ranks × 4 above); drop the largest count if the machine is shared at the time.
+- **Send back:** the folder `Exec/results-p0040/` the script fills (commit and push it, as before). From the profiles I will read how each threaded region scales and what is left on one thread.
 - **The script runs threaded runs with `mpirun --bind-to none`** (section 6): enough for these checks and a first look at the times. Binding each rank to its own cores, for the timings of step 4, comes with step 4.
 
 **Next, as you decide:** step 4 (ranks × threads per node, and `max_grid_size` 64) needs your Threadripper numbers first; the decisions open from this work are `ghost.bc_fill_beside_box = 1` (0036) and `ghost.fallback_avg_fix = 1` (0037) as defaults, and later hypre's threads (step 5).
