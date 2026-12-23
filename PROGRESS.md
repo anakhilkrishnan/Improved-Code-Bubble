@@ -137,7 +137,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 
 **The OpenMP build** (`docs/r3-openmp.md`, section 3):
 - [x] ~~**Step 1, ground work**~~ (0031; note, section 7): the code compiles with OpenMP (the tagging loops' directive lacked `amrex::`); Eigen's own threading is off (`Src/Header/EigenConfig.H`); the 5 existing OpenMP regions checked; `run_test.sh` and the test script take a thread count. Locally the OpenMP build gives results identical to 0027's at 1 and 2 threads per rank, on AMReX 24.11 and 26.04
-  - [x] ~~Your AMReX 26.04 with OpenMP on the Threadripper~~ (p0033, 2026-12-23): built with the updated `build_deps.sh` (variant `build3d-memprof-omp`); both cases at 1 and 8 ranks × 1, 2, 4 threads all identical (to p0025, and to the 1-thread runs); 3–5 % faster at 4 threads from AMReX's own loops. The cluster's build later
+  - [x] ~~Your AMReX 26.04 with OpenMP on the Threadripper~~ (p0033, 2026-12-23): built with the updated `build_deps.sh` (variant `build3d-memprof-omp`); both cases at 1 and 8 ranks × 1, 2, 4 threads all identical (to p0025, and to the 1-thread runs); 1.5–5 % faster at 4 threads from AMReX's own loops. The cluster's build later
 - [ ] **Step 2, the heavy loops, in profile order:** cut-cell fits; outer-layer fits; level set; our Poisson code; fills, boundary conditions and masks. One commit each, each run at 1 and several threads
 - [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small
 - [ ] **Step 4, ranks × threads per node and larger boxes** (`max_grid_size` 32 and 64): memory and halo traffic measured. Changes results at round-off (box layout), within the Round 3 bar

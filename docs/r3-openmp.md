@@ -108,7 +108,7 @@ To build the solver against it, point the `AMREX` line of `build-local.sh` in bo
 
 - **What runs on threads so far:** AMReX's own copies, fills and interpolations, which are threaded inside the library, and the 5 regions above. The solver's own loops come in step 2. This 2-core machine cannot say what that gains: the same 1-thread drop run took 33 s once and 40 s another time. Your Threadripper runs will show it.
 - **The test tools take a thread count** (section 6), and a threaded run is compared with the 1-thread run of the same patch.
-- **Confirmed on the Threadripper (p0033, 2026-12-23,** `Exec/results-p0033/summary-p0033.txt`): AMReX 26.04 with OpenMP; both cases at 1 and 8 ranks, each at 1, 2 and 4 threads per rank. All 1-thread runs identical to p0025, all 2- and 4-thread runs identical to the 1-thread run. Time with 4 threads: drop 157.5 → 149.4 s at 1 rank and 40.03 → 38.42 s at 8 ranks; wall 112.6 → 108.7 s and 33.65 → 33.16 s (3–5 %, from AMReX's own threaded loops; the runs did not test hyperthreads).
+- **Confirmed on the Threadripper (p0033, 2026-12-23,** `Exec/results-p0033/summary-p0033.txt`): AMReX 26.04 with OpenMP; both cases at 1 and 8 ranks, each at 1, 2 and 4 threads per rank. All 1-thread runs identical to p0025, all 2- and 4-thread runs identical to the 1-thread run. Time with 4 threads: drop 157.5 → 149.4 s at 1 rank and 40.03 → 38.42 s at 8 ranks; wall 112.6 → 108.7 s and 33.65 → 33.16 s (1.5–5 %, from AMReX's own threaded loops; the runs did not test hyperthreads).
 
 ## 8. The other libraries: what each needs (2026-12-22)
 

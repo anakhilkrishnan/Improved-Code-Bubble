@@ -673,7 +673,7 @@ Each entry gives:
 - **Item:** Round 3, the OpenMP build: step 1 on your side, and your runs for `docs/r3-max-grid-size.md` (section 8)
 - **Files:** `Exec/results-p0033/`: your six files of the size-64 runs, byte for byte, renamed `profile-<case>-np8-m64-p0033.txt`, `memlog-<case>-np8-m64-p0033`, `layout-diff-<case>-np8-m64-p0033.txt` (the test script's files of p0033 you committed in `acf209d`); `docs/r3-max-grid-size.md` (status, new section 10); `docs/r3-openmp.md` (status, section 7); `PROGRESS.md`; `CHANGES.md`.
 - **What and why:**
-  - **Step 1 confirmed:** with AMReX 26.04 built with OpenMP, both cases at 1 and 8 ranks, each at 1, 2 and 4 threads per rank, identical to p0025 and to the 1-thread runs. 3–5 % less time at 4 threads, from AMReX's own threaded loops.
+  - **Step 1 confirmed:** with AMReX 26.04 built with OpenMP, both cases at 1 and 8 ranks, each at 1, 2 and 4 threads per rank, identical to p0025 and to the 1-thread runs. 1.5–5 % less time at 4 threads, from AMReX's own threaded loops.
   - **Size 64 at 8 ranks:** the drop 8 % faster, its arrays 18–25 % lower at their peak; the wall 7 % slower, its busiest rank's arrays and process peak higher, the waiting in ghost-cell fills nearly doubled: the balance loss with MPI only predicted in the note's section 3. Results at round-off in both; the drop's box dependence (note, section 5) does not show at this layout.
 - **Effect on results:** none (no solver code touched).
 - **Checked by Claude:** the six files equal your uploads byte for byte; the note's numbers were read from the profiles and memory logs by script.
