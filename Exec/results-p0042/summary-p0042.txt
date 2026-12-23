@@ -1,0 +1,12 @@
+Patch 0042 (newest entry in CHANGES.md: ## 0042: OpenMP step 2: the cut-cell fits at more than one rank; threads in the SLURM script; the cluster plan (2026-12-23))
+Commit ee5ea81, 0 changed tracked files under Src/ and Exec/; host cfdlab-ada2000
+Finished Wed Dec 23 08:24:40 PM IST 2026, after 3 min
+OpenMP build: drop: yes; wall: yes; threads per rank: 1 2 4
+Times are TinyProfiler totals and hypre's GMRES solve, the maximum over the ranks.
+
+drop np 8: IDENTICAL against p0041 | run time 38.27 s (p0041: 39.43 s) | hypre solve 9.176 s (p0041: 9.207 s)
+drop np 8, 2 threads: IDENTICAL against 1 thread | run time 28.85 s (1 thread: 38.27 s) | hypre solve 9.122 s (1 thread: 9.176 s)
+drop np 8, 4 threads: IDENTICAL against 1 thread | run time 22.48 s (1 thread: 38.27 s) | hypre solve 8.023 s (1 thread: 9.176 s)
+wall np 8: IDENTICAL against p0041 | run time 32.81 s (p0041: 33.19 s) | hypre solve 14.18 s (p0041: 14.15 s)
+wall np 8, 2 threads: IDENTICAL against 1 thread | run time 27.74 s (1 thread: 32.81 s) | hypre solve 13.73 s (1 thread: 14.18 s)
+wall np 8, 4 threads: IDENTICAL against 1 thread | run time 26.1 s (1 thread: 32.81 s) | hypre solve 14 s (1 thread: 14.18 s)
