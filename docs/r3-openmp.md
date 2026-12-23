@@ -69,26 +69,22 @@ The bar you set for Round 3 allows round-off wherever threads change the order o
 
 ## 5. Building AMReX with OpenMP
 
-On the Threadripper, from your AMReX 26.04 source folder (the one with the `configure` script), keeping your current install untouched:
+**On the Threadripper,** AMReX 26.04 was built by your `build_deps.sh` (in the folder that holds `amrex-26.04/`), which runs AMReX's `./configure` in a scratch copy of `amrex-26.04/src` for each variant and keeps only the installs. Its updated version (2026-12-23, sent in the conversation) adds one variant, `build3d-memprof-omp`: the same settings as `build3d-memprof` (TinyProfiler, memory profiler, no EB) plus `--with-omp=yes`, and a check after the install that `AMReX_Config.H` has `AMREX_USE_OMP`. The other variants keep `--with-omp=no`, and the script skips every variant already installed, so only the new one is built:
 
 ```bash
-cd /data/mahesh/softwares/amrex-26.04
-grep -n "AMREX_INSTALL_DIR\|USE_OMP\|PROFILE" GNUmakefile   # expect: .../build3d-memprof, USE_OMP = FALSE, TINY_PROFILE = TRUE, MEM_PROFILE = TRUE
-cp GNUmakefile GNUmakefile.build3d-memprof                  # untouched copy of the current settings
-sed -i -e 's|^AMREX_INSTALL_DIR = .*|AMREX_INSTALL_DIR = /data/mahesh/softwares/amrex-26.04/build3d-memprof-omp|' \
-       -e 's|^USE_OMP = .*|USE_OMP = TRUE|' GNUmakefile
-grep -n "AMREX_INSTALL_DIR\|USE_OMP\|PROFILE" GNUmakefile   # expect: .../build3d-memprof-omp, USE_OMP = TRUE, the two profilers as before
-make -j 16 && make install
-grep -c AMREX_USE_OMP build3d-memprof-omp/include/AMReX_Config.H   # expect 2 or more; 0 means OpenMP is off
-grep -c fopenmp build3d-memprof-omp/lib/pkgconfig/amrex.pc          # expect 1 or more
+cd /data/mahesh/softwares              # the folder with build_deps.sh and amrex-26.04/
+cp build_deps.sh build_deps.sh.orig    # keep your current script
+cp /path/to/the/new/build_deps.sh .    # the updated script
+bash build_deps.sh amrex -j 16         # expect: four "already installed, skipping", then "Building AMReX 26.04 -> build3d-memprof-omp"
+grep -c AMREX_USE_OMP amrex-26.04/build3d-memprof-omp/include/AMReX_Config.H   # expect 1 or more
+grep -c fopenmp amrex-26.04/build3d-memprof-omp/lib/pkgconfig/amrex.pc          # expect 1 or more
 ```
 
-- **If the first `grep` shows other settings,** send me its output before building.
-- **The objects of the OpenMP build go to their own folder** (`tmp_build_dir/o/...OMP...`), so `build3d-memprof` is not touched.
+- **Checked here (2026-12-23):** the updated script, run for real on AMReX 26.04 with the other four variants present, skipped them, built and installed `build3d-memprof-omp` (OpenMP, TinyProfiler and memory profiler all in `AMReX_Config.H`; `-fopenmp` in `amrex.pc`) and removed its scratch copy; with a stand-in for `make`, a plain variant still gets `USE_OMP = FALSE`. Both solvers built against it. The local drop at 1 and 2 threads and the wall at 2 threads gave checkpoints and `Data.dat` identical to the earlier runs, the drop's modes files identical to the earlier AMReX 26.04 run, and the memory log was written as before.
 - **hypre stays as it is for now:** without OpenMP, called by one thread per rank. Its OpenMP build is step 5 (section 8).
-- **On the cluster** the same, from the AMReX 24.11 source folder, with `build3d-tp-mem` → `build3d-tp-mem-omp`. Not needed before the cluster runs.
+- **On the cluster** AMReX 24.11 was built another way; its OpenMP install (`build3d-tp-mem` → `build3d-tp-mem-omp`) is not needed before the cluster runs. When it is, send me how the current install was built.
 
-To build the solver against it, point the `AMREX` line of your `build-local.sh` at `build3d-memprof-omp`. Until step 1 is confirmed, keep a copy of the old line to switch back.
+To build the solver against it, point the `AMREX` line of `build-local.sh` in both case folders at `/data/mahesh/softwares/amrex-26.04/build3d-memprof-omp`. Until step 1 is confirmed, keep the old line, commented out, to switch back.
 
 ## 6. Running with threads
 

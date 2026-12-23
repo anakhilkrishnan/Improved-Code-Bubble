@@ -657,3 +657,12 @@ Each entry gives:
   - **`chk_layout_diff.py`:** `compare_runs.sh` and `chk_diff.py` need the same boxes in both runs; this script compares two checkpoints cell by cell, whatever the boxes, for fluid and non-fluid cells separately.
 - **Effect on results:** none (no solver code touched).
 - **Checked by Claude:** the runs at the inputs' own sizes give checkpoints and `Data.dat` identical to the earlier reference runs; `chk_layout_diff.py` reports a run against itself as identical (exit 0), runs on 1 and 2 ranks as round-off, and a missing run with exit 2; it runs through the wall folder's link. The note's numbers were read from the profiles, memory logs, solver logs and checkpoints by script.
+
+## 0034: Notes: building AMReX with OpenMP on the Threadripper with build_deps.sh (2026-12-23)
+
+- **Commit:** "Notes: building AMReX with OpenMP on the Threadripper with build_deps.sh", on `main`
+- **Item:** Round 3, the OpenMP build, step 1 (your side)
+- **Files:** `docs/r3-openmp.md` (section 5 rewritten), `PROGRESS.md` (step 1), `CHANGES.md`. Not in the repository: your `build_deps.sh`, updated and sent in the conversation.
+- **What and why:** section 5 assumed an AMReX folder with a `GNUmakefile` to edit. On the Threadripper AMReX 26.04 was built by `build_deps.sh`, which runs `./configure` in a scratch copy of the sources for each variant and keeps only the installs, so those commands would not have worked there. The updated `build_deps.sh` adds the variant `build3d-memprof-omp`: `build3d-memprof` (TinyProfiler, memory profiler, no EB) plus `--with-omp=yes`, and a check after the install that OpenMP went in. The other variants keep `--with-omp=no`; installed variants are skipped, so only the new one is built.
+- **Effect on results:** none (no solver code touched).
+- **Checked by Claude:** the updated script run for real on AMReX 26.04 (the other four variants present and skipped; the new one built and installed with OpenMP, TinyProfiler and the memory profiler); both solvers built against it; the local drop at 1 and 2 threads and the wall at 2 threads identical to the earlier runs (checkpoints, `Data.dat`; the drop's modes files against the earlier AMReX 26.04 run); with a stand-in for `make`, a plain variant still configured without OpenMP.

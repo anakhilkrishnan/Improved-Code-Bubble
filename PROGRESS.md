@@ -137,7 +137,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 
 **The OpenMP build** (`docs/r3-openmp.md`, section 3):
 - [x] ~~**Step 1, ground work**~~ (0031; note, section 7): the code compiles with OpenMP (the tagging loops' directive lacked `amrex::`); Eigen's own threading is off (`Src/Header/EigenConfig.H`); the 5 existing OpenMP regions checked; `run_test.sh` and the test script take a thread count. Locally the OpenMP build gives results identical to 0027's at 1 and 2 threads per rank, on AMReX 24.11 and 26.04
-  - [ ] Your AMReX 26.04 with OpenMP on the Threadripper (note, section 5), then the test script with threads (below); the cluster's later
+  - [ ] Your AMReX 26.04 with OpenMP on the Threadripper: the updated `build_deps.sh` (2026-12-23) adds the variant `build3d-memprof-omp` (note, section 5); then `build-local.sh` pointed at it in both case folders, and the test script with threads (below); the cluster's later
 - [ ] **Step 2, the heavy loops, in profile order:** cut-cell fits; outer-layer fits; level set; our Poisson code; fills, boundary conditions and masks. One commit each, each run at 1 and several threads
 - [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small
 - [ ] **Step 4, ranks × threads per node and larger boxes** (`max_grid_size` 32 and 64): memory and halo traffic measured. Changes results at round-off (box layout), within the Round 3 bar
