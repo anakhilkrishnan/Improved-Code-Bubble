@@ -227,11 +227,11 @@ Checks as in 9.1 (1, 2, 3 and 4 threads; 2 ranks × 2 threads; the wall; AMReX 2
 | | `drop-small` | `wall-small` |
 |---|---|---|
 | this solver's loops, threaded in 0037–0040 | about 62 % | about 40 % |
-| AMReX's own work (ghost-cell exchanges and fills, copies, `setVal`), threaded inside AMReX since step 1 | about 9 % | about 6 % |
+| AMReX's own work (ghost-cell exchanges and fills, copies, `setVal`, interpolation), threaded inside AMReX since step 1 | about 9 % | about 7 % |
 | hypre (solve, set-up, its assembly): one thread per rank until step 5 | about 24 % | about 48 % |
-| the rest on one thread (each below 0.5 %: boundary fills of our own, masks, the tube identification, the bubble volumes and details, files) | about 5 % | about 6 % |
+| the rest on one thread (each below 0.5 %: boundary fills of our own, masks, the tube identification, the bubble volumes and details, files; and freeing the intercept records, section 9.4) | about 5 % | about 4 % |
 
-**What that allows** (Amdahl's law, per rank, if the threaded parts scaled perfectly): the drop about 2.1 times faster at 4 threads, 2.6 at 8, 3.0 at 16; the wall about 1.5 at 4 and 1.7 at 8. hypre is the limit, and in the wall decisively: step 5 (hypre with OpenMP) is where the wall's gain lies. Its threads change results with the thread count (section 8), so that is your decision when we get there.
+**What that allows** (Amdahl's law, per rank, if the threaded parts scaled perfectly): the drop about 2.1 times faster at 4 threads, 2.6 at 8, 3.0 at 16; the wall about 1.6 at 4 and 1.7 at 8. hypre is the limit, and in the wall decisively: step 5 (hypre with OpenMP) is where the wall's gain lies. Its threads change results with the thread count (section 8), so that is your decision when we get there.
 
 **Memory with threads.** Each thread allocates through its own area of the C library's allocator (glibc gives each thread an "arena"). Memory freed in one area is reused only by that area, so a process's peak (VmHWM) can grow with the thread count even when AMReX's arrays do not. If the memory logs show that, `MALLOC_ARENA_MAX=2` (or 4) in the environment of the run caps the number of areas, at some cost in allocation speed. Not tried here.
 
