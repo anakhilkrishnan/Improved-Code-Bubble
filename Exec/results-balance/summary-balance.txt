@@ -1,0 +1,47 @@
+Balance of the cut-cell fits; Thu Dec 24 03:38:54 PM IST 2026; host cfdlab-ada2000; commit c2a9b9d
+A: ghost.cut_fit_cache = 2, fits spread over all ranks. B: 3, every rank fits its own cut cells. 1 thread per rank.
+
+wall-small, 64 ranks
+  seconds                                                            A         B
+  whole run                                                    337.900    14.100   B/A = 0.042
+  cut-cell work on own cells: average rank                       5.856     0.116   
+  cut-cell work on own cells: busiest rank                       5.985     0.384   
+    busiest / average (velocity part)                            0.000     4.867   times
+  cut-cell fits handed out: computing, average rank              1.280     0.000   
+  cut-cell fits handed out: preparing and exchange, average     42.820     0.000   
+  ALL CUT-CELL WORK on the busiest rank (sum of the above)      50.085     0.384   
+  imbalance: busiest - average rank, own cells                   0.129     0.268   0.0 % and 1.9 % of the run
+  waiting in the exchanges, average rank                       112.430     4.745   
+  other interface work (outer layers, level set): average        0.302     0.441   
+  other interface work (outer layers, level set): busiest        1.720     2.375   
+  largest relative difference between the two: 6.8e-12
+
+drop-medium, 32 ranks
+  seconds                                                            A         B
+  whole run                                                    133.400   167.100   B/A = 1.253
+  cut-cell work on own cells: average rank                       1.337     2.251   
+  cut-cell work on own cells: busiest rank                       1.596     3.230   
+    busiest / average (velocity part)                            1.361     1.387   times
+  cut-cell fits handed out: computing, average rank             17.793     0.000   
+  cut-cell fits handed out: preparing and exchange, average      7.917     0.000   
+  ALL CUT-CELL WORK on the busiest rank (sum of the above)      27.306     3.230   
+  imbalance: busiest - average rank, own cells                   0.259     0.979   0.2 % and 0.6 % of the run
+  waiting in the exchanges, average rank                         9.815    16.822   
+  other interface work (outer layers, level set): average        8.795    11.684   
+  other interface work (outer layers, level set): busiest       11.520    15.211   
+  largest relative difference between the two: 7.0e-11
+
+wall-medium, 32 ranks
+  seconds                                                            A         B
+  whole run                                                    251.100   284.600   B/A = 1.133
+  cut-cell work on own cells: average rank                       1.963     2.964   
+  cut-cell work on own cells: busiest rank                       2.371     3.898   
+    busiest / average (velocity part)                            1.422     1.364   times
+  cut-cell fits handed out: computing, average rank             24.050     0.000   
+  cut-cell fits handed out: preparing and exchange, average     12.218     0.000   
+  ALL CUT-CELL WORK on the busiest rank (sum of the above)      38.639     3.898   
+  imbalance: busiest - average rank, own cells                   0.408     0.934   0.2 % and 0.3 % of the run
+  waiting in the exchanges, average rank                        21.436    36.859   
+  other interface work (outer layers, level set): average       11.117    18.422   
+  other interface work (outer layers, level set): busiest       16.229    26.389   
+  largest relative difference between the two: 2.2e-09
