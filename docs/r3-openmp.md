@@ -460,7 +460,7 @@ Seconds, the slowest rank; all runs but the first use 32 cores:
 - **hypre gains from threads as it does from ranks.** At 8 × 4 its solve is 2.3 (drop) and 2.7 times (wall) faster than with today's hypre, and 2.6 and 3.2 times with binding; 32 ranks give the same 4.4 s in the wall and 2.7 against 3.1 s in the drop. Memory speed limits it less than section 12.3 assumed.
 - **8 × 4 is level with 32 × 1:** 8 % slower in the drop, 4 % faster in the wall. With today's hypre it was 1.7 and 2.1 times slower.
 - **Binding each rank to its own 4 cores saves 17 % (drop) and 20 % (wall)** of the whole run, in our loops as well as in hypre. A likely reason: this processor's 32 cores form 4 groups of 8, each with its own cache, and unbound threads of one rank spread over the groups. One pair of runs each, so the size is indicative.
-- **Memory: no saving yet.** The process peaks of all ranks together are about 6–7 GB (drop) and 5–8 GB (wall) at 32 × 1, and about 6 GB and 5–6 GB at 8 × 4. As section 1 says, the ghost-cell saving comes from larger boxes, not from threads alone: that is the next run.
+- **Memory: no saving yet.** The logs give the smallest and largest process peak, so the total over the ranks lies between 5.9 and 7.6 GB (drop) and 4.8 and 10.1 GB (wall) at 32 × 1, and between 6.0 and 6.2 GB and 4.8 and 6.1 GB at 8 × 4: no clear drop. As section 1 says, the ghost-cell saving comes from larger boxes, not from threads alone: that is the next run.
 
 ### 12.5 Next on the Threadripper: the other bound mixes, and larger boxes
 
