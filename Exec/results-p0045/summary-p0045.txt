@@ -1,0 +1,10 @@
+Patch 0045 (newest entry in CHANGES.md: ## 0045: The cut-cell fits in reduced form, behind a switch (2026-12-24))
+Commit 7eea6f6, 0 changed tracked files under Src/ and Exec/; host cfdlab-ada2000
+Finished Thu Dec 24 02:36:49 PM IST 2026, after 2 min
+OpenMP build: drop: yes; wall: yes; threads per rank: 1 4
+Times are TinyProfiler totals and hypre's GMRES solve, the maximum over the ranks.
+
+drop np 8: IDENTICAL against p0042 | run time 37.89 s (p0042: 38.27 s) | hypre solve 9.141 s (p0042: 9.176 s)
+drop np 8, 4 threads: IDENTICAL against 1 thread | run time 23.45 s (1 thread: 37.89 s) | hypre solve 8.874 s (1 thread: 9.141 s)
+wall np 8: IDENTICAL against p0042 | run time 32.61 s (p0042: 32.81 s) | hypre solve 14.12 s (p0042: 14.18 s)
+wall np 8, 4 threads: IDENTICAL against 1 thread | run time 24.12 s (1 thread: 32.61 s) | hypre solve 12.96 s (1 thread: 14.12 s)
