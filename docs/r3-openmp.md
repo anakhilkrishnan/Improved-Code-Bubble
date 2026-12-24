@@ -476,6 +476,39 @@ bash test_hypre_openmp_on_threadripper.sh --hypre-omp $H --runs "16x2b 8x4b 4x8b
 
 The 32 × 1 run must be IDENTICAL to p0042; the others agree to round-off (1e-10 in the drop, 1e-9 in the wall).
 
+**Results (2026-12-24).** 32 × 1 is IDENTICAL to p0042 and as fast to within 0.03 s; the others differ by at most 4.7e-11 (drop) and 3.1e-9 (wall). All on 32 cores, seconds; memory is the process peak summed over the ranks, known only as a range (the logs give the smallest and the largest rank):
+
+| ranks × threads, boxes | drop | total peak | AMReX's arrays | wall | total peak | AMReX's arrays |
+|---|---|---|---|---|---|---|
+| 32 × 1, 32³, today's hypre | 12.95 | 5.9–7.6 GB | 1.4–1.9 GB | 12.37 | 4.9–10.1 GB | 1.3–2.6 GB |
+| 16 × 2, 32³ | 13.02 | 5.8–6.7 | 1.5–1.7 | 11.46 | 4.8–7.3 | 1.5–1.9 |
+| 8 × 4, 32³ | 14.05 | 6.0–6.2 | 1.6 | 11.79 | 4.8–6.1 | 1.4–1.7 |
+| 4 × 8, 32³ | 16.35 | 5.9 | 1.6 | 13.16 | 5.1–5.6 | 1.4–1.7 |
+| **16 × 2, 64³** | **12.20** | 5.4–6.8 | 1.2–1.4 | **11.16** | 4.7–7.4 | 1.1–1.9 |
+| 8 × 4, 64³ | 12.73 | 5.5–5.7 | 1.2–1.3 | 13.43 | 4.0–7.7 | 1.1–1.7 |
+| 4 × 8, 64³ | 14.39 | 5.4–5.6 | 1.2–1.3 | 13.25 | 4.7–5.4 | 1.2–1.5 |
+
+(Threaded rows: the OpenMP hypre, each rank bound to its cores.)
+
+- **The best mix is 16 × 2 with 64³ boxes:** 6 % (drop) and 10 % (wall) faster than 32 ranks on the same cores.
+- **Memory: a small saving in the drop, none that can be shown in the wall.** At 8 × 4 with 64³ boxes the drop's total is 4–28 % below 32 × 1. 64³ boxes cut AMReX's arrays by 18–25 % there, but the arrays are only about a quarter of a process; the rest (stored fits and factors, patterns, hypre) does not change with ranks, threads or boxes.
+- **64³ boxes need enough ranks to balance:** at 8 × 4 they make the wall 14 % slower, at 16 × 2 3 % faster.
+
+**Where the time goes at 16 × 2, 64³** (average over the ranks, seconds):
+
+| | drop | share | wall | share |
+|---|---|---|---|---|
+| hypre: solve and set-up | 3.3 | 27 % | 5.3 | 48 % |
+| cut-cell fits: computing | 2.9 | 24 % | 1.1 | 10 % |
+| cut-cell fits: hand-over between ranks | 1.1 | 9 % | 0.4 | 4 % |
+| ghost-cell fills, copies, waiting | 1.7 | 14 % | 2.2 | 20 % |
+| outer-layer fits and patterns | 1.1 | 9 % | 0.5 | 4 % |
+| matrix assembly and hand-over to hypre | 0.6 | 4 % | 0.8 | 7 % |
+| level set | 0.6 | 5 % | 0.1 | 1 % |
+| everything else | 1.1 | 9 % | 0.7 | 6 % |
+
+**What follows.** Threads and ranks use the same 32 cores about equally well, so the next large gain has to come from doing less work, not from sharing it differently. The cut-cell fits are the first candidate, for time in the drop, for memory in both cases, and for the GPU: each cut cell now keeps its own factorization (26 unknowns) and solves with it in every pass, while a pass uses only the ghost velocity (3 numbers) and 4 numbers per intercept of the result. Storing the weights of those few outputs would make a pass a gather and a few dot products, the form a GPU wants (rule P2), with less to store. Not tried; it changes results at round-off, so it is a commit to discuss beforehand (section 4).
+
 ### 12.6 On the cluster, when it is back
 
 At 48 × 2 and 24 × 4 today's hypre would lose cores just as it did here, so the threaded runs of section 11.3 are better made with an OpenMP hypre from the start. The order: AMReX with OpenMP (section 11.2); the three 96 × 1 runs with today's hypre, which close the open checks; an OpenMP build of hypre 2.32.0 next to the current one; then the threaded runs with it (`EXE=$PWD/run-hypre-omp.exe` in front of `sbatch`; `slurm_test.sh` already binds the ranks).
