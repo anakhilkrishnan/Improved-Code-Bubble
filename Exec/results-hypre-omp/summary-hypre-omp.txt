@@ -1,0 +1,21 @@
+hypre with OpenMP against today's hypre; Thu Dec 24 11:59:21 AM IST 2026; host cfdlab-ada2000; commit ab9f2eb
+OpenMP hypre: /data/mahesh/softwares/hypre-2.30.0-omp/src/hypre ("2.30.0")
+Times in seconds, the maximum over the ranks (TinyProfiler). Iterations: summed over the run's solves.
+
+drop
+  ranks x threads, hypre          total    solve    setup  no hypre  iterations         compare
+  8 x 1, OpenMP                   38.29    9.226   0.9243     28.14  162 (largest 12)   IDENTICAL to p0042
+  8 x 4, today's                  22.49    8.085    0.862     13.54  162 (largest 12)   largest relative difference 0.0e+00
+  8 x 4, OpenMP                   16.83    3.446   0.4193     12.96  169 (largest 12)   largest relative difference 2.4e-11
+  8 x 4, OpenMP, bound            14.05     3.13   0.3606     10.56  169 (largest 12)   largest relative difference 2.4e-11
+  16 x 2, OpenMP                  16.36    3.648   0.4822     12.23  166 (largest 12)   largest relative difference 4.7e-11
+  4 x 8, OpenMP                   21.57    4.436   0.5253     16.61  170 (largest 12)   largest relative difference 3.7e-11
+
+wall
+  ranks x threads, hypre          total    solve    setup  no hypre  iterations         compare
+  8 x 1, OpenMP                   34.38    14.46    3.199     16.72  144 (largest 10)   IDENTICAL to p0042
+  8 x 4, today's                  25.66    14.07    2.771      8.82  144 (largest 10)   largest relative difference 0.0e+00
+  8 x 4, OpenMP                   14.78    5.125    1.293      8.36  146 (largest 11)   largest relative difference 1.7e-09
+  8 x 4, OpenMP, bound            11.79    4.387    1.038      6.36  145 (largest 11)   largest relative difference 7.5e-10
+  16 x 2, OpenMP                  13.33    4.889     1.16      7.28  148 (largest 11)   largest relative difference 2.9e-09
+  4 x 8, OpenMP                    16.1    5.343    1.318      9.44  144 (largest 10)   largest relative difference 1.8e-09
