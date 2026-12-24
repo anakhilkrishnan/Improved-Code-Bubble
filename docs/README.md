@@ -1,6 +1,8 @@
 # Notes of the optimization effort
 
-What is planned and what is done: `PROGRESS.md`. Every patch: `CHANGES.md`. How to run the test cases: `Exec/Bubble-Drop/tests/README.md` and `Exec/Bubble-wall/tests/README.md`.
+These are the working notes of the effort, kept while it went on. "You" is Akhil, who ran the Threadripper and cluster tests; "I" and "Claude" is the AI assistant that wrote the changes and the notes. Files named `Exec/results-...` are raw test results.
+
+What is planned and what is done: `PROGRESS.md`. Every patch: `CHANGES.md`. The versions of the routines and how to go back to an older one: `SETTINGS.md`. How to run the test cases: `Exec/Bubble-Drop/tests/README.md` and `Exec/Bubble-wall/tests/README.md`.
 
 **The plan**
 
@@ -31,7 +33,7 @@ What is planned and what is done: `PROGRESS.md`. Every patch: `CHANGES.md`. How 
 | `poisson-hypre.md` | R1-8: the pressure solve, and what comes from hypre |
 | `r1-8-amrex-hypre-guide.md` | R1-8: how to couple AMReX to hypre well (a guide for anyone doing it), and what R1-8 changed, gained and how it was checked |
 | `r3-openmp.md` | Round 3, part 1: the OpenMP build. What threads will and will not change (ghost cells, memory, time, hypre), the steps, a rule for results with threads, how to build and run |
-| `r3-cut-cell-poly.md` | Round 3: the cut-cell fits in reduced form (`ghost.cut_fit_cache = 3`): the idea, accuracy, checks, your Threadripper runs, the balance over the ranks and its tests |
+| `r3-cut-cell-poly.md` | Round 3: the cut-cell fits in reduced form (`ghost.cut_fit_cache = 3`): the idea, accuracy, checks, your Threadripper runs, the balance over the ranks and its tests up to the size of the `-medium` cases |
 | `r3-max-grid-size.md` | Round 3: what a larger `amr.max_grid_size` does (memory, ghost cells, balance, time), how AMReX applies it per level, and the drop case's dependence on how boxes are cut |
 
 Code comments of the earlier pass cite further notes that are not in the repository (`PROGRESS.md`, Documentation).

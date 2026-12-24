@@ -1,6 +1,6 @@
 # Round 3: the cut-cell fits in reduced form (`ghost.cut_fit_cache = 3`)
 
-Status: 2026-12-24, 0046. Behind a switch: the code's default is still `ghost.cut_fit_cache = 2`, with unchanged results. Your decision of 2026-12-24: 3 is the setting of the Threadripper runs (the `-small` inputs), and it becomes the default only after the balance over many ranks is tested thoroughly (section 9). Your Threadripper results: section 7.
+Status: 2026-12-24, 0047. All inputs files set `ghost.cut_fit_cache = 3` (your decision of 2026-12-24). The code's own default is still 2, with unchanged results, until the balance over many ranks is tested on the cluster (section 9). Your Threadripper results: section 7, and with MPI only at the size of the `-medium` cases, section 9.5. Going back: `SETTINGS.md`.
 
 ## 1. In short
 
@@ -98,7 +98,9 @@ Commit 7eea6f6, files in `Exec/results-hypre-omp/` (names with `poly`). Whole ru
 - **Threads:** the 8 × 1 and 8 × 4 runs with today's hypre show the same differences from p0042 in every field.
 - **Memory,** the largest process peak: drop 733 → 395 MB per rank at 8 × 1 and 243 → 160 MB at 32 × 1; wall 749 → 628 MB and 322 → 289 MB.
 
-**Commands** (the first builds; since 0046 the `-small` inputs set 3 themselves):
+**The default (2) after 0045** (p0045, `Exec/results-p0045/`): 8 × 1 identical to p0042 and 8 × 4 identical to 8 × 1, drop and wall.
+
+**Commands** (the first builds; the inputs now set 3 themselves):
 
 ```bash
 cd Exec && bash test_this_patch_on_threadripper.sh --np 8 --threads "1 4"
@@ -189,35 +191,43 @@ Apart from part of the assembly, all of it falls on the same ranks: those that h
 - **Less work per cell:** the outer-layer fits in the same reduced form (section 8).
 - **A box-to-rank map weighted by the interface:** the solver has one (`lb.weighted = 1`, off by default). By my count it would bring the busiest rank's cut cells at 96 ranks from 2.5 to about 1.5 times the average. It would first need the fixed assignment of `lb.memory_order = 0`, or runs would no longer repeat (`docs/baseline-optimizations.md`, section 4).
 
-### 9.5 The tests before it becomes the default
+### 9.5 The tests before it becomes the code's default
 
-**1. Threadripper, now** (no build; six runs; my guess is about 20 minutes, most of it in the `-medium` cases, which need up to 90 GB of free memory; the script checks that):
+**1. Threadripper, done 2026-12-24** (`Exec/test_cut_fit_balance.sh`; files in `Exec/results-balance/`). MPI only, 1 thread per rank, today's hypre. Each case with 2 and with 3; `drop-medium` then repeated in the order 3, 2, 3, 2 (`repeat/`).
 
-```bash
-cd /data/Akhil/Improved-Code-Bubble && git pull
-cd Exec && bash test_cut_fit_balance.sh --dry-run
-bash test_cut_fit_balance.sh
-```
+`drop-medium`, 32 ranks, seconds:
 
-It runs each case with setting 2 and with setting 3 and reports the table of section 9.1:
+| run | whole run | cut-cell work, busiest rank | everything else, average rank |
+|---|---|---|---|
+| 3, repeat a | **108.5** | 2.5 | 106.6 |
+| 3, repeat c | **109.3** | 2.5 | 107.4 |
+| 2, repeat b | 133.6 | 27.3 | 106.6 |
+| 2, repeat d | 134.0 | 27.5 | 106.8 |
+| 2, first pair | 133.4 | 27.3 | 106.4 |
+| 3, first pair | 167.1 (disturbed) | 3.2 | 164.8 |
 
-| case | why |
-|---|---|
-| `wall-small`, 64 ranks (on hardware threads) | the worst ratio this machine can give: by my count 6–8 times the average |
-| `drop-medium`, 32 ranks | the cluster's test case, with 134,000 cut cells |
-| `wall-medium`, 32 ranks | the resolution of your production runs, with 171,000 cut cells |
+- **The reduced fits make `drop-medium` 19 % faster** (108.9 against 133.8 s, the averages of the repeats). The cut-cell work of the busiest rank falls from 27.4 to 2.5 s.
+- **The imbalance costs 0.6 % of the run.** The busiest rank has 1.36 times the average (by my count beforehand 1.55).
+- **Memory:** the largest process peak falls from about 1,175 to 831 MB per rank.
+- **Results:** 7.0e-11 between the two settings; 266 against 265 GMRES iterations over the run.
+- **The first run with 3 was slow because of the machine, not the setting.** In it, code that the setting does not touch (hypre's solve, copies, ghost-cell fills) took 1.5–2.4 times as long; in the other five runs the same code agrees to 1 %. The number of iterations was the same. What disturbed the machine is not known: the repeats show one memory node, no huge pages and no swapping, which rules out my guess about where arrays were placed.
 
-**2. Cluster, 2 nodes, when it is back:** each `-medium` case with 2 and with 3, at 96 × 1, and with 3 at 48 × 2:
+**The other two pairs are not clean measurements.**
+- `wall-medium`, 32 ranks: 251.1 s with 2 and 284.6 s with 3, in the same disturbed session. hypre's solve took 100 and 136 s, and its set-up 31 s with 2 against 16 s with 3, though neither depends on the setting. What does hold: the cut-cell work of the busiest rank fell from 38.6 to 3.9 s, its imbalance costs 0.3 % of the run, and the results agree to 2.2e-9. A repeat like the drop's is needed for the whole run.
+- `wall-small`, 64 ranks on hardware threads: 338 s with 2, because one rank ran about 10 times slower than the others in all its code, probably sharing its core with another program; 14.1 s with 3. The balance with 3 can be read: the busiest rank has 4.9 times the average (6–8 by my count), and that costs 1.9 % of the run.
+
+**2. Cluster, 2 nodes, when it is back:** each `-medium` case with 2 and with 3, at 96 × 1. The `-medium` inputs set 3 since 0047, so the run with 2 asks for it:
 
 ```bash
 cd Exec/Bubble-wall          # and the same in Exec/Bubble-Drop with inputs.drop-medium
-RUNS=1 sbatch tests/slurm_test.sh tests/inputs.wall-medium p0046-c2
-RUNS=1 sbatch tests/slurm_test.sh tests/inputs.wall-medium p0046-c3 ghost.cut_fit_cache=3
-RUNS=1 sbatch --exclusive --ntasks=48 --cpus-per-task=2 tests/slurm_test.sh tests/inputs.wall-medium p0046-c3 ghost.cut_fit_cache=3
+RUNS=1 sbatch tests/slurm_test.sh tests/inputs.wall-medium p0047-c2 ghost.cut_fit_cache=2
+RUNS=1 sbatch tests/slurm_test.sh tests/inputs.wall-medium p0047-c3
 ```
+
+With threads later, `--exclusive --ntasks=48 --cpus-per-task=2` in front of the script.
 
 **3. Cluster, 8 nodes** (384 × 1, `wall-medium` with 2 and with 3, in a partition that allows it). This is the run that tests section 9.2 and the table of 9.3 where it matters.
 
-The report for any two run folders: `bash test_cut_fit_balance.sh --report <run with 2> <run with 3>`.
+The report for any two run folders: `bash test_cut_fit_balance.sh --report <run with 2> <run with 3>`. Repeat a pair in the other order before believing a surprise.
 
 **What would settle it (my proposal):** at every rank count the run with 3 is faster, and its busiest rank spends less on the cut cells than any rank does today. If the imbalance costs more than about 5 % of a large run, the remedies of 9.4 come first; threads help too. Going back to the exchange of fits would not help, by section 9.2.

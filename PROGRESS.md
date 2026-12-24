@@ -161,10 +161,12 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Your next Threadripper runs~~ (2026-12-24; note, section 12.5): the best mix is 16 × 2 bound with 64³ boxes, 12.20 s (drop) and 11.16 s (wall), 6 and 10 % faster than 32 × 1 on the same cores; memory a little lower in the drop, no provable change in the wall
   - [ ] **The cut-cell fits in reduced form** (your go-ahead, 2026-12-24; 0045, `docs/r3-cut-cell-poly.md`): `ghost.cut_fit_cache = 3`, off by default. The same least-squares fits as small fixed-size problems, 9–10 times faster locally, 2–3 KB per cut cell instead of about 70 KB, no exchange between ranks; results at round-off. The form the GPU needs (R3-14)
     - [x] ~~Your Threadripper runs of the new setting~~ (2026-12-24; note, section 7): 31–35 % (drop) and 13–14 % (wall) faster on 32 cores, differences at round-off
-    - [ ] The other half of that test, the default against p0042 (`Exec/results-p0045/`), is not in the repository yet
-    - [x] ~~Your decision~~ (2026-12-24): 3 is the setting on the Threadripper (0046, the `-small` inputs); the code's default stays 2 until the load balance is tested thoroughly
-    - [ ] **Load balance** (note, section 9): `Exec/test_cut_fit_balance.sh` on the Threadripper now; the `-medium` pairs at 96 ranks and `wall-medium` on 8 nodes when the cluster is back
-    - [ ] **Your decision, after those runs:** `ghost.cut_fit_cache = 3` as the default
+    - [x] ~~The default against p0042~~ (p0045, 2026-12-24): identical at 8 × 1 and 8 × 4, drop and wall
+    - [x] ~~Your decision~~ (2026-12-24): 3 in all inputs files (0047); the code's own default stays 2 until the cluster runs
+    - [x] ~~Balance on the Threadripper~~ (2026-12-24; note, section 9.5): with MPI only on 32 ranks `drop-medium` is 19 % faster (repeated, both orders), the imbalance costs 0.6 % of the run
+    - [ ] `wall-medium` on the Threadripper again: the machine was disturbed during its pair
+    - [ ] **Balance on the cluster** (note, section 9.5): the `-medium` pairs at 96 ranks, `wall-medium` on 8 nodes
+    - [ ] **Your decision, after those runs:** `ghost.cut_fit_cache = 3` as the code's default
     - [ ] Next with the same idea (note, section 8): the outer-layer fits and their stored patterns; they are also the largest imbalance at 96 ranks (section 9.4)
     - [ ] **Your decision, a question of method** (note, section 6): what a fit should do where a film is only one or two cells thick and its cells do not determine a quadratic
   - [ ] **Your decision, after the cluster runs:** the OpenMP hypre for production. Results then agree to round-off, and from 3 threads on two runs differ in the last bits; patches keep being tested with today's hypre
@@ -186,9 +188,9 @@ Numbers as in the Round 0 study. Each needs your decision. Some fixes would chan
 - [ ] **B3** `ComputeDt`: `umax/vmax/wmax` are not reset between levels (`incFSI.cpp:773`); maybe intended, please confirm
 - [ ] **B4** `WENO3_LS` uses `rp` where `rm` is meant in y and z (`AdvectLS_helper.cpp:48, 68`); not used by default
 - [ ] **B5** `queryMinMax` takes the max from `minmax.first` (`Utility.cpp:34`); unused
-- [ ] **B6** README and makefile disagree on versions (AMReX 24.05 vs 24.11, hypre 2.30 vs 2.32.0)
+- [x] ~~**B6** README and makefile disagree on versions (AMReX 24.05 vs 24.11, hypre 2.30 vs 2.32.0)~~ (0047: the README rewritten; AMReX before 24.08 has an error in the interpolation between levels)
 - [ ] **B7** `last_plt` and `last_chk` are never initialized (`incFSI.H:267`) but are read after the loop
-- [ ] **B8** `lb.verbose = 1` prints nothing unless `lb.weighted = 1` (`incFSI_AMR.cpp:400`); fix the README or the code
+- [x] ~~**B8** `lb.verbose = 1` prints nothing unless `lb.weighted = 1` (`incFSI_AMR.cpp:400`)~~ (0047: the README says so)
 - [x] ~~**B9** The ErrorCheck columns of `Data.dat` (36–46) printed uninitialized memory in the first row~~: they now start at zero (0008, your choice, 2026-12-10). The columns are still written before `ErrorFile` computes them, so each row shows the previous step's values; that stays as it is.
 - [ ] **B10** `dist_TOL = dx[0]` (a length) is compared with intercept fractions (in cells) when a second intercept in a cell is dropped as too close (`incFSI_interface.cpp`, intercept search). "Too close" is 1/8 of a cell in `drop-small`, 1/4 in the 32³ tests, 1/16 in `drop-medium`. Decides which intercepts the ghost-fluid fits use, so a fix changes results (found 2026-12-15, `docs/r1-10-modal-analysis.md` section 13.3)
 - [ ] **B11** `LinearSolver.abs_tol` is read but never passed to hypre (`HypreIJ`). Every inputs file sets 0, which is hypre's default, so nothing changes today; it would matter only if someone set it (found 2026-12-16)

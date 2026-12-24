@@ -805,3 +805,16 @@ Each entry gives:
 - **Effect on results:** none in the code. The `-small` runs differ from p0042 at round-off (0045).
 - **Findings** (note, sections 7 and 9): your runs on 32 cores are 31–35 % (drop) and 13–14 % (wall) faster. At 32 ranks the imbalance of the reduced fits costs 0.9 % and 1.5 % of the run. The rank that holds a cut cell does about half of what it does today, whatever the number of ranks. From your 0022 profiles I expect about 2.6 s (wall) and 2.4 s (drop) on the busiest of 96 ranks, against 26.8 and 21.1 s on every rank today.
 - **Checked by Claude:** the balance test run for real on two small cases at 1 and 2 ranks, and its report on your 32-rank profiles; the choice of the earlier run in the patch test by dry runs with made-up run folders. Not tested: more ranks than cores, and the `-medium` cases.
+
+## 0047: The newest versions in all inputs files; how to roll each one back (2026-12-24)
+
+- **Commit:** "Newest versions in all inputs files, SETTINGS.md, README", on `main`
+- **Item:** your decision of 2026-12-24 for the copy that goes to the original authors: all inputs set the newest versions, with a note on what to roll back for a separate test; MPI-only runs recommended to them.
+- **Files:** `Exec/Bubble-Drop/inputs`, `Exec/Bubble-wall/inputs-Actual`, the four `tests/inputs.*`; `SETTINGS.md` (new); `README.md`; `docs/README.md`, `docs/r3-cut-cell-poly.md` (sections 7 and 9.5), `docs/r3-openmp.md` (sections 9.5 and 11.3); `PROGRESS.md`; `CHANGES.md`. No change in `Src/`.
+- **What and why:**
+  - All six inputs files set `ghost.cut_fit_cache = 3`, `ghost.bc_fill_beside_box = 1` and `ghost.fallback_avg_fix = 1`. New in the two production files (all three) and in the `-medium` ones (the first). The code's own defaults stay 2, 0 and 0, so another inputs file runs as before.
+  - `README.md` described folders that are not in this repository, named AMReX 24.05 and left out Boost. It now matches the repository.
+- **AMReX must be 24.08 or later:** 24.05, which the README named, has an error in `FaceDivFree` (y and z velocities between levels; AMReX's change 4048). Local wall case, 2 ranks, 4 steps: velocities differ from those with 24.11 by up to 2.2e-4 of the largest. With that one header of 24.11 put into 24.05: identical. The drop case does not show it. Your builds (24.11, 26.04) have the fix.
+- **Effect on results:** the production inputs change at round-off through the cut-cell fits, and near domain boundaries through the ghost cells (`SETTINGS.md`). The `-small` cases do not change.
+- **Checked by Claude** (local, 2 ranks, 4 steps, drop and wall): each roll-back of `SETTINGS.md` alone against the newest versions; all of them together against the code of 0008: identical, on 1 rank for the drop too. Both cases built from a fresh copy, and both production inputs run on a coarser grid.
+- **Results recorded:** p0045, the balance runs and their repeats (`docs/r3-cut-cell-poly.md`, sections 7 and 9.5): with MPI only on 32 ranks, `drop-medium` takes 108.9 s instead of 133.8 s.

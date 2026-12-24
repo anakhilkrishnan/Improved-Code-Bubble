@@ -235,7 +235,7 @@ Checks as in 9.1 (1, 2, 3 and 4 threads; 2 ranks × 2 threads; the wall; AMReX 2
 
 **Memory with threads.** Each thread allocates through its own area of the C library's allocator (glibc gives each thread an "arena"). Memory freed in one area is reused only by that area, so a process's peak (VmHWM) can grow with the thread count even when AMReX's arrays do not. If the memory logs show that, `MALLOC_ARENA_MAX=2` (or 4) in the environment of the run caps the number of areas, at some cost in allocation speed. Not tried here.
 
-**The test setting (since 0041, your decision of 2026-12-23):** `inputs.drop-small` and `inputs.wall-small` set `ghost.bc_fill_beside_box = 1` and `ghost.fallback_avg_fix = 1`, as results must not depend on how the domain is divided. The code's own defaults are still 0, and the `-medium` inputs follow since 0042. Making 1 the default comes later.
+**The test setting (since 0041, your decision of 2026-12-23):** `inputs.drop-small` and `inputs.wall-small` set `ghost.bc_fill_beside_box = 1` and `ghost.fallback_avg_fix = 1`, as results must not depend on how the domain is divided. The code's own defaults are still 0, and the `-medium` inputs follow since 0042. Making 1 the default comes later. Since 0047 all inputs files set both, the production ones included (`SETTINGS.md`).
 
 **Run on your Threadripper on 2026-12-23 (p0041):** results in section 10. The next run is in section 11.
 
@@ -339,16 +339,16 @@ If the first `grep` shows another install or no `MEM_PROFILE` line, stop there a
 
 ### 11.3 Cluster: seven runs on 2 nodes
 
-All on the same 96 cores: 96 ranks × 1 thread, 48 × 2, 24 × 4. Since 0042 the `-medium` inputs set both switches to 1, like the small ones. Each run took about 1.5 to 2 minutes at 0022.
+All on the same 96 cores: 96 ranks × 1 thread, 48 × 2, 24 × 4. Since 0042 the `-medium` inputs set both switches to 1, like the small ones, and since 0047 also `ghost.cut_fit_cache = 3`; the two runs that must match your 0022 runs ask for 2. Each run took about 1.5 to 2 minutes at 0022.
 
 ```bash
 cd Exec/Bubble-Drop
-RUNS=1 sbatch tests/slurm_test.sh tests/inputs.drop-medium p0042-off ghost.bc_fill_beside_box=0 ghost.fallback_avg_fix=0
+RUNS=1 sbatch tests/slurm_test.sh tests/inputs.drop-medium p0042-off ghost.bc_fill_beside_box=0 ghost.fallback_avg_fix=0 ghost.cut_fit_cache=2
 RUNS=1 sbatch tests/slurm_test.sh tests/inputs.drop-medium p0042
 RUNS=1 sbatch --exclusive --ntasks=48 --cpus-per-task=2 tests/slurm_test.sh tests/inputs.drop-medium p0042
 RUNS=1 sbatch --exclusive --ntasks=24 --cpus-per-task=4 tests/slurm_test.sh tests/inputs.drop-medium p0042
 cd ../Bubble-wall
-RUNS=1 sbatch tests/slurm_test.sh tests/inputs.wall-medium p0042
+RUNS=1 sbatch tests/slurm_test.sh tests/inputs.wall-medium p0042 ghost.cut_fit_cache=2
 RUNS=1 sbatch --exclusive --ntasks=48 --cpus-per-task=2 tests/slurm_test.sh tests/inputs.wall-medium p0042
 RUNS=1 sbatch --exclusive --ntasks=24 --cpus-per-task=4 tests/slurm_test.sh tests/inputs.wall-medium p0042
 ```
