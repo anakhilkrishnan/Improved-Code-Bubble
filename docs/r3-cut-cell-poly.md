@@ -1,14 +1,15 @@
 # Round 3: the cut-cell fits in reduced form (`ghost.cut_fit_cache = 3`)
 
-Status: 2026-12-24, 0045. A prototype behind a switch; the default (`ghost.cut_fit_cache = 2`) and its results are unchanged. You agreed to a change at round-off for it. Measured here on 2 cores; your Threadripper runs are section 7.
+Status: 2026-12-24, 0046. Behind a switch: the code's default is still `ghost.cut_fit_cache = 2`, with unchanged results. Your decision of 2026-12-24: 3 is the setting of the Threadripper runs (the `-small` inputs), and it becomes the default only after the balance over many ranks is tested thoroughly (section 9). Your Threadripper results: section 7.
 
 ## 1. In short
 
 - **The same least-squares fits, solved in another order.** The number of fluid cells in a stencil (112–255 in the test cases) drops out of all matrices: what is left has at most 30 rows and 16 columns.
 - **9 to 10 times faster here:** all cut-cell fits together take 26.0 → 2.9 s (`drop-small`) and 10.2 → 1.0 s (`wall-small`), 1 rank × 2 threads, 4 steps.
+- **On your Threadripper's 32 cores** the whole run is 31–35 % (drop) and 13–14 % (wall) faster (section 7).
 - **Memory:** the process peak at 1 rank falls from 5,483 to 2,877 MB (`drop-small`) and from 4,796 to 3,855 MB (`wall-small`). A cut cell keeps 2–3 KB instead of about 70 KB.
-- **No messages between ranks:** the fits are cheap enough for every rank to do its own, so the spreading of the work (`distributeCutFitWeights`, `remoteEvalCutFits`) is not used.
-- **Results move by at most 1e-10** of a field's largest value in the test cases, no more than with another rank count, and the difference does not grow over 40 steps. GMRES iterations are the same.
+- **No messages between ranks:** the fits are cheap enough for every rank to do its own, so the spreading of the work (`distributeCutFitWeights`, `remoteEvalCutFits`) is not used. What that means for the balance: section 9.
+- **Results move by at most 1e-10** of a field's largest value in the test cases, no more than with another rank count, and the difference does not grow over 40 steps. GMRES iterations are the same, or one more over a whole run.
 - **For the GPU:** the new code works on plain arrays of fixed size, allocates nothing in the fits and calls no library.
 
 ## 2. The idea
@@ -47,7 +48,7 @@ Real fits recorded from local runs (3 steps of the drop and the wall), each also
 - **Two diagnostic columns of `Data.dat`, `Max_P_Comp` and `Max_Vel_Comp`,** measure how well the fits meet their conditions, a rounding error. With 3 they are 0: the conditions are built in and not evaluated again.
 - `ghost.cut_fit_distribute`, `cut_fit_remote` and `cut_fit_cache_verify` have no effect with 3.
 
-## 5. Checks here
+## 5. Checks here (local, 2 cores)
 
 | check | result |
 |---|---|
@@ -78,35 +79,145 @@ With a bubble 0.4 cells from a no-slip wall, 204 of 13,502 recorded fits had the
 - **The reduced form recognises these cells** and hands them to today's fit, so it neither cures nor worsens this: 3 against 2 differ by 2e-4 and 7e-5 there.
 - **A cure would be a change of the method in those cells** (for example a linear fit in the direction that is not resolved): your decision. It matters only when a film gets that thin, as at the end of a collapse onto a wall.
 
-## 7. On your Threadripper
+## 7. Your Threadripper runs (2026-12-24)
 
-**First, that nothing changed by default** (builds both cases; every compare must be IDENTICAL):
+Commit 7eea6f6, files in `Exec/results-hypre-omp/` (names with `poly`). Whole run in seconds, before (0042–0044, the same launch line) and with the reduced fits:
+
+| ranks × threads | hypre, boxes | drop, before | drop, reduced | wall, before | wall, reduced |
+|---|---|---|---|---|---|
+| 8 × 1 | today's, 32³ | 38.3 | 25.5 | 32.8 | 28.5 |
+| 8 × 4 | today's, 32³ | 22.5 | 17.7 | 25.7 | 23.6 |
+| 32 × 1 | today's, 32³ | 12.95 | 8.88 | 12.37 | 10.80 |
+| 16 × 2, bound | OpenMP, 32³ | 13.02 | 8.98 | 11.46 | 9.97 |
+| 8 × 4, bound | OpenMP, 32³ | 14.05 | 9.13 | 11.79 | 10.18 |
+| **16 × 2, bound** | **OpenMP, 64³** | 12.20 | **8.36** | 11.16 | **9.67** |
+| 8 × 4, bound | OpenMP, 64³ | 12.73 | 8.56 | 13.43 | 11.74 |
+
+- **On 32 cores the drop is 31–35 % faster and the wall 13–14 %.** The best mix is still 16 × 2 with 64³ boxes. Against 32 × 1 before OpenMP hypre and these fits: 12.95 → 8.36 s and 12.37 → 9.67 s.
+- **Results as expected:** the largest difference from the 8 × 1 run of p0042 is 7.3e-12 (drop) and 9.5e-11 (wall) at 8 × 1, where only the fits differ, and at most 4.9e-11 and 3.0e-9 in the other runs (4.7e-11 and 3.1e-9 before). GMRES iterations: the same in every wall run, and in the drop except at 8 × 1 and 8 × 4 with today's hypre, 163 instead of 162.
+- **Threads:** the 8 × 1 and 8 × 4 runs with today's hypre show the same differences from p0042 in every field.
+- **Memory,** the largest process peak: drop 733 → 395 MB per rank at 8 × 1 and 243 → 160 MB at 32 × 1; wall 749 → 628 MB and 322 → 289 MB.
+
+**Commands** (the first builds; since 0046 the `-small` inputs set 3 themselves):
 
 ```bash
-cd /data/Akhil/Improved-Code-Bubble && git pull
 cd Exec && bash test_this_patch_on_threadripper.sh --np 8 --threads "1 4"
-```
-
-**Then the reduced fits,** with the settings of your best runs (`docs/r3-openmp.md`, section 12.5):
-
-```bash
 H=/data/mahesh/softwares/hypre-2.30.0-omp/src/hypre
 bash test_hypre_openmp_on_threadripper.sh --hypre-omp $H --runs "8x1o 8x4o 32x1o 16x2b 8x4b" --set "ghost.cut_fit_cache=3" --label poly
 bash test_hypre_openmp_on_threadripper.sh --hypre-omp $H --runs "16x2b 8x4b" --set "ghost.cut_fit_cache=3 amr.max_grid_size=64" --label poly-m64
 ```
 
-**Threads must not change the reduced fits:** with today's hypre, 8 × 1 and 8 × 4 must be IDENTICAL to each other:
-
-```bash
-(cd Bubble-Drop && tests/compare_runs.sh runs/drop-small-np8-t1-hypre-today-poly runs/drop-small-np8-t4-hypre-today-poly)
-(cd Bubble-wall && tests/compare_runs.sh runs/wall-small-np8-t1-hypre-today-poly runs/wall-small-np8-t4-hypre-today-poly)
-```
-
-To compare with, from `docs/r3-openmp.md`, sections 10 and 12 (drop and wall): 8 × 1 38.3 and 32.8 s; 32 × 1 12.95 and 12.37 s; 16 × 2 bound 13.02 and 11.46 s, with 64³ boxes 12.20 and 11.16 s. The differences from the 8 × 1 run of p0042 should stay around 1e-10 (drop) and 1e-9 (wall).
-
-**What to watch:** today's code spreads the fits over all ranks because the cut cells sit on few of them. The reduced fits stay where the cells are. That should cost little, as each is cheap, but only many ranks can show it: 32 × 1 here, and 96 ranks on the cluster.
-
 ## 8. What can follow
 
-- **The outer-layer fits** are the same kind of fit with only the 4 divergence conditions, and their dictionary of stored weights is the next large block of memory (616 MB in `wall-small` at 1 rank: `docs/original-code.md`, section 4). The same reduction applies: 90 numbers per pattern instead of 9N, or no dictionary at all.
+- **The outer-layer fits** are the same kind of fit with only the 4 divergence conditions, and their dictionary of stored weights is the next large block of memory (616 MB in `wall-small` at 1 rank: `docs/original-code.md`, section 4). The same reduction applies: 90 numbers per pattern instead of 9N, or no dictionary at all. They are also the largest source of imbalance today (section 9.4).
 - **On the GPU** the cut cells become one loop over a list, each with small arrays of fixed size. What is still missing for that is the storage: today the coefficients sit in a vector per cut cell, on the GPU they belong in one array for all.
+
+## 9. Load balance over the ranks
+
+**The question.** Cut cells sit on the few ranks whose boxes the interface passes through. Today's code spreads their fits evenly over all ranks and pays for it with messages. The reduced fits stay on the rank that holds the cell. With many ranks, do the others wait for it?
+
+### 9.1 Measured on the Threadripper
+
+At 32 ranks, seconds per rank over the run (from your profiles, with the report of `Exec/test_cut_fit_balance.sh`):
+
+| | drop, today | drop, reduced | wall, today | wall, reduced |
+|---|---|---|---|---|
+| all cut-cell work, busiest rank | 4.38 | 0.36 | 1.88 | 0.28 |
+| of it the exchange between ranks | 1.25 | none | 0.63 | none |
+| busiest rank over average rank | 1.3 times | 1.3 times | 2.9 times | 3.0 times |
+| busiest less average rank: what the imbalance costs | 0.03 | 0.08 | 0.07 | 0.16 |
+| the same, share of the run | 0.3 % | 0.9 % | 0.6 % | 1.5 % |
+| waiting in the exchanges, average rank | 1.28 | 1.29 | 2.47 | 2.58 |
+
+- **The imbalance is real** (in the wall the busiest rank has 3 times the average) **but small in seconds,** because the work itself is small. The waiting time hardly moved.
+- **The busiest rank now does less for its cut cells in total than it spent on the exchange alone.**
+
+### 9.2 Why it does not turn around at more ranks
+
+**Even today the rank that holds a cut cell keeps part of the work:** it finds the stencil, describes the cell to the helper, and in every pass builds the right-hand side, sends it, and applies the answer. That part is as unevenly spread as the cells. I timed it alone (scratch build, local cases at 2 ranks, MPI calls and the fits of others left out, the better of two runs):
+
+| own work of the busiest rank | today | reduced |
+|---|---|---|
+| drop | 1.58 s | 0.73 s |
+| wall | 0.86 s | 0.43 s |
+
+So per cut cell the holding rank does about **half** of what it does today, before any message and any fit done for others. This does not depend on the number of ranks: wherever the cells sit, the busiest rank gets less to do, not more. What can still differ on the cluster is the ratio itself, with another processor and compiler.
+
+### 9.3 Expected on the cluster
+
+**At 96 ranks,** from your 0022 profiles. The region `FillInVelocityComponents()_cutcells` counts the holding rank's work per cut cell in both codes, and in all 14 pairs of Threadripper runs the reduced form takes 1.6–2.1 times as long in it (2.05 on average at 1 thread). Applied to the cluster's times:
+
+| 96 ranks, seconds over the run | `wall-medium` (115.6 s) | `drop-medium` (89.6 s) |
+|---|---|---|
+| all cut-cell work today, average rank | 26.8 | 21.1 |
+| of it the exchange | 12.8 | 10.4 |
+| reduced, busiest rank (predicted) | about 2.6 | about 2.4 |
+| cost of the imbalance (predicted) | about 0.9 (1 %) | about 1.2 (1.7 %) |
+
+That would make both runs about 20 % faster. It is a prediction, not a measurement.
+
+**At more ranks** I counted the cut cells per rank: AMReX's own grid generator with a spherical bubble in `wall-medium`'s grids (128 cells per radius, as in your production runs), cut for the rank count and mapped as `lb.memory_order = 0` does. Checked against the measured balance: `drop-small` 1.18 and 1.31 at 16 and 32 ranks (measured 1.18 and 1.30), `wall-small` 1.8–2.0, 2.0–2.1 and 3.1–4.0 at 8, 16 and 32 (measured 1.7, 1.9 and 3.0), `drop-medium` 2.65 at 96 (measured 2.44); for `wall-medium` at 96 it gives 2.5–2.7 against 1.8 measured, so it errs on the high side.
+
+| ranks | cut cells per rank, average | busiest rank | busiest rank's time per step |
+|---|---|---|---|
+| 96 | 1,777 | 4,450–4,830 | 0.25–0.27 s |
+| 384 | 444 | 2,050–2,090 | 0.12 s |
+| 960 | 178 | 1,020–1,440 | 0.06–0.08 s |
+| 2,400 | 71 | 510–840 | 0.03–0.05 s |
+| 4,800 | 36 | 260–510 | 0.015–0.03 s |
+
+(56 µs per cut cell and step, the 96-rank prediction above. For scale: today's cut-cell work at 96 ranks takes 2.2 s per step on every rank, half of it exchange.)
+
+- **The ratio gets worse with more ranks (2.5 to 14 times), the seconds get better.** The floor is one box of cut cells: at most about 1,040 in a 32³ box and 520 in a 16³ box. AMReX cuts boxes further when a level has fewer boxes than ranks.
+- **At several thousand ranks that floor counts:** 0.015–0.03 s is 8–15 % of a step of `wall-medium` if it scaled perfectly from 96 to 4,800 ranks. Today's code has the same floor, about twice as high, plus its exchange among all ranks.
+- **A small, collapsed bubble** (R = 0.25 or 0.1) has its few cut cells on half of the 96 ranks or fewer, and on a few percent of thousands, but by my count never more than 520 on one.
+- **64³ boxes hold up to 4,096 cut cells each.** Without threads they are worse for the balance as soon as there are more ranks than boxes with an interface. Threads help, as they share a rank's cut cells: on 96 cores the busiest rank has 2,700 cells per thread at 24 × 4 and 3,200 at 48 × 2, against 4,450 at 96 × 1 (32³ boxes).
+
+### 9.4 The larger imbalance is elsewhere
+
+At 96 ranks, busiest less average rank (0022 profiles):
+
+| | `wall-medium` | `drop-medium` |
+|---|---|---|
+| outer-layer fits, passes (`FIVC_layer_work`) | 2.6 s | 2.9 s |
+| outer-layer fits, new patterns (`assignOuterFitPatterns`) | 2.2 s | 0.7 s |
+| level set (`TubeComputeLevelSetRHS`) | 1.0 s | 2.5 s |
+| Poisson assembly | 0.7 s | 0.6 s |
+| cut cells, reduced (predicted) | 0.9 s | 1.2 s |
+
+Apart from part of the assembly, all of it falls on the same ranks: those that hold the interface. Two ways to reduce it for all of it at once:
+- **Less work per cell:** the outer-layer fits in the same reduced form (section 8).
+- **A box-to-rank map weighted by the interface:** the solver has one (`lb.weighted = 1`, off by default). By my count it would bring the busiest rank's cut cells at 96 ranks from 2.5 to about 1.5 times the average. It would first need the fixed assignment of `lb.memory_order = 0`, or runs would no longer repeat (`docs/baseline-optimizations.md`, section 4).
+
+### 9.5 The tests before it becomes the default
+
+**1. Threadripper, now** (no build; six runs; my guess is about 20 minutes, most of it in the `-medium` cases, which need up to 90 GB of free memory; the script checks that):
+
+```bash
+cd /data/Akhil/Improved-Code-Bubble && git pull
+cd Exec && bash test_cut_fit_balance.sh --dry-run
+bash test_cut_fit_balance.sh
+```
+
+It runs each case with setting 2 and with setting 3 and reports the table of section 9.1:
+
+| case | why |
+|---|---|
+| `wall-small`, 64 ranks (on hardware threads) | the worst ratio this machine can give: by my count 6–8 times the average |
+| `drop-medium`, 32 ranks | the cluster's test case, with 134,000 cut cells |
+| `wall-medium`, 32 ranks | the resolution of your production runs, with 171,000 cut cells |
+
+**2. Cluster, 2 nodes, when it is back:** each `-medium` case with 2 and with 3, at 96 × 1, and with 3 at 48 × 2:
+
+```bash
+cd Exec/Bubble-wall          # and the same in Exec/Bubble-Drop with inputs.drop-medium
+RUNS=1 sbatch tests/slurm_test.sh tests/inputs.wall-medium p0046-c2
+RUNS=1 sbatch tests/slurm_test.sh tests/inputs.wall-medium p0046-c3 ghost.cut_fit_cache=3
+RUNS=1 sbatch --exclusive --ntasks=48 --cpus-per-task=2 tests/slurm_test.sh tests/inputs.wall-medium p0046-c3 ghost.cut_fit_cache=3
+```
+
+**3. Cluster, 8 nodes** (384 × 1, `wall-medium` with 2 and with 3, in a partition that allows it). This is the run that tests section 9.2 and the table of 9.3 where it matters.
+
+The report for any two run folders: `bash test_cut_fit_balance.sh --report <run with 2> <run with 3>`.
+
+**What would settle it (my proposal):** at every rank count the run with 3 is faster, and its busiest rank spends less on the cut cells than any rank does today. If the imbalance costs more than about 5 % of a large run, the remedies of 9.4 come first; threads help too. Going back to the exchange of fits would not help, by section 9.2.

@@ -160,9 +160,12 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Your Threadripper runs~~ (2026-12-24; note, section 12.4): identical at 1 thread. With the OpenMP hypre and each rank bound to its cores, 8 × 4 takes 14.1 s (drop) and 11.8 s (wall), against 22.5 and 25.7 s with today's hypre and 13.0 and 12.3 s at 32 × 1
   - [x] ~~Your next Threadripper runs~~ (2026-12-24; note, section 12.5): the best mix is 16 × 2 bound with 64³ boxes, 12.20 s (drop) and 11.16 s (wall), 6 and 10 % faster than 32 × 1 on the same cores; memory a little lower in the drop, no provable change in the wall
   - [ ] **The cut-cell fits in reduced form** (your go-ahead, 2026-12-24; 0045, `docs/r3-cut-cell-poly.md`): `ghost.cut_fit_cache = 3`, off by default. The same least-squares fits as small fixed-size problems, 9–10 times faster locally, 2–3 KB per cut cell instead of about 70 KB, no exchange between ranks; results at round-off. The form the GPU needs (R3-14)
-    - [ ] Your Threadripper runs (note, section 7): the default identical to p0042; then the new setting at 8 × 1, 32 × 1, 16 × 2 and 8 × 4
+    - [x] ~~Your Threadripper runs of the new setting~~ (2026-12-24; note, section 7): 31–35 % (drop) and 13–14 % (wall) faster on 32 cores, differences at round-off
+    - [ ] The other half of that test, the default against p0042 (`Exec/results-p0045/`), is not in the repository yet
+    - [x] ~~Your decision~~ (2026-12-24): 3 is the setting on the Threadripper (0046, the `-small` inputs); the code's default stays 2 until the load balance is tested thoroughly
+    - [ ] **Load balance** (note, section 9): `Exec/test_cut_fit_balance.sh` on the Threadripper now; the `-medium` pairs at 96 ranks and `wall-medium` on 8 nodes when the cluster is back
     - [ ] **Your decision, after those runs:** `ghost.cut_fit_cache = 3` as the default
-    - [ ] Next with the same idea (note, section 8): the outer-layer fits and their stored patterns
+    - [ ] Next with the same idea (note, section 8): the outer-layer fits and their stored patterns; they are also the largest imbalance at 96 ranks (section 9.4)
     - [ ] **Your decision, a question of method** (note, section 6): what a fit should do where a film is only one or two cells thick and its cells do not determine a quadratic
   - [ ] **Your decision, after the cluster runs:** the OpenMP hypre for production. Results then agree to round-off, and from 3 threads on two runs differ in the last bits; patches keep being tested with today's hypre
 - [x] ~~**Your call:** the working rule for results with threads~~ (your decision, 2026-12-22; note, section 4): results stay identical, except in commits discussed beforehand where a change is expected

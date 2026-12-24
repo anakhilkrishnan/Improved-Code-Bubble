@@ -511,7 +511,7 @@ The 32 × 1 run must be IDENTICAL to p0042; the others agree to round-off (1e-10
 
 ### 12.6 On the cluster, when it is back
 
-At 48 × 2 and 24 × 4 today's hypre would lose cores just as it did here, so the threaded runs of section 11.3 are better made with an OpenMP hypre from the start. The order: AMReX with OpenMP (section 11.2); the three 96 × 1 runs with today's hypre, which close the open checks; an OpenMP build of hypre 2.32.0 next to the current one; then the threaded runs with it (`EXE=$PWD/run-hypre-omp.exe` in front of `sbatch`; `slurm_test.sh` already binds the ranks).
+At 48 × 2 and 24 × 4 today's hypre would lose cores just as it did here, so the threaded runs of section 11.3 are better made with an OpenMP hypre from the start. The order: AMReX with OpenMP (section 11.2); the three 96 × 1 runs with today's hypre, which close the open checks; an OpenMP build of hypre 2.32.0 next to the current one; then the threaded runs with it (`EXE=$PWD/run-hypre-omp.exe` in front of `sbatch`; `slurm_test.sh` already binds the ranks). The runs that test the balance of the reduced cut-cell fits come with them: `docs/r3-cut-cell-poly.md`, section 9.5.
 
 **For the hypre build, first send me** the line that configured the current one:
 

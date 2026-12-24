@@ -792,3 +792,16 @@ Each entry gives:
 - **Local gains** (1 rank × 2 threads, 4 steps, full size): all cut-cell fits 26.0 → 2.9 s (`drop-small`) and 10.2 → 1.0 s (`wall-small`); whole run 94.1 → 71.7 s and 98.7 → 88.1 s; process peak 5,483 → 2,877 MB and 4,796 → 3,855 MB.
 - **Checked by Claude:** the default against the code of 0042, at 1 and 2 ranks, both cases, and settings 0 and 1: identical. With 3: identical at every thread count (1 and 2 ranks, AMReX 24.11 and 26.04, with and without OpenMP); against quad precision on 5,448 recorded fits; 40 steps. 1, 2 and 4 ranks agree to round-off, as today. Not tested: more than 4 ranks, and GCC 8.3.
 - **Found on the way:** with a film one or two cells thick, some fits are not determined by their cells, and today's code returns amplified round-off there (note, section 6). Not touched.
+
+## 0046: The reduced cut-cell fits on the Threadripper, and a test of their balance (2026-12-24)
+
+- **Commit:** "Reduced cut-cell fits as the Threadripper setting; a test of their balance over the ranks", on `main`
+- **Item:** Round 3; your decision of 2026-12-24 on `ghost.cut_fit_cache = 3` (0045): the setting for the Threadripper runs, the code's default only after the load balance is tested thoroughly.
+- **Files:** `Exec/Bubble-Drop/tests/inputs.drop-small`, `Exec/Bubble-wall/tests/inputs.wall-small`; `Exec/test_cut_fit_balance.sh` (new); `Exec/test_this_patch_on_threadripper.sh`; `Exec/test_hypre_openmp_on_threadripper.sh`; `docs/r3-cut-cell-poly.md` (sections 7 and 9), `docs/r3-openmp.md` (section 12.6), `docs/README.md`; `PROGRESS.md`; `CHANGES.md`. No change in `Src/`.
+- **What and why:**
+  - The `-small` inputs set `ghost.cut_fit_cache = 3`. The code's default and the `-medium` inputs stay at 2.
+  - `test_this_patch_on_threadripper.sh` compares a run only with an earlier run of the same `ghost.cut_fit_cache`; at 8 and 32 ranks the first such run is yours of 0045 (`...-t1-hypre-today-poly`). `test_hypre_openmp_on_threadripper.sh` compares with those runs by default.
+  - `test_cut_fit_balance.sh` runs pairs with 2 and 3 and reports the work and the waiting per rank; `--report A B` does so for any two runs, the cluster's too.
+- **Effect on results:** none in the code. The `-small` runs differ from p0042 at round-off (0045).
+- **Findings** (note, sections 7 and 9): your runs on 32 cores are 31–35 % (drop) and 13–14 % (wall) faster. At 32 ranks the imbalance of the reduced fits costs 0.9 % and 1.5 % of the run. The rank that holds a cut cell does about half of what it does today, whatever the number of ranks. From your 0022 profiles I expect about 2.6 s (wall) and 2.4 s (drop) on the busiest of 96 ranks, against 26.8 and 21.1 s on every rank today.
+- **Checked by Claude:** the balance test run for real on two small cases at 1 and 2 ranks, and its report on your 32-rank profiles; the choice of the earlier run in the patch test by dry runs with made-up run folders. Not tested: more ranks than cores, and the `-medium` cases.

@@ -428,3 +428,6 @@ tiny_profiler.output_file = profile.txt
 # domain is cut into boxes or on the thread count. The code's own defaults are still 0.
 ghost.bc_fill_beside_box = 1   # docs/r3-max-grid-size.md, section 11
 ghost.fallback_avg_fix = 1     # docs/r3-openmp.md, section 9.1
+# Your choice for the Threadripper runs since 0046 (2026-12-24): the cut-cell fits in reduced form. The code's own default
+# is still 2, and so is the -medium inputs', until their balance over many ranks is tested on the cluster.
+ghost.cut_fit_cache = 3        # docs/r3-cut-cell-poly.md

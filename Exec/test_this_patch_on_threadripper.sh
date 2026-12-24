@@ -23,7 +23,10 @@
 # N is the newest patch entry in CHANGES.md, i.e. the patch just applied with git am.
 # The earlier run used for the compare is the newest finished run whose folder name ends
 # in -p<M> with M < N, made with the same inputs file (no extra settings), the same
-# number of ranks and 1 thread per rank.
+# ghost.cut_fit_cache (which changes results at round-off; 3 in the inputs since 0046), the
+# same number of ranks and 1 thread per rank. If there is none, the run of 0045 with that
+# setting made by test_hypre_openmp_on_threadripper.sh is used, if it is there
+# (<drop|wall>-small-np<np>-t1-hypre-today-poly).
 #
 # Options:
 #   --patch NNNN        label the runs with this patch number instead of CHANGES.md's
@@ -68,7 +71,7 @@ while [ $# -gt 0 ]; do
             esac
             shift 2 ;;
         --dry-run) dry=1; shift ;;
-        -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,48p' "$0"; exit 0 ;;
         *) echo "unknown option: $1 (try --help)"; exit 2 ;;
     esac
 done
@@ -129,10 +132,17 @@ has_openmp() {      # an executable -> success if it is linked with OpenMP
     grep -q 'libgomp\|libomp\|libiomp' < <(readelf -d "$1" 2>/dev/null)
 }
 
+fit_setting() {     # an inputs file -> its ghost.cut_fit_cache, the last one given (the code's default: 2)
+    local v
+    v=$(sed -n 's/^ *ghost\.cut_fit_cache *= *\([0-9]*\).*/\1/p' "$1" 2>/dev/null | tail -n 1)
+    echo "${v:-2}"
+}
+
 # The newest finished earlier 1-thread run of case $1 at $2 ranks; prints its folder, or nothing.
 find_ref() {
-    local c=$1 np=$2 dir d n inp best="" bestn=-1
+    local c=$1 np=$2 dir d n inp want best="" bestn=-1
     dir=$(case_dir "$c")
+    want=$(fit_setting "$dir/tests/inputs.$c-small")
     for d in "$dir"/runs/*-p[0-9][0-9][0-9][0-9]; do
         [ -f "$d/run_info.txt" ] || continue
         n=${d##*-p}
@@ -148,17 +158,26 @@ find_ref() {
         case "$inp" in *"(plus:"*) continue ;; esac            # made with extra settings
         [ "$(basename "$inp")" = "inputs.$c-small" ] || continue
         [ -d "$d/Input" ] || continue
+        [ -n "$ref" ] || [ "$(fit_setting "$d/inputs")" = "$want" ] || continue
         # the highest patch number; for two runs of the same patch, the later one
         if [ $((10#$n)) -gt $bestn ] || { [ $((10#$n)) -eq $bestn ] && [ "$d/run_info.txt" -nt "$best/run_info.txt" ]; }; then
             best=$d
             bestn=$((10#$n))
         fi
     done
+    d=$dir/runs/$c-small-np$np-t1-hypre-today-poly
+    if [ -z "$best" ] && [ -z "$ref" ] && [ -d "$d/Input" ] && [ "$(fit_setting "$d/inputs")" = "$want" ] \
+       && [ "$(sed -n 's/^exit: *//p' "$d/run_info.txt" 2>/dev/null)" = "0" ]; then
+        best=$d
+    fi
     echo "$best"
 }
 
+ref_patch() {       # a run folder -> the number of its patch
+    case "$1" in *-t1-hypre-today-poly) echo 0045 ;; *) echo "${1##*-p}" ;; esac
+}
 describe_ref() {    # one line: folder name, patch, commit
-    echo "${1##*/} (patch ${1##*-p}, commit $(sed -n 's/^commit: *//p' "$1/run_info.txt"))"
+    echo "${1##*/} (patch $(ref_patch "$1"), commit $(sed -n 's/^commit: *//p' "$1/run_info.txt"))"
 }
 
 # ---- check everything before building -------------------------------------------------
@@ -353,7 +372,7 @@ for c in $cases; do
                     echo "=== $c: ${rd##*/}: no earlier finished run to compare with"
                     line="$c np $np: no earlier run to compare with | run time ${t_new:-?} s | hypre solve ${g_new:-?} s"
                 else
-                    m=${r##*-p}
+                    m=$(ref_patch "$r")
                     out=$rd/compare-$tag-vs-p$m.txt
                     echo "=== $c: compare (saved in ${out#$root/})"
                     v=$(compare_into "$dir" "$r" "$rd" "$out" "tests/inputs.$c-small, np = $np")

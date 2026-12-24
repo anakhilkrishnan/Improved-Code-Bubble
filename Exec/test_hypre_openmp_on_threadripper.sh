@@ -24,7 +24,8 @@
 #   --set "name=value ..."  settings added to the inputs of every run, e.g. "amr.max_grid_size=64"
 #   --label NAME      added to the names of the runs and files; required with --set (e.g. m64)
 #   --case "drop wall"  cases to run, in this order (default: drop wall)
-#   --ref p0042       label of the earlier runs to compare with (default: p0042)
+#   --ref LABEL       label of the earlier runs to compare with (default: t1-hypre-today-poly, your
+#                     runs of 0045 with ghost.cut_fit_cache = 3, which the inputs set since 0046)
 #   --dry-run         check everything and show the plan, then stop
 #
 # With 3 or more threads the OpenMP hypre is not repeatable to the last bit, even from one run to
@@ -38,7 +39,7 @@ root=$(cd "$here/.." && pwd)            # the repository
 hyp=""
 runs="8x1 8x4o 8x4 8x4b 16x2 4x8"
 cases="drop wall"
-ref="p0042"
+ref="t1-hypre-today-poly"    # your runs of 0045 with ghost.cut_fit_cache = 3, as the -small inputs since 0046
 sets=""
 label=""
 dry=0
@@ -56,7 +57,7 @@ while [ $# -gt 0 ]; do
             esac
             shift 2 ;;
         --dry-run) dry=1; shift ;;
-        -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
         *) echo "unknown option: $1 (try --help)"; exit 2 ;;
     esac
 done
