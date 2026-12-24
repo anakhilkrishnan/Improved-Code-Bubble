@@ -761,3 +761,13 @@ Each entry gives:
 - **The `-medium` inputs** set `ghost.bc_fill_beside_box = 1` and `ghost.fallback_avg_fix = 1`, like the small ones since 0041. The code's defaults stay 0.
 - **Effect on results:** none in the code. `drop-medium` changes through its inputs.
 - **Checked by Claude:** identical to 0036's code: drop at 2 ranks × 1, 2, 3 threads, wall at 2 ranks × 1, 2 threads, the other modes of these routines, both switches on, AMReX 26.04 with OpenMP at 2 × 2, and without OpenMP. The SLURM script with a stand-in job on one machine; not on a cluster, and the code not with GCC 8.3.
+
+## 0043: OpenMP step 5: a test of hypre built with OpenMP, for the Threadripper (2026-12-24)
+
+- **Commit:** "Step 5: a script to test hypre with OpenMP on the Threadripper", on `main`
+- **Item:** Round 3, the OpenMP build, step 5 (`docs/r3-openmp.md`, section 12)
+- **Files:** `Exec/test_hypre_openmp_on_threadripper.sh` (new); `.gitignore`; `docs/r3-openmp.md`; `PROGRESS.md`; `CHANGES.md`. Nothing in `Src/`: an executable built from 0042 is current.
+- **What and why:** the cluster is down for some days, so step 5 starts on the Threadripper. The script links the last build's objects against a second hypre, runs a set of ranks × threads with it, and collects times, GMRES iterations and compares. `run.exe` is left as it was.
+- **Found on the way:** hypre's `--with-openmp` builds a library without threads, and without a warning, when `CFLAGS` is given without `-fopenmp`. The note has the working configure line; the script refuses such a library.
+- **Effect on results:** none; today's hypre stays the one that patches are tested with. The OpenMP hypre is identical at 1 thread, moves results like another rank count at several, and from 3 threads on is not repeatable to the last bit.
+- **Checked by Claude:** the script end to end in a copy with small inputs (2 cores: 2 × 1, 1 × 2 with both hypres, 1 × 2 bound), and its stops: a hypre without threads, a `build-local.sh` that ignores `HYPRE_DIR`, a failed link. `run.exe` unchanged each time. Not tested: 32 cores, and your `build-local.sh`.

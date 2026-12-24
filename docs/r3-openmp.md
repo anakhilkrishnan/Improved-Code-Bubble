@@ -132,7 +132,7 @@ Only AMReX and hypre are compiled libraries that the solver links. The others ar
 
 What follows:
 - **Steps 2–3 keep the hypre you have,** without OpenMP. hypre then runs on one thread per rank, the compares at several threads stay exact, and with the number of ranks unchanged hypre's time does not change.
-- **Steps 4 and 5 are measured together.** With fewer ranks and no threads in hypre, hypre gets fewer cores: at 8 ranks × 6 threads per node instead of 48 ranks, hypre would run on 8 cores of 48. A second hypre, built with `--with-openmp` beside the current one, is measured there: whether it gives identical results at 1 thread (expected, since one thread takes the same path; to be run), how far results and iteration counts move at several threads, and its time against ranks.
+- **Steps 4 and 5 are measured together.** With fewer ranks and no threads in hypre, hypre gets fewer cores: at 8 ranks × 6 threads per node instead of 48 ranks, hypre would run on 8 cores of 48. A second hypre, built with `--with-openmp` beside the current one, is measured there (section 12): whether it gives identical results at 1 thread (yes, locally), how far results and iteration counts move at several threads, and its time against ranks.
 - **Taking hypre's threads would be one of the commits discussed beforehand** (section 4), your call then. If its iteration counts grow with the thread count, the smoother is the setting to look at, again your call.
 
 **For the GPU build,** your AMG settings (PMIS coarsening 8, extended+e interpolation 18, smoother 6, lexicographic order) are all on hypre's list of options that run on GPUs (hypre's manual, "GPU-supported Options"). The GPU smoother does different arithmetic from the CPU one, so results change there too (R3-15).
@@ -304,7 +304,7 @@ cd Exec && bash test_this_patch_on_threadripper.sh --np 8 --threads "1 2 4"
 
 Labelled p0042, compared with p0041. Every compare was IDENTICAL.
 
-**Optional, while the cluster jobs queue (about 3 minutes, no rebuild):** the same 32 cores filled with 32 × 1 and 16 × 2 instead of 8 × 4. This is the cluster's question on one machine: ranks or threads, for the same cores.
+**Optional, any time (about 3 minutes, no rebuild):** the same 32 cores filled with 32 × 1 and 16 × 2 instead of 8 × 4. This is the cluster's question on one machine: ranks or threads, for the same cores.
 
 ```bash
 cd /data/Akhil/Improved-Code-Bubble/Exec
@@ -366,3 +366,66 @@ RUNS=1 sbatch --exclusive --ntasks=24 --cpus-per-task=4 tests/slurm_test.sh test
 **What it decides.** Without hypre, threads do as well as ranks (section 10), and they remove part of the waiting for the ranks that hold the interface (about 15–17 s of a run at 96 ranks). hypre loses ranks: at 48 × 2 it runs on half as many cores. If its solve is limited by memory speed more than by cores, it loses little and 48 × 2 wins; if not, step 5 (hypre with OpenMP) comes before any mix is chosen.
 
 **Send back** from each run folder `profile.txt`, `memlog` and `run_info.txt`, and the compare outputs.
+
+## 12. Step 5: hypre with OpenMP (first local results and the Threadripper test, 2026-12-24)
+
+Moved ahead of the cluster runs while the cluster is down for maintenance.
+
+### 12.1 Building it: `-fopenmp` must be given by hand
+
+With `CFLAGS` given on the command line, as in `build_deps.sh`, hypre 2.30.0's `./configure --with-openmp` sets `HYPRE_USING_OPENMP` but does not add `-fopenmp`. The library builds without a warning, holds no threaded loop, and still takes hypre's paths for several threads, one block after another: other results and no gain. So the flag goes into `CFLAGS`, next to your current install, which stays:
+
+```bash
+cd /data/mahesh/softwares              # the folder with hypre-2.30.0/
+git clone --depth 1 --branch v2.30.0 https://github.com/hypre-space/hypre.git hypre-2.30.0-omp
+cd hypre-2.30.0-omp/src
+./configure CC=mpicc CXX=mpicxx --with-openmp --with-MPI --enable-shared=no CFLAGS="-O3 -fPIC -fopenmp" CXXFLAGS="-O3 -fPIC -fopenmp"
+make -j 16 && make install
+nm hypre/lib/libHYPRE.a | grep -c _omp_fn      # the number of threaded loops: hundreds (528 here), not 0
+```
+
+### 12.2 What the local runs show
+
+hypre 2.30.0 built both ways, AMReX 26.04 with OpenMP, the local drop (2 levels) and wall (5 levels), 4 steps, a machine with 2 cores:
+
+| ranks × threads, hypre | drop: whole run | GMRES solve | iterations | wall: whole run | GMRES solve | iterations |
+|---|---|---|---|---|---|---|
+| 1 × 1, today's | 34.2 s | 5.0 s | 74 | 48.0 s | 25.8 s | 73 |
+| 1 × 2, today's | 22.4 | 3.6 | 74 | 46.8 | 26.6 | 73 |
+| 1 × 2, OpenMP | 19.9–20.7 | 2.3–2.4 | 80 | 33.5–34.3 | 16.4–17.0 | 73 |
+| 2 × 1, today's | 20.6 | 2.4 | 80 | 37.9 | 17.8 | 74 |
+
+- **At 1 thread it is today's hypre, bit for bit:** 1 × 1 and 2 × 1, drop and wall, checkpoints, `Data.dat` and modes files.
+- **2 threads do as well as 2 ranks** in the solve, and better in the set-up of the wall (2.9 against 3.8 s).
+- **Iterations grow with threads as they do with ranks:** drop 74, 80, 81, 85 at 1, 2, 4, 8 threads (74, 80, 84 at 1, 2, 4 ranks); wall 73, 73, 75, 77 (73, 74, 76). The largest single solve took 13 of the allowed 30 (`LinearSolver.max_iter`).
+- **Results move as with another rank count:** at most 1.6e-10 (drop) and 2.0e-9 (wall) of a field's largest value, against 1.6e-10 and 1.5e-9 between 1 and 2 or 4 ranks.
+- **With 4 threads two runs of the same executable differ in the last bits** (three runs of each case: the second and third both differ from the first, by at most 3e-12 of a field's largest value). At 2 threads two runs were identical. hypre sums its inner products by thread, and OpenMP does not fix the order in which the threads' sums are added, which matters from 3 threads on.
+
+**What follows from the last point.** The compare that catches races (section 4) needs exact repeatability. So patches keep being tested with today's hypre, where any thread count must give identical results, and the OpenMP hypre is for timings and production, if it pays.
+
+### 12.3 On the Threadripper
+
+**What to expect.** From 1 to 8 ranks your hypre solve got 3.0 (wall) to 3.5 (drop) times faster (p0041, p0042), not 8. That points to memory speed as part of the limit, so 4 more threads per rank will not give 4 times. The 32 × 1 run of section 11.1 shows the same thing from the other side: how much hypre gains there from 32 cores instead of 8.
+
+After section 11.1 and the build above:
+
+```bash
+cd /data/Akhil/Improved-Code-Bubble && git pull
+cd Exec
+bash test_hypre_openmp_on_threadripper.sh --hypre-omp /data/mahesh/softwares/hypre-2.30.0-omp/src/hypre --dry-run
+bash test_hypre_openmp_on_threadripper.sh --hypre-omp /data/mahesh/softwares/hypre-2.30.0-omp/src/hypre
+```
+
+The solver is not recompiled: the script links your last build's objects against the other hypre into `run-hypre-omp.exe` and leaves `run.exe` as it was. It first checks that the library really holds threaded loops. Then, for each case:
+
+| run | what it answers |
+|---|---|
+| 8 × 1, OpenMP hypre | the control: must be IDENTICAL to p0042 |
+| 8 × 4, today's hypre | the reference, in the same session as the others |
+| 8 × 4, OpenMP hypre | the gain |
+| 8 × 4, OpenMP hypre, each rank bound to its own 4 cores | whether binding matters for hypre |
+| 16 × 2 and 4 × 8, OpenMP hypre | the best mix on 32 cores, next to 32 × 1 and 16 × 2 of section 11.1 |
+
+The summary, profiles, memory logs and compares go to `Exec/results-hypre-omp/`; the command to commit and push them is printed at the end.
+
+**What it decides.** If 8 × 4 or 16 × 2 with the OpenMP hypre beats 32 × 1, the cluster gets an OpenMP hypre too, and its runs of section 11.3 are repeated with it. If hypre gains little from threads, ranks stay the better use of cores for the Poisson solve. The cluster's nodes have two sockets, each with its own memory, so a small gain here does not settle it there.
