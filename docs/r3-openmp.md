@@ -507,7 +507,7 @@ The 32 × 1 run must be IDENTICAL to p0042; the others agree to round-off (1e-10
 | level set | 0.6 | 5 % | 0.1 | 1 % |
 | everything else | 1.1 | 9 % | 0.7 | 6 % |
 
-**What follows.** Threads and ranks use the same 32 cores about equally well, so the next large gain has to come from doing less work, not from sharing it differently. The cut-cell fits are the first candidate, for time in the drop, for memory in both cases, and for the GPU: each cut cell now keeps its own factorization (26 unknowns) and solves with it in every pass, while a pass uses only the ghost velocity (3 numbers) and 4 numbers per intercept of the result. Storing the weights of those few outputs would make a pass a gather and a few dot products, the form a GPU wants (rule P2), with less to store. Not tried; it changes results at round-off, so it is a commit to discuss beforehand (section 4).
+**What follows.** Threads and ranks use the same 32 cores about equally well, so the next large gain has to come from doing less work, not from sharing it differently. The cut-cell fits are the first candidate, for time in the drop, for memory in both cases, and for the GPU: each cut cell now keeps its own factorization (26 unknowns) and solves with it in every pass, while a pass uses only the ghost velocity (3 numbers) and 4 numbers per intercept of the result. Storing the weights of those few outputs would make a pass a gather and a few dot products, the form a GPU wants (rule P2), with less to store. It changes results at round-off, so it was discussed beforehand (section 4); it is in 0045 as `ghost.cut_fit_cache = 3`, off by default, and went further than this: `docs/r3-cut-cell-poly.md`.
 
 ### 12.6 On the cluster, when it is back
 

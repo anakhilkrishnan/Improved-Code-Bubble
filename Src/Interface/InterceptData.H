@@ -12,8 +12,10 @@ Date: Fri Jan  1 10:32:22 2021
 
 #include <AMReX_IntVect.H>
 #include <AMReX_Array.H>
+#include <cstdint>
 #include <memory>
 #include <utility>
+#include <vector>
 
 namespace mycode
 {
@@ -63,6 +65,13 @@ struct InterceptData
 	/// R1-3b (ghost.cut_fit_cache = 2): factors of the velocity and pressure fits of this geometry, kept by the
 	/// rank that evaluates the fit (the owner, or with the distribution the helper's CutRemoteEntry)
 	std::shared_ptr<CutFitFactors> vel_fac, p_fac;
+	/// ghost.cut_fit_cache = 3 (ghostValueComputation/cutFitPoly.H, docs/r3-cut-cell-poly.md): the fits of this geometry in
+	/// reduced form. poly: 0 not built yet, 1 built, -1 this cell keeps the direct fits (too few or badly placed fluid cells).
+	/// poly_cells: the stencil cells, as indices in the (2 stencil + 1)^3 block; vel_poly: 30 x (3 + n_intercepts) numbers.
+	/// The pressure fit needs nothing more: its value at the cell is Interpolation_weights times the pressures
+	int poly = 0;
+	std::vector<std::uint16_t> poly_cells;
+	std::vector<double> vel_poly;
 };
 
 } /*End namespace mycode */

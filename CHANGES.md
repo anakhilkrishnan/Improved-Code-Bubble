@@ -781,3 +781,14 @@ Each entry gives:
 - **The script:** `--set "name=value"` with `--label` for runs with other inputs (larger boxes); the summary is added to instead of overwritten; runs are compared with the 8 × 1 run of p0042 instead of the call's first run.
 - **Effect on results:** none in the code.
 - **Checked by Claude:** the new options end to end in a copy with small inputs, 2 cores.
+
+## 0045: The cut-cell fits in reduced form, behind a switch (2026-12-24)
+
+- **Commit:** "The cut-cell fits in reduced form, ghost.cut_fit_cache = 3 (off by default)", on `main`
+- **Item:** Round 3, R3-14 (GPU-friendly fits) and the time and memory of the cut-cell fits; design note `docs/r3-cut-cell-poly.md`
+- **Files:** `Src/ghostValueComputation/cutFitPoly.H` (new); `Src/Interface/InterceptData.H`; `Src/incFSI/incFSI_interface.cpp` (`cutFitCacheParams`, `FillInGhost`, `FillInVelocityComponents`, four new helpers); `docs/r3-cut-cell-poly.md` (new), `docs/r3-openmp.md` (section 12.5), `docs/README.md`; `PROGRESS.md`; `CHANGES.md`.
+- **What and why:** at 16 ranks × 2 threads the cut-cell fits are a third of the drop's time, and at 1 rank their stored factorizations are about half of its memory. `ghost.cut_fit_cache = 3` solves the same least-squares problems in another order: the fluid cells of the stencil enter only through 35 exact integer sums, all matrices have a small fixed size, and a cut cell keeps 2–3 KB instead of about 70 KB. Every rank does its own cells, without the exchange of fits. The code works on plain arrays of fixed size, as a GPU kernel needs.
+- **Effect on results:** none by default: `ghost.cut_fit_cache = 2` runs the same code as before. With 3, round-off (you agreed to this change beforehand): at most 1e-10 of a field's largest value in the test cases, with the same GMRES iterations. The columns `Max_P_Comp` and `Max_Vel_Comp` of `Data.dat` become 0.
+- **Local gains** (1 rank × 2 threads, 4 steps, full size): all cut-cell fits 26.0 → 2.9 s (`drop-small`) and 10.2 → 1.0 s (`wall-small`); whole run 94.1 → 71.7 s and 98.7 → 88.1 s; process peak 5,483 → 2,877 MB and 4,796 → 3,855 MB.
+- **Checked by Claude:** the default against the code of 0042, at 1 and 2 ranks, both cases, and settings 0 and 1: identical. With 3: identical at every thread count (1 and 2 ranks, AMReX 24.11 and 26.04, with and without OpenMP); against quad precision on 5,448 recorded fits; 40 steps. 1, 2 and 4 ranks agree to round-off, as today. Not tested: more than 4 ranks, and GCC 8.3.
+- **Found on the way:** with a film one or two cells thick, some fits are not determined by their cells, and today's code returns amplified round-off there (note, section 6). Not touched.

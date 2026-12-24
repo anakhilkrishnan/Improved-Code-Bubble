@@ -17,6 +17,7 @@
 #include <filesystem>
 
 #include <constraintLeastSquares.H>
+#include <cutFitPoly.H>
 #include <SphHarmonicRows.H>
 #include <sphModalFit.H>
 #include <set>
@@ -1008,7 +1009,10 @@ void incFSI::SetInterfacePressureVel(int lev)
 //!      on the data, later passes apply them (200-step check at np 32 against 0: 6.0e-12, iterations identical);
 //!   2  factors (R1-3b, default since patch 0014): the first pass keeps the factorizations, later passes repeat only the
 //!      solve. Every pass gives the same numbers as 0, bit for bit; about half the memory of 1 (docs/r1-3-cut-cell-fits.md).
-//! ghost.cut_fit_cache_verify = 1 also recomputes the direct fit on cached passes and logs the max difference
+//!   3  reduced form (docs/r3-cut-cell-poly.md): the same least-squares fits solved as small fixed-size problems; 2-3 KB
+//!      kept per cut cell, a pass is a sum over the stencil, every rank does its own cells (ghost.cut_fit_distribute and
+//!      cut_fit_remote are not used). Results differ from 0 and 2 at round-off.
+//! ghost.cut_fit_cache_verify = 1 also recomputes the direct fit on cached passes (1 and 2) and logs the max difference
 static void cutFitCacheParams(int &on, int &verify)
 {
     static int c_on = -1, c_verify = 0;
@@ -1018,7 +1022,7 @@ static void cutFitCacheParams(int &on, int &verify)
         amrex::ParmParse ppg("ghost");
         ppg.query("cut_fit_cache", c_on);
         ppg.query("cut_fit_cache_verify", c_verify);
-        if (c_on < 0 || c_on > 2) amrex::Abort("ghost.cut_fit_cache must be 0, 1 or 2");
+        if (c_on < 0 || c_on > 3) amrex::Abort("ghost.cut_fit_cache must be 0, 1, 2 or 3");
     }
     on = c_on;
     verify = c_verify;
@@ -1724,7 +1728,126 @@ struct CutCellBox
     amrex::Array4<int const> pmask, cv;
     amrex::Array4<amrex::Real> f;   //! Pressure or U
     amrex::Box vbx;                 //! the valid box, if it is grids[lev]'s own box (cheap containment test), else empty
+    std::vector<amrex::Long> tab;   //! ghost.cut_fit_cache = 3: offsets of the stencil block cells in f
+    amrex::Long ns = 0;             //! f's component stride
 };
+
+//! ghost.cut_fit_cache = 3: the values of the reduced fits that depend only on the stencil size, made once
+const cutfit::Tables &cutFitTables(int r)
+{
+    static std::unique_ptr<cutfit::Tables> T;
+    if (!T || T->r != r) T = std::make_unique<cutfit::Tables>(r);
+    return *T;
+}
+
+//! ghost.cut_fit_cache = 3: stencil and fits of a cut cell of a new geometry (cutFitPoly.H). The stencil is the one of
+//! ghostVelocity::setInterfaceData: the cells with pmask 1 within +-stencil that the level's grids cover, in the same order.
+//! Reads the masks and the intercept data, writes only idt: the cut cells can be shared among threads in any way.
+void buildCutFitPoly(InterceptData &idt, const CutCellBox &b, const amrex::iMultiFab *gcov, const amrex::BoxArray &grid,
+                     const cutfit::Tables &T, amrex::Real dx, bool want_p)
+{
+    idt.poly = -1;
+    const int r = T.r, m = idt.n_intercepts;
+    const amrex::IntVect &c = idt.cellid_;
+    static thread_local std::vector<std::uint16_t> cells;
+    cells.clear();
+    int t = 0;
+    for (int k = c[2] - r; k <= c[2] + r; k++)
+        for (int j = c[1] - r; j <= c[1] + r; j++)
+            for (int i = c[0] - r; i <= c[0] + r; i++, t++)
+            {
+                if (b.pmask(i, j, k) != 1) continue;
+                const amrex::IntVect iv(i, j, k);
+                if (gcov ? b.cv(i, j, k) != 0 : (b.vbx.contains(iv) || grid.contains(iv)))
+                    cells.push_back(static_cast<std::uint16_t>(t));
+            }
+    const int N = static_cast<int>(cells.size());
+    //! fewer cells than basis functions: the lower-order fits of fillGhostVelocity and fillGhostAndComputeWeights
+    if (N < cutfit::NB || m > cutfit::MAXC) return;
+
+    int mom[cutfit::NMOM] = {};
+    for (const std::uint16_t q : cells)
+    {
+        const int *v = &T.mom[cutfit::NMOM * static_cast<std::size_t>(q)];
+        for (int a = 0; a < cutfit::NMOM; a++) mom[a] += v[a];
+    }
+    double M[cutfit::NB * cutfit::NB], R[cutfit::NB * cutfit::NB];
+    for (int a = 0; a < cutfit::NB * cutfit::NB; a++) M[a] = mom[T.gram[a]];
+    if (!cutfit::factorGram(M, R)) return;
+
+    double x[3 * cutfit::MAXC] = {}, n[3 * cutfit::MAXC];
+    for (int i = 0; i < m; i++)
+    {
+        x[3 * i + idt.type_[i]] = -idt.frac_[i];
+        n[3 * i] = idt.psix_[i];
+        n[3 * i + 1] = idt.psiy_[i];
+        n[3 * i + 2] = idt.psiz_[i];
+    }
+    double Xv[3 * cutfit::NB * cutfit::MAXK], Xp[cutfit::NB], wd[cutfit::MAXC];
+    if (!cutfit::velocityFit(R, m, x, n, dx, Xv)) return;
+    if (want_p && !cutfit::pressureFit(R, m, x, Xp, wd)) return;
+    idt.vel_poly.assign(Xv, Xv + 3 * cutfit::NB * (3 + m));
+    if (want_p)
+    {
+        idt.Interpolation_weights.resize(m + N);
+        for (int i = 0; i < m; i++) idt.Interpolation_weights[i] = wd[i];
+        for (int i = 0; i < N; i++)
+        {
+            const double *f = &T.f[cutfit::NB * static_cast<std::size_t>(cells[i])];
+            double s = 0.0;
+            for (int a = 0; a < cutfit::NB; a++) s += f[a] * Xp[a];
+            idt.Interpolation_weights[m + i] = s;
+        }
+    }
+    idt.poly_cells.assign(cells.begin(), cells.end());
+    idt.poly = 1;
+}
+
+//! ghost.cut_fit_cache = 3: one pass of the velocity fit: ghost velocity and normal stress (the outputs of
+//! ghostVelocity::shearFreeThirdOutputs). The tangential stresses U_comp and V_comp are zero by the fit's conditions (the
+//! direct path computes them from the solution, for the diagnostic Max_Vel_Comp only); W_comp is not used anywhere.
+void applyVelocityPoly(InterceptData &idt, const CutCellBox &b, const cutfit::Tables &T, amrex::Real mu)
+{
+    constexpr int NB = cutfit::NB;
+    const int m = idt.n_intercepts, K = 3 + m;
+    amrex::Real *u = b.f.ptr(idt.cellid_[0], idt.cellid_[1], idt.cellid_[2], 0);
+    const amrex::Long ns = b.ns;
+    double S[3 * NB] = {}, out[cutfit::MAXK] = {};
+    for (const std::uint16_t t : idt.poly_cells)
+    {
+        const amrex::Real *q = u + b.tab[t];
+        const double *f = &T.f[NB * static_cast<std::size_t>(t)];
+        const double q0 = q[0], q1 = q[ns], q2 = q[2 * ns];
+        for (int a = 0; a < NB; a++) S[a] += f[a] * q0;
+        for (int a = 0; a < NB; a++) S[NB + a] += f[a] * q1;
+        for (int a = 0; a < NB; a++) S[2 * NB + a] += f[a] * q2;
+    }
+    const double *X = idt.vel_poly.data();
+    for (int a = 0; a < 3 * NB; a++, X += K)
+        for (int k = 0; k < K; k++) out[k] += X[k] * S[a];
+    u[0] = out[0];
+    u[ns] = out[1];
+    u[2 * ns] = out[2];
+    for (int i = 0; i < m; i++)
+    {
+        idt.norm_shear_[i] = mu * out[3 + i];
+        idt.U_comp[i] = idt.V_comp[i] = idt.W_comp[i] = 0.0;
+    }
+}
+
+//! ghost.cut_fit_cache = 3: one pass of the pressure fit. The fit takes the interface pressure at every crossing, so
+//! P_comp (its value there, for the diagnostic Max_P_Comp only) is that pressure
+void applyPressurePoly(InterceptData &idt, const CutCellBox &b)
+{
+    const int m = idt.n_intercepts, N = static_cast<int>(idt.poly_cells.size());
+    amrex::Real *p = b.f.ptr(idt.cellid_[0], idt.cellid_[1], idt.cellid_[2]);
+    const double *w = idt.Interpolation_weights.data();
+    double s = 0.0;
+    for (int i = 0; i < m; i++) s += w[i] * idt.P[i];
+    for (int i = 0; i < N; i++) s += w[m + i] * p[b.tab[idt.poly_cells[i]]];
+    p[0] = s;
+    for (int i = 0; i < m; i++) idt.P_comp[i] = idt.P[i];
+}
 } // namespace
 
 int incFSI::prepareFitThreads()
@@ -1794,9 +1917,12 @@ void incFSI::gatherFitThreadCounters()
 void incFSI::FillInGhost(int lev)
 {
     BL_PROFILE("FillInGhostCLS()");
+    bool poly = false;   //! ghost.cut_fit_cache = 3: the reduced fits (buildCutFitPoly, applyPressurePoly)
     {
         int on = 0, verify = 0;
         cutFitCacheParams(on, verify);
+        poly = (on == 3 && ghost_U.porder() == 3);
+        if (on == 3) on = verify = 0;         //! the cells that keep the direct fits take them without a cache
         ghost_P.setCutFitCache(on, verify);
         ghost_U.setCutFitCache(on, verify);   //! the distribution records the stencils with ghost_U
     }
@@ -1808,6 +1934,7 @@ void incFSI::FillInGhost(int lev)
         int on = 0, verify = 0, don = 0, dverify = 0;
         cutFitCacheParams(on, verify);
         cutFitDistributeParams(don, dverify);
+        if (on == 3) don = 0;
         if (on && don) distributeCutFitWeights(lev, dverify == 1);
         if (on && don && cutFitRemote()) remoteEvalCutFits(lev, 1);
     }
@@ -1821,6 +1948,7 @@ void incFSI::FillInGhost(int lev)
     //! pressure only in fluid cells (pmask 1) and writes only its own ghost cell and its InterceptData, so no fit reads
     //! another fit's output: every thread count gives the same bits. The interfaces stay one after the other, as before.
     const int nthreads = prepareFitThreads();
+    const cutfit::Tables *ptab = poly ? &cutFitTables(stencil_) : nullptr;
     int nsolid = 0;
     for (auto &&solid : interfaces[lev])
     {
@@ -1837,10 +1965,16 @@ void incFSI::FillInGhost(int lev)
             b.vbx = (mfi.index() < static_cast<int>(grids[lev].size()) &&
                      grids[lev][mfi.index()] == mfi.validbox()) ? mfi.validbox() : amrex::Box();
             const int ib = static_cast<int>(boxes.size());
-            boxes.push_back(b);
+            if (poly)
+            {
+                const amrex::Box &vb = mfi.validbox();
+                ghostVelocity::outerFitOffsetTable(stencil_, Pressure[lev].const_array(mfi), vb.smallEnd(), b.tab);
+            }
+            boxes.push_back(std::move(b));
             for (auto &idt : solid->getInterceptData()[mfi]) items.emplace_back(ib, &idt);
         }
         const long nitems = static_cast<long>(items.size());
+        const bool poly_p = poly && p_int_bc[nsolid] == amrex::LinOpBCType::Dirichlet;
 #ifdef AMREX_USE_OMP
 #pragma omp parallel num_threads(nthreads) if (nthreads > 1 && nitems > 1)
 #endif
@@ -1853,6 +1987,15 @@ void incFSI::FillInGhost(int lev)
             {
                 const CutCellBox &b = boxes[items[n].first];
                 InterceptData &idt = *items[n].second;
+                if (poly_p)
+                {
+                    if (idt.poly == 0) buildCutFitPoly(idt, b, gcov, grids[lev], *ptab, dx[0], true);
+                    if (idt.poly == 1)
+                    {
+                        applyPressurePoly(idt, b);
+                        continue;
+                    }
+                }
                 gP.setInterfaceData(idt, b.pmask, b.f, grids[lev], dx, prob_lo, b.vbx, gcov ? &b.cv : nullptr);
 
                 idt.Interpolation_weights.resize(gP.getNTotal());
@@ -2471,9 +2614,12 @@ void incFSI::FillInVelocityComponents(int lev)
     const amrex::Real *prob_lo = geom[lev].ProbLo();
     const amrex::Real *dx = geom[lev].CellSize();
 
+    bool poly = false;   //! ghost.cut_fit_cache = 3: the reduced fits (buildCutFitPoly, applyVelocityPoly)
     {
         int on = 0, verify = 0;
         cutFitCacheParams(on, verify);
+        poly = (on == 3 && ghost_U.porder() == 3);
+        if (on == 3) on = verify = 0;   //! as in FillInGhost
         ghost_U.setCutFitCache(on, verify);
         int don = 0, dverify = 0;
         cutFitDistributeParams(don, dverify);
@@ -2485,8 +2631,12 @@ void incFSI::FillInVelocityComponents(int lev)
     //! Round 3, OpenMP step 2: threaded as in FillInGhost (docs/r3-openmp.md, section 9). A cut-cell fit reads U only in
     //! fluid cells (pmask 1) and writes only its own ghost cell and its InterceptData: every thread count gives the same bits.
     const int nthreads = prepareFitThreads();
+    const cutfit::Tables *ptab = poly ? &cutFitTables(stencil_) : nullptr;
+    int isolid = -1;
     for (auto &&solid : interfaces[lev])
     {
+        isolid++;
+        const bool want_p = p_int_bc[isolid] == amrex::LinOpBCType::Dirichlet;
         std::vector<CutCellBox> boxes;
         std::vector<std::pair<int, InterceptData *>> items;
         for (amrex::MFIter mfi(U[lev]); mfi.isValid(); ++mfi)
@@ -2498,7 +2648,14 @@ void incFSI::FillInVelocityComponents(int lev)
             b.vbx = (mfi.index() < static_cast<int>(grids[lev].size()) &&
                      grids[lev][mfi.index()] == mfi.validbox()) ? mfi.validbox() : amrex::Box();
             const int ib = static_cast<int>(boxes.size());
-            boxes.push_back(b);
+            if (poly)
+            {
+                const amrex::Box &vb = mfi.validbox();
+                const amrex::IntVect c0 = vb.smallEnd();
+                ghostVelocity::outerFitOffsetTable(stencil_, U[lev].const_array(mfi), c0, b.tab);
+                b.ns = b.f.ptr(c0[0], c0[1], c0[2], 1) - b.f.ptr(c0[0], c0[1], c0[2], 0);
+            }
+            boxes.push_back(std::move(b));
             for (auto &idt : solid->getInterceptData()[mfi]) items.emplace_back(ib, &idt);
         }
         const long nitems = static_cast<long>(items.size());
@@ -2515,7 +2672,11 @@ void incFSI::FillInVelocityComponents(int lev)
                 const CutCellBox &b = boxes[items[n].first];
                 InterceptData &idt = *items[n].second;
                 amrex::Array4<amrex::Real> const &Vel = b.f;
-                gU.fillGhostVelocity(idt, b.pmask, Vel, grids[lev], dx, prob_lo, Mu, b.vbx, gcov ? &b.cv : nullptr);
+                if (poly && idt.poly == 0) buildCutFitPoly(idt, b, gcov, grids[lev], *ptab, dx[0], want_p);
+                if (poly && idt.poly == 1)
+                    applyVelocityPoly(idt, b, *ptab, Mu);
+                else
+                    gU.fillGhostVelocity(idt, b.pmask, Vel, grids[lev], dx, prob_lo, Mu, b.vbx, gcov ? &b.cv : nullptr);
 
                 bool contains_nan = false;
                 {

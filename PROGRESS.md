@@ -159,12 +159,16 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Local test~~ (2026-12-24; 0043; note, section 12): hypre 2.30.0 with OpenMP is identical at 1 thread; 2 threads do as well as 2 ranks; iterations grow with threads as with ranks. From 3 threads on, two runs of the same executable differ in the last bits, so patches keep being tested with today's hypre. `-fopenmp` must be given in `CFLAGS` by hand
   - [x] ~~Your Threadripper runs~~ (2026-12-24; note, section 12.4): identical at 1 thread. With the OpenMP hypre and each rank bound to its cores, 8 × 4 takes 14.1 s (drop) and 11.8 s (wall), against 22.5 and 25.7 s with today's hypre and 13.0 and 12.3 s at 32 × 1
   - [x] ~~Your next Threadripper runs~~ (2026-12-24; note, section 12.5): the best mix is 16 × 2 bound with 64³ boxes, 12.20 s (drop) and 11.16 s (wall), 6 and 10 % faster than 32 × 1 on the same cores; memory a little lower in the drop, no provable change in the wall
-  - [ ] **Proposed next, to discuss beforehand** (round-off; note, section 12.5): store the weights of the few numbers a pass uses from each cut-cell fit instead of its factorization. Less time and memory, and the form the GPU needs (R3-14)
+  - [ ] **The cut-cell fits in reduced form** (your go-ahead, 2026-12-24; 0045, `docs/r3-cut-cell-poly.md`): `ghost.cut_fit_cache = 3`, off by default. The same least-squares fits as small fixed-size problems, 9–10 times faster locally, 2–3 KB per cut cell instead of about 70 KB, no exchange between ranks; results at round-off. The form the GPU needs (R3-14)
+    - [ ] Your Threadripper runs (note, section 7): the default identical to p0042; then the new setting at 8 × 1, 32 × 1, 16 × 2 and 8 × 4
+    - [ ] **Your decision, after those runs:** `ghost.cut_fit_cache = 3` as the default
+    - [ ] Next with the same idea (note, section 8): the outer-layer fits and their stored patterns
+    - [ ] **Your decision, a question of method** (note, section 6): what a fit should do where a film is only one or two cells thick and its cells do not determine a quadratic
   - [ ] **Your decision, after the cluster runs:** the OpenMP hypre for production. Results then agree to round-off, and from 3 threads on two runs differ in the last bits; patches keep being tested with today's hypre
 - [x] ~~**Your call:** the working rule for results with threads~~ (your decision, 2026-12-22; note, section 4): results stay identical, except in commits discussed beforehand where a change is expected
 
 - [ ] **R3-13** Kernel hygiene in every `ParallelFor`. Mostly bitwise on CPU, so it can go in during Rounds 1–2.
-- [ ] **R3-14** GPU-friendly interface data: structure-of-arrays storage, scan-built lists, batched fits. The level set's tube lists and reinitialisation values are done (R1-9, 0026)
+- [ ] **R3-14** GPU-friendly interface data: structure-of-arrays storage, scan-built lists, batched fits. The level set's tube lists and reinitialisation values are done (R1-9, 0026); the arithmetic of the cut-cell fits is ready behind a switch (0045), their storage is still one vector per cell
 - [ ] **R3-15** Poisson on GPU: hypre CUDA build, device-side assembly, check the smoother choice. The cluster's hypre 2.32.0 is built for CPU only: no OpenMP, no GPU, 32-bit integers, optimised and without FMA or fast-math (2026-12-16; `docs/poisson-hypre.md`, section 7). Threaded or GPU smoothing does not give the same arithmetic.
 - [ ] OpenMP AMReX build (`USE_OMP = TRUE`, `./configure` route): Threadripper first (step 1 above), the cluster later
 - [ ] CUDA AMReX build (`USE_CUDA = TRUE`, `CUDA_ARCH` set for the card, `./configure` route)
