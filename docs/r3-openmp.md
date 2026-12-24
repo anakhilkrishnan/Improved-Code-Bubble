@@ -1,6 +1,6 @@
 # Round 3, part 1: the OpenMP build
 
-Status: 2026-12-23. Your decision of 2026-12-22: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done (0031, section 7), and confirmed on your Threadripper (p0033); the rule of section 4 is decided. What the other libraries need: section 8 (0032). What a larger `max_grid_size` does, per level, and a dependence of the drop's results on the boxes found with it: `docs/r3-max-grid-size.md` (0033; its cause found and fixed behind a switch in 0036). Step 2, the solver's own loops on threads: section 9 (0037–0040, 0042), confirmed on your Threadripper at 1 to 16 threads (p0041, section 10). The cluster runs: section 11.
+Status: 2026-12-23. Your decision of 2026-12-22: the OpenMP build is now the top priority, then the GPU build; the cluster runs of R1-1b and R1-9 wait. Each step below is a commit to `main` and a run of `Exec/test_this_patch_on_threadripper.sh` on your side. Step 1 is done (0031, section 7), and confirmed on your Threadripper (p0033); the rule of section 4 is decided. What the other libraries need: section 8 (0032). What a larger `max_grid_size` does, per level, and a dependence of the drop's results on the boxes found with it: `docs/r3-max-grid-size.md` (0033; its cause found and fixed behind a switch in 0036). Step 2, the solver's own loops on threads: section 9 (0037–0040, 0042), confirmed on your Threadripper at 1 to 16 threads (p0041, section 10). The cluster runs: section 11. Step 5, hypre with OpenMP: section 12; on your Threadripper 8 ranks × 4 threads are now level with 32 ranks (12.4).
 
 ## 1. What OpenMP will change, and what it will not
 
@@ -413,7 +413,7 @@ hypre 2.30.0 built both ways, AMReX 26.04 with OpenMP, the local drop (2 levels)
 
 ### 12.3 On the Threadripper
 
-**What to expect.** From 1 to 8 ranks your hypre solve got 3.0 (wall) to 3.5 (drop) times faster (p0041, p0042), not 8. That points to memory speed as part of the limit, so 4 more threads per rank will not give 4 times. The 32 × 1 run of section 11.1 shows the same thing from the other side: how much hypre gains there from 32 cores instead of 8.
+**What I expected (too little, see 12.4).** From 1 to 8 ranks your hypre solve got 3.0 (wall) to 3.5 (drop) times faster (p0041, p0042), not 8. That points to memory speed as part of the limit, so 4 more threads per rank will not give 4 times. The 32 × 1 run of section 11.1 shows the same thing from the other side: how much hypre gains there from 32 cores instead of 8.
 
 After section 11.1 and the build above:
 
@@ -437,3 +437,53 @@ The solver is not recompiled: the script links your last build's objects against
 The summary, profiles, memory logs and compares go to `Exec/results-hypre-omp/`; the command to commit and push them is printed at the end.
 
 **What it decides.** If 8 × 4 or 16 × 2 with the OpenMP hypre beats 32 × 1, the cluster gets an OpenMP hypre too, and its runs of section 11.3 are repeated with it. If hypre gains little from threads, ranks stay the better use of cores for the Poisson solve. The cluster's nodes have two sockets, each with its own memory, so a small gain here does not settle it there.
+
+### 12.4 Results on the Threadripper (2026-12-24)
+
+Files: `Exec/results-hypre-omp/`, and the 32 × 1 and 16 × 2 runs of section 11.1 in `Exec/results-p0042/`. Both hypres were built with GCC 15.2. **The two controls (8 × 1) are IDENTICAL to p0042,** drop and wall. At several threads the largest difference from the first run is 4.7e-11 (drop) and 2.9e-9 (wall, pressure) of a field's largest value; GMRES iterations go from 162 to 166–170 (drop) and from 144 to 144–148 (wall).
+
+Seconds, the slowest rank; all runs but the first use 32 cores:
+
+| ranks × threads | hypre | bound | drop: whole run | hypre solve | without hypre | wall: whole run | hypre solve | without hypre |
+|---|---|---|---|---|---|---|---|---|
+| 8 × 1 | today's | | 38.3 | 9.2 | 28.2 | 32.8 | 14.2 | 16.0 |
+| 8 × 4 | today's | no | 22.5 | 8.1 | 13.5 | 25.7 | 14.1 | 8.8 |
+| 8 × 4 | OpenMP | no | 16.8 | 3.4 | 13.0 | 14.8 | 5.1 | 8.4 |
+| **8 × 4** | **OpenMP** | **yes** | **14.1** | **3.1** | **10.6** | **11.8** | **4.4** | **6.4** |
+| 16 × 2 | today's | no | 17.2 | 4.7 | 11.8 | 16.5 | 7.3 | 7.6 |
+| 16 × 2 | OpenMP | no | 16.4 | 3.6 | 12.2 | 13.3 | 4.9 | 7.3 |
+| 4 × 8 | OpenMP | no | 21.6 | 4.4 | 16.6 | 16.1 | 5.3 | 9.4 |
+| 32 × 1 | today's | | 13.0 | 2.7 | 9.8 | 12.3 | 4.4 | 6.9 |
+
+("Without hypre" here is the whole run less the solve and the set-up, as in the script's summary.)
+
+- **hypre gains from threads as it does from ranks.** At 8 × 4 its solve is 2.3 (drop) and 2.7 times (wall) faster than with today's hypre, and 2.6 and 3.2 times with binding; 32 ranks give the same 4.4 s in the wall and 2.7 against 3.1 s in the drop. Memory speed limits it less than section 12.3 assumed.
+- **8 × 4 is level with 32 × 1:** 8 % slower in the drop, 4 % faster in the wall. With today's hypre it was 1.7 and 2.1 times slower.
+- **Binding each rank to its own 4 cores saves 17 % (drop) and 20 % (wall)** of the whole run, in our loops as well as in hypre. A likely reason: this processor's 32 cores form 4 groups of 8, each with its own cache, and unbound threads of one rank spread over the groups. One pair of runs each, so the size is indicative.
+- **Memory: no saving yet.** The process peaks of all ranks together are about 6–7 GB (drop) and 5–8 GB (wall) at 32 × 1, and about 6 GB and 5–6 GB at 8 × 4. As section 1 says, the ghost-cell saving comes from larger boxes, not from threads alone: that is the next run.
+
+### 12.5 Next on the Threadripper: the other bound mixes, and larger boxes
+
+No rebuild; about 3 minutes in all. The first call fills in binding at 16 × 2 and 4 × 8 (one rank per group of 8 cores) and repeats 32 × 1 in the same session. The second runs the bound mixes with 64³ boxes instead of 32³ (step 4; at 8 × 1 they made the drop 8 % faster and the wall 7 % slower, from balance: `docs/r3-max-grid-size.md`, section 10).
+
+```bash
+cd /data/Akhil/Improved-Code-Bubble && git pull
+cd Exec
+H=/data/mahesh/softwares/hypre-2.30.0-omp/src/hypre
+bash test_hypre_openmp_on_threadripper.sh --hypre-omp $H --runs "32x1o 16x2b 4x8b"
+bash test_hypre_openmp_on_threadripper.sh --hypre-omp $H --runs "16x2b 8x4b 4x8b" --set "amr.max_grid_size=64" --label m64
+```
+
+The 32 × 1 run must be IDENTICAL to p0042; the others agree to round-off (1e-10 in the drop, 1e-9 in the wall).
+
+### 12.6 On the cluster, when it is back
+
+At 48 × 2 and 24 × 4 today's hypre would lose cores just as it did here, so the threaded runs of section 11.3 are better made with an OpenMP hypre from the start. The order: AMReX with OpenMP (section 11.2); the three 96 × 1 runs with today's hypre, which close the open checks; an OpenMP build of hypre 2.32.0 next to the current one; then the threaded runs with it (`EXE=$PWD/run-hypre-omp.exe` in front of `sbatch`; `slurm_test.sh` already binds the ranks).
+
+**For the hypre build, first send me** the line that configured the current one:
+
+```bash
+grep '^  \$ ' /scratch/mecpra/softwares/hypre-2.32.0/src/config.log
+```
+
+The new build needs the same options for a fair compare, and if that line has a `--prefix`, repeating it unchanged would overwrite the hypre you use now.

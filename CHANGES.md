@@ -771,3 +771,13 @@ Each entry gives:
 - **Found on the way:** hypre's `--with-openmp` builds a library without threads, and without a warning, when `CFLAGS` is given without `-fopenmp`. The note has the working configure line; the script refuses such a library.
 - **Effect on results:** none; today's hypre stays the one that patches are tested with. The OpenMP hypre is identical at 1 thread, moves results like another rank count at several, and from 3 threads on is not repeatable to the last bit.
 - **Checked by Claude:** the script end to end in a copy with small inputs (2 cores: 2 × 1, 1 × 2 with both hypres, 1 × 2 bound), and its stops: a hypre without threads, a `build-local.sh` that ignores `HYPRE_DIR`, a failed link. `run.exe` unchanged each time. Not tested: 32 cores, and your `build-local.sh`.
+
+## 0044: OpenMP step 5: your Threadripper results with hypre on threads; bound runs and larger boxes in the script (2026-12-24)
+
+- **Commit:** "Step 5: Threadripper results; binding and larger boxes next", on `main`
+- **Item:** Round 3, the OpenMP build, steps 4 and 5 (`docs/r3-openmp.md`, sections 12.4 to 12.6)
+- **Files:** `Exec/test_hypre_openmp_on_threadripper.sh`; `docs/r3-openmp.md`; `PROGRESS.md`; `CHANGES.md`. Nothing in `Src/`: an executable built from 0042 is current.
+- **Results:** with the OpenMP hypre and binding, 8 ranks × 4 threads take 14.1 s (drop) and 11.8 s (wall), against 22.5 and 25.7 s with today's hypre and 13.0 and 12.3 s for 32 ranks. The controls at 1 thread are identical.
+- **The script:** `--set "name=value"` with `--label` for runs with other inputs (larger boxes); the summary is added to instead of overwritten; runs are compared with the 8 × 1 run of p0042 instead of the call's first run.
+- **Effect on results:** none in the code.
+- **Checked by Claude:** the new options end to end in a copy with small inputs, 2 cores.
