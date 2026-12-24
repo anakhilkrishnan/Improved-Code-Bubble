@@ -56,3 +56,43 @@ wall
   16 x 2, OpenMP, bound           11.16    4.382   0.9897      5.79  146 (largest 11)   largest relative difference 2.5e-09 from np8-p0042
   8 x 4, OpenMP, bound            13.43    5.033    1.123      7.27  145 (largest 11)   largest relative difference 2.2e-09 from np8-p0042
   4 x 8, OpenMP, bound            13.25    4.961    1.139      7.15  145 (largest 10)   largest relative difference 3.1e-09 from np8-p0042
+
+----------------------------------------------------------------------
+
+hypre with OpenMP against today's hypre; Thu Dec 24 02:37:50 PM IST 2026; host cfdlab-ada2000; commit 7eea6f6
+OpenMP hypre: /data/mahesh/softwares/hypre-2.30.0-omp/src/hypre ("2.30.0")
+Times in seconds, the maximum over the ranks (TinyProfiler). Iterations: summed over the run's solves.
+Settings added to the inputs: ghost.cut_fit_cache=3
+
+drop
+  ranks x threads, hypre          total    solve    setup  no hypre  iterations         compare
+  8 x 1, today's                  25.51    9.214   0.8628     15.43  163 (largest 12)   largest relative difference 7.3e-12 from np8-p0042
+  8 x 4, today's                   17.7    8.284    0.883      8.53  163 (largest 12)   largest relative difference 7.3e-12 from np8-p0042
+  32 x 1, today's                 8.878    2.721   0.4736      5.68  165 (largest 12)   largest relative difference 2.9e-11 from np8-p0042
+  16 x 2, OpenMP, bound           8.975    2.887   0.4211      5.67  166 (largest 12)   largest relative difference 4.9e-11 from np8-p0042
+  8 x 4, OpenMP, bound            9.132    2.851   0.3345      5.95  169 (largest 12)   largest relative difference 4.4e-11 from np8-p0042
+
+wall
+  ranks x threads, hypre          total    solve    setup  no hypre  iterations         compare
+  8 x 1, today's                  28.46    14.14    2.733     11.59  144 (largest 10)   largest relative difference 9.5e-11 from np8-p0042
+  8 x 4, today's                  23.62    13.86    2.746      7.01  144 (largest 10)   largest relative difference 9.5e-11 from np8-p0042
+  32 x 1, today's                  10.8    4.463   0.9979      5.34  148 (largest 11)   largest relative difference 2.7e-09 from np8-p0042
+  16 x 2, OpenMP, bound           9.971    4.436    1.003      4.53  148 (largest 11)   largest relative difference 3.0e-09 from np8-p0042
+  8 x 4, OpenMP, bound            10.18    4.365    1.019      4.80  145 (largest 11)   largest relative difference 8.6e-10 from np8-p0042
+
+----------------------------------------------------------------------
+
+hypre with OpenMP against today's hypre; Thu Dec 24 02:45:30 PM IST 2026; host cfdlab-ada2000; commit 7eea6f6
+OpenMP hypre: /data/mahesh/softwares/hypre-2.30.0-omp/src/hypre ("2.30.0")
+Times in seconds, the maximum over the ranks (TinyProfiler). Iterations: summed over the run's solves.
+Settings added to the inputs: ghost.cut_fit_cache=3 amr.max_grid_size=64
+
+drop
+  ranks x threads, hypre          total    solve    setup  no hypre  iterations         compare
+  16 x 2, OpenMP, bound           8.359    2.858   0.4271      5.07  169 (largest 12)   largest relative difference 3.5e-11 from np8-p0042
+  8 x 4, OpenMP, bound            8.559    2.836   0.3323      5.39  168 (largest 12)   largest relative difference 4.6e-11 from np8-p0042
+
+wall
+  ranks x threads, hypre          total    solve    setup  no hypre  iterations         compare
+  16 x 2, OpenMP, bound           9.668    4.333   0.9716      4.36  146 (largest 11)   largest relative difference 2.3e-09 from np8-p0042
+  8 x 4, OpenMP, bound            11.74    5.027    1.115      5.60  145 (largest 11)   largest relative difference 2.2e-09 from np8-p0042
