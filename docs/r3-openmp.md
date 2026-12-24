@@ -379,9 +379,17 @@ With `CFLAGS` given on the command line, as in `build_deps.sh`, hypre 2.30.0's `
 cd /data/mahesh/softwares              # the folder with hypre-2.30.0/
 git clone --depth 1 --branch v2.30.0 https://github.com/hypre-space/hypre.git hypre-2.30.0-omp
 cd hypre-2.30.0-omp/src
-./configure CC=mpicc CXX=mpicxx --with-openmp --with-MPI --enable-shared=no CFLAGS="-O3 -fPIC -fopenmp" CXXFLAGS="-O3 -fPIC -fopenmp"
+./configure CC=mpicc CXX=mpicxx --with-openmp --with-MPI --enable-shared=no CFLAGS="-O3 -fPIC -fopenmp -std=gnu17" CXXFLAGS="-O3 -fPIC -fopenmp"
 make -j 16 && make install
 nm hypre/lib/libHYPRE.a | grep -c _omp_fn      # the number of threaded loops: hundreds (528 here), not 0
+```
+
+**`-std=gnu17` is for GCC 15 and later** (your build of 2026-12-24 stopped without it: "'bool' cannot be defined via 'typedef'"). They compile C as C23 by default, where `bool` is a reserved word; hypre 2.30.0 defines its own in `distributed_ls/pilut/struct.h`. With GCC 13 the flag changes nothing, as it is the default there. Checked here with GCC 13: the same 11 files fail under its C23 mode, and with `-std=gnu17` the whole library builds, also with the old-style C that GCC 14 and later reject made an error. Not tested with GCC 15 itself. After a failed attempt, run `make distclean` before `./configure`.
+
+**Which GCC built the hypre you use now?** If it was an older one, the 8 × 1 control of section 12.3 compares two compilers as well and may differ at round-off, with OpenMP having no part in it:
+
+```bash
+for v in hypre-2.30.0 hypre-2.30.0-omp; do echo $v; readelf -p .comment $v/src/hypre/lib/libHYPRE.a | grep -o "GCC: .*" | sort | uniq -c; done
 ```
 
 ### 12.2 What the local runs show
@@ -420,7 +428,7 @@ The solver is not recompiled: the script links your last build's objects against
 
 | run | what it answers |
 |---|---|
-| 8 × 1, OpenMP hypre | the control: must be IDENTICAL to p0042 |
+| 8 × 1, OpenMP hypre | the control: must be IDENTICAL to p0042 if both hypres were built with the same GCC (section 12.1) |
 | 8 × 4, today's hypre | the reference, in the same session as the others |
 | 8 × 4, OpenMP hypre | the gain |
 | 8 × 4, OpenMP hypre, each rank bound to its own 4 cores | whether binding matters for hypre |
