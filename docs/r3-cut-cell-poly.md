@@ -1,6 +1,6 @@
 # Round 3: the cut-cell fits in reduced form (`ghost.cut_fit_cache = 3`)
 
-Status: 2026-12-24, 0047. All inputs files set `ghost.cut_fit_cache = 3` (your decision of 2026-12-24). The code's own default is still 2, with unchanged results, until the balance over many ranks is tested on the cluster (section 9). Your Threadripper results: section 7, and with MPI only at the size of the `-medium` cases, section 9.5. Going back: `SETTINGS.md`.
+Status: 2026-12-25, 0048. All inputs files set `ghost.cut_fit_cache = 3` (your decision of 2026-12-24). The code's own default is still 2, with unchanged results, until the balance over many ranks is tested on the cluster (section 9). Your Threadripper results: section 7, and with MPI only at the size of the `-medium` cases, section 9.5. Going back: `SETTINGS.md`.
 
 ## 1. In short
 
@@ -24,7 +24,7 @@ Each cut cell has two fits per geometry (`docs/r1-3-cut-cell-fits.md`, section 1
 
 In exact arithmetic this is the solution of today's fit. The formulas are at the top of `Src/ghostValueComputation/cutFitPoly.H`.
 
-**What a cut cell keeps:** 30 × (3 + m) coefficients (1.0–1.4 KB), the stencil as 2-byte indices (0.3 KB) and the interpolation weights (1.1 KB, as before).
+**What a cut cell keeps:** 30 × (3 + m) coefficients (1.0–1.4 KB), the stencil as 2-byte indices (0.3 KB) and the interpolation weights (1.1 KB, as before); since 0048 also the sums of its latest passes, for the measured values of section 4 (0.3 KB).
 
 ## 3. Accuracy: checked against quad precision
 
@@ -45,7 +45,7 @@ Real fits recorded from local runs (3 steps of the drop and the wall), each also
 - **`ghost.cut_fit_cache = 3`** uses the reduced fits for `PORDER = 3`. The pressure part applies to interfaces with a given pressure (as in all inputs here); others keep the direct pressure fit.
 - **Cells that keep today's fit, uncached:** fewer than 10 stencil cells (as today, lower-order fits), stencil cells that do not determine a quadratic polynomial (a relative pivot of VᵀV below 1e-10; section 6), or conditions that depend on each other (never seen).
 - **Threads:** each cut cell is independent, as before. Any thread count gives the same bits.
-- **Two diagnostic columns of `Data.dat`, `Max_P_Comp` and `Max_Vel_Comp`,** measure how well the fits meet their conditions, a rounding error. With 3 they are 0: the conditions are built in and not evaluated again.
+- **How well the fits meet their conditions at the interface is measured,** as with the older settings (0048; versions 0045 to 0047 printed 0 instead, a mistake: a value that looks measured must be). Once per step the coefficients of both polynomials are solved for, from the sums of the latest passes, and the polynomials are evaluated at the crossings: pressure against the interface pressure, and the stress along the two tangents. This feeds `Max_P_Comp` and `Max_Vel_Comp` in `Data.dat`, the log line "Errors, max and L2 in enforcing constraint" and the fifth column of `Output/Interface-*.dat`. If a fit could not be repeated it would show as `inf`.
 - `ghost.cut_fit_distribute`, `cut_fit_remote` and `cut_fit_cache_verify` have no effect with 3.
 
 ## 5. Checks here (local, 2 cores)
@@ -62,7 +62,19 @@ Real fits recorded from local runs (3 steps of the drop and the wall), each also
 | 1 against 4 ranks, 4 steps | with 3: 1.3e-10 (drop), 1.5e-9 (wall) |
 | 3 against 2, local drop, 40 steps | 1.5e-11 at the last step, the same iterations (720 in 80 solves); today's setting at 1 against 2 ranks: 8.4e-11 |
 
-**Time and memory here** (full size, 1 rank × 2 threads, 4 steps, one run each):
+**The measured values** (0048; largest over the 4 steps, local cases at 2 ranks):
+
+| | drop, `Max_P_Comp` | drop, `Max_Vel_Comp` | wall, `Max_P_Comp` | wall, `Max_Vel_Comp` |
+|---|---|---|---|---|
+| code of 0008 | 7.8e-15 | 4.2e-18 | 3.1e-13 | 3.1e-17 |
+| 2 | 4.4e-15 | 3.3e-18 | 2.0e-13 | 2.4e-17 |
+| 3 | 4.9e-15 | 2.5e-18 | 2.1e-13 | 2.8e-17 |
+
+- **It is the polynomial the solver uses:** its value at the cut cell and its normal stress agree with the ones the passes set to 1e-13 of the largest, in every pass of both cases (scratch build).
+- **It shows an error:** with the polynomials evaluated off the crossings by one millionth of the distance, `Max_P_Comp` rises to 4e-7 (drop) and 5e-6 (wall).
+- **It costs** 1.4 % of the run in `drop-small` and 0.3 % in `wall-small` (1 rank × 2 threads, 4 steps, two runs each). The times in sections 1, 7 and 9 are from before it.
+
+**Time and memory here** (full size, 1 rank × 2 threads, 4 steps, one run each; 0045):
 
 | | drop, today | drop, reduced | wall, today | wall, reduced |
 |---|---|---|---|---|

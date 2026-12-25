@@ -1,6 +1,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cmath>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
@@ -1740,6 +1741,33 @@ const cutfit::Tables &cutFitTables(int r)
     return *T;
 }
 
+//! ghost.cut_fit_cache = 3: Cholesky factor R of V^T V for the stencil `cells`. False: see cutfit::factorGram
+bool cutFitGram(const std::vector<std::uint16_t> &cells, const cutfit::Tables &T, double *R)
+{
+    int mom[cutfit::NMOM] = {};
+    for (const std::uint16_t q : cells)
+    {
+        const int *v = &T.mom[cutfit::NMOM * static_cast<std::size_t>(q)];
+        for (int a = 0; a < cutfit::NMOM; a++) mom[a] += v[a];
+    }
+    double M[cutfit::NB * cutfit::NB];
+    for (int a = 0; a < cutfit::NB * cutfit::NB; a++) M[a] = mom[T.gram[a]];
+    return cutfit::factorGram(M, R);
+}
+
+//! offsets x and level-set gradients n of the crossings, 3 numbers each (3 * cutfit::MAXC)
+void cutFitCrossings(const InterceptData &idt, double *x, double *n)
+{
+    for (int i = 0; i < 3 * cutfit::MAXC; i++) x[i] = 0.0;
+    for (int i = 0; i < idt.n_intercepts; i++)
+    {
+        x[3 * i + idt.type_[i]] = -idt.frac_[i];
+        n[3 * i] = idt.psix_[i];
+        n[3 * i + 1] = idt.psiy_[i];
+        n[3 * i + 2] = idt.psiz_[i];
+    }
+}
+
 //! ghost.cut_fit_cache = 3: stencil and fits of a cut cell of a new geometry (cutFitPoly.H). The stencil is the one of
 //! ghostVelocity::setInterfaceData: the cells with pmask 1 within +-stencil that the level's grids cover, in the same order.
 //! Reads the masks and the intercept data, writes only idt: the cut cells can be shared among threads in any way.
@@ -1765,24 +1793,9 @@ void buildCutFitPoly(InterceptData &idt, const CutCellBox &b, const amrex::iMult
     //! fewer cells than basis functions: the lower-order fits of fillGhostVelocity and fillGhostAndComputeWeights
     if (N < cutfit::NB || m > cutfit::MAXC) return;
 
-    int mom[cutfit::NMOM] = {};
-    for (const std::uint16_t q : cells)
-    {
-        const int *v = &T.mom[cutfit::NMOM * static_cast<std::size_t>(q)];
-        for (int a = 0; a < cutfit::NMOM; a++) mom[a] += v[a];
-    }
-    double M[cutfit::NB * cutfit::NB], R[cutfit::NB * cutfit::NB];
-    for (int a = 0; a < cutfit::NB * cutfit::NB; a++) M[a] = mom[T.gram[a]];
-    if (!cutfit::factorGram(M, R)) return;
-
-    double x[3 * cutfit::MAXC] = {}, n[3 * cutfit::MAXC];
-    for (int i = 0; i < m; i++)
-    {
-        x[3 * i + idt.type_[i]] = -idt.frac_[i];
-        n[3 * i] = idt.psix_[i];
-        n[3 * i + 1] = idt.psiy_[i];
-        n[3 * i + 2] = idt.psiz_[i];
-    }
+    double R[cutfit::NB * cutfit::NB], x[3 * cutfit::MAXC], n[3 * cutfit::MAXC];
+    if (!cutFitGram(cells, T, R)) return;
+    cutFitCrossings(idt, x, n);
     double Xv[3 * cutfit::NB * cutfit::MAXK], Xp[cutfit::NB], wd[cutfit::MAXC];
     if (!cutfit::velocityFit(R, m, x, n, dx, Xv)) return;
     if (want_p && !cutfit::pressureFit(R, m, x, Xp, wd)) return;
@@ -1800,12 +1813,14 @@ void buildCutFitPoly(InterceptData &idt, const CutCellBox &b, const amrex::iMult
         }
     }
     idt.poly_cells.assign(cells.begin(), cells.end());
+    idt.poly_rhs.assign(4 * cutfit::NB + m, 0.0);
+    idt.poly_seen = 0;
     idt.poly = 1;
 }
 
 //! ghost.cut_fit_cache = 3: one pass of the velocity fit: ghost velocity and normal stress (the outputs of
-//! ghostVelocity::shearFreeThirdOutputs). The tangential stresses U_comp and V_comp are zero by the fit's conditions (the
-//! direct path computes them from the solution, for the diagnostic Max_Vel_Comp only); W_comp is not used anywhere.
+//! ghostVelocity::shearFreeThirdOutputs). The other outputs there, U_comp, V_comp (the tangential stresses, for the
+//! diagnostic Max_Vel_Comp) and W_comp, are measured once per step, from the moments kept here (measureCutFitPoly).
 void applyVelocityPoly(InterceptData &idt, const CutCellBox &b, const cutfit::Tables &T, amrex::Real mu)
 {
     constexpr int NB = cutfit::NB;
@@ -1828,25 +1843,81 @@ void applyVelocityPoly(InterceptData &idt, const CutCellBox &b, const cutfit::Ta
     u[0] = out[0];
     u[ns] = out[1];
     u[2 * ns] = out[2];
-    for (int i = 0; i < m; i++)
-    {
-        idt.norm_shear_[i] = mu * out[3 + i];
-        idt.U_comp[i] = idt.V_comp[i] = idt.W_comp[i] = 0.0;
-    }
+    for (int i = 0; i < m; i++) idt.norm_shear_[i] = mu * out[3 + i];
+    for (int a = 0; a < 3 * NB; a++) idt.poly_rhs[a] = S[a];
+    idt.poly_seen |= 1;
 }
 
-//! ghost.cut_fit_cache = 3: one pass of the pressure fit. The fit takes the interface pressure at every crossing, so
-//! P_comp (its value there, for the diagnostic Max_P_Comp only) is that pressure
-void applyPressurePoly(InterceptData &idt, const CutCellBox &b)
+//! ghost.cut_fit_cache = 3: one pass of the pressure fit. P_comp (the polynomial's value at each crossing, for the
+//! diagnostics) is measured once per step, from the moments and interface pressures kept here (measureCutFitPoly)
+void applyPressurePoly(InterceptData &idt, const CutCellBox &b, const cutfit::Tables &T)
 {
+    constexpr int NB = cutfit::NB;
     const int m = idt.n_intercepts, N = static_cast<int>(idt.poly_cells.size());
     amrex::Real *p = b.f.ptr(idt.cellid_[0], idt.cellid_[1], idt.cellid_[2]);
     const double *w = idt.Interpolation_weights.data();
     double s = 0.0;
     for (int i = 0; i < m; i++) s += w[i] * idt.P[i];
-    for (int i = 0; i < N; i++) s += w[m + i] * p[b.tab[idt.poly_cells[i]]];
+    double S[NB] = {};
+    for (int i = 0; i < N; i++)
+    {
+        const std::uint16_t t = idt.poly_cells[i];
+        const double q = p[b.tab[t]];
+        const double *f = &T.f[NB * static_cast<std::size_t>(t)];
+        s += w[m + i] * q;
+        for (int a = 0; a < NB; a++) S[a] += f[a] * q;
+    }
     p[0] = s;
-    for (int i = 0; i < m; i++) idt.P_comp[i] = idt.P[i];
+    for (int a = 0; a < NB; a++) idt.poly_rhs[3 * NB + a] = S[a];
+    for (int i = 0; i < m; i++) idt.poly_rhs[4 * NB + i] = idt.P[i];
+    idt.poly_seen |= 2;
+}
+
+//! ghost.cut_fit_cache = 3: how well the latest fits of a cut cell meet their conditions, as the direct fits report it:
+//! the fitted polynomials evaluated at the crossings. P_comp: pressure; U_comp, V_comp: stress along the two tangents;
+//! W_comp: w. Infinite if a fit cannot be repeated (it was solved when it was built, so this would be an error to see)
+void measureCutFitPoly(InterceptData &idt, const cutfit::Tables &T)
+{
+    if (idt.poly != 1 || idt.poly_seen == 0) return;
+    constexpr int NB = cutfit::NB;
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    const int m = idt.n_intercepts;
+    double R[NB * NB], x[3 * cutfit::MAXC], n[3 * cutfit::MAXC], C[3 * NB];
+    const bool ok = cutFitGram(idt.poly_cells, T, R);
+    cutFitCrossings(idt, x, n);
+    auto dot = [](const double *f, const double *c, int len)
+    {
+        double s = 0.0;
+        for (int a = 0; a < len; a++) s += f[a] * c[a];
+        return s;
+    };
+    if (idt.poly_seen & 1)
+    {
+        const bool good = ok && cutfit::velocityCoefficients(R, m, x, n, idt.poly_rhs.data(), C);
+        for (int i = 0; i < m; i++)
+        {
+            double t1[3], t2[3], f[3 * NB];
+            cutfit::tangents(n + 3 * i, t1, t2);
+            cutfit::stressFunctional(n + 3 * i, t1, x + 3 * i, f, 1);
+            idt.U_comp[i] = good ? dot(f, C, 3 * NB) : inf;
+            cutfit::stressFunctional(n + 3 * i, t2, x + 3 * i, f, 1);
+            idt.V_comp[i] = good ? dot(f, C, 3 * NB) : inf;
+            cutfit::basis(x[3 * i], x[3 * i + 1], x[3 * i + 2], f);
+            idt.W_comp[i] = good ? dot(f, C + 2 * NB, NB) : inf;
+        }
+    }
+    if (idt.poly_seen & 2)
+    {
+        const double *S = &idt.poly_rhs[3 * NB];
+        const bool good = ok && cutfit::pressureCoefficients(R, m, x, S, S + NB, C);
+        for (int i = 0; i < m; i++)
+        {
+            double f[NB];
+            cutfit::basis(x[3 * i], x[3 * i + 1], x[3 * i + 2], f);
+            idt.P_comp[i] = good ? dot(f, C, NB) : inf;
+        }
+    }
+    idt.poly_seen = 0;
 }
 } // namespace
 
@@ -1992,7 +2063,7 @@ void incFSI::FillInGhost(int lev)
                     if (idt.poly == 0) buildCutFitPoly(idt, b, gcov, grids[lev], *ptab, dx[0], true);
                     if (idt.poly == 1)
                     {
-                        applyPressurePoly(idt, b);
+                        applyPressurePoly(idt, b, *ptab);
                         continue;
                     }
                 }
@@ -3850,6 +3921,7 @@ void incFSI::WriteInterface()
 {
     BL_PROFILE("incFSI::WriteInterface()");
     int lev = finest_level;
+    measureCutFits(lev);   //! for P_comp
     amrex::Real L2Error = 0.0, MaxError = 0.0;
     int l = 0;
     const amrex::Real *prob_lo = geom[lev].ProbLo();
@@ -3989,10 +4061,29 @@ void incFSI::WriteInterface()
     */
 }
 
+void incFSI::measureCutFits(int lev)
+{
+    BL_PROFILE("incFSI::measureCutFits()");
+    std::vector<InterceptData *> items;
+    for (auto &&solid : interfaces[lev])
+        for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
+            for (auto &idt : solid->getInterceptData()[mfi])
+                if (idt.poly == 1 && idt.poly_seen != 0) items.push_back(&idt);
+    if (items.empty()) return;
+    //! each cut cell reads and writes only its own data: every thread count gives the same bits
+    const cutfit::Tables &T = cutFitTables(stencil_);
+    const long nitems = static_cast<long>(items.size());
+#ifdef AMREX_USE_OMP
+#pragma omp parallel for schedule(dynamic, 8) if (nitems > 1)
+#endif
+    for (long n = 0; n < nitems; n++) measureCutFitPoly(*items[n], T);
+}
+
 void incFSI::ErrorInterface()
 {
     BL_PROFILE("incFSI::ErrorInterface()");
     int lev = finest_level;
+    measureCutFits(lev);
     Max_P_Comp = Max_Vel_Comp = 0.0;
     for (auto &&solid : interfaces[lev])
     {

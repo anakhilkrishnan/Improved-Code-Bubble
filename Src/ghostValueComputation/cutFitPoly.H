@@ -30,6 +30,8 @@
 //!   - what is kept per output is X: 10 numbers per velocity component. The weight of a stencil cell with offset o is
 //!     f(o).X, so the N x 3 weights themselves need not be stored;
 //!   - a pass is the 10 moments V^T b of each field over the stencil cells, and a small product.
+//! How well the fits meet their conditions (Max_P_Comp, Max_Vel_Comp) is measured from the coefficients a themselves:
+//! velocityCoefficients and pressureCoefficients give them for the moments of a pass.
 //!
 //! Plain arrays, no allocation, no library: the functions can run inside a GPU kernel as they are.
 
@@ -139,10 +141,11 @@ void solveR(const double *R, double *B, int K) noexcept
 
 //! Householder QR of Y (L x p, row-major, destroyed), then E := (I - Q Q^T) E for the L x K matrix E.
 //! With wd: also wd := Ry^-1 Q^T E (p x K), the weights of the condition values.
+//! With d (p x K): the conditions take the values d instead of zero, E := (I - Q Q^T) E + Q Ry^-T d.
 //! False if a condition depends on the ones before it (what is left of its column is below 1e-10 of it, rounding noise that
 //! would be taken for a direction): the caller then uses the old fit
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-bool projectOut(double *Y, int L, int p, double *E, int K, double *wd) noexcept
+bool projectOut(double *Y, int L, int p, double *E, int K, double *wd, const double *d = nullptr) noexcept
 {
     double v0[MAXP], tau[MAXP], y[MAXP], e[MAXK];
     //! E := H_j E for the reflector j
@@ -202,6 +205,18 @@ bool projectOut(double *Y, int L, int p, double *E, int K, double *wd) noexcept
         }
     }
     for (int i = 0; i < K * p; i++) E[i] = 0.0;
+    if (d)
+    {
+        for (int i = 0; i < p; i++)
+        {
+            for (int k = 0; k < K; k++)
+            {
+                double s = d[K * i + k];
+                for (int c = 0; c < i; c++) s -= Y[p * c + i] * E[K * c + k];
+                E[K * i + k] = s / Y[p * i + i];
+            }
+        }
+    }
     for (int j = p - 1; j >= 0; j--) reflect(j);
     return true;
 }
@@ -247,19 +262,14 @@ void stressFunctional(const double *n, const double *t, const double *x, double 
     }
 }
 
-//! Velocity fit of a cut cell with m crossings at the offsets x[3 i], level-set gradient n[3 i], cell size dx.
-//! X (30 x K, row-major, K = 3 + m): column k gives output k as sum over the components c and basis functions a of
-//! X[K (10 c + a) + k] * (moment a of component c). Outputs: u, v, w at the cut cell, then the normal stress at each
-//! crossing divided by the viscosity (InterceptData::norm_shear_ / Mu). False: see projectOut
+//! The conditions of the velocity fit, one per column of Y (30 x p, row-major, p = 4 + 2 m), for m crossings at the
+//! offsets x[3 i] with the level-set gradient n[3 i]
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-bool velocityFit(const double *R, int m, const double *x, const double *n, double dx, double *X) noexcept
+void velocityConditions(int m, const double *x, const double *n, double *Y) noexcept
 {
-    const int p = 4 + 2 * m, K = 3 + m;
-    double Y[3 * NB * MAXP];
+    const int p = 4 + 2 * m;
     for (int i = 0; i < 3 * NB * p; i++) Y[i] = 0.0;
-    for (int i = 0; i < 3 * NB * K; i++) X[i] = 0.0;
-
-    //! conditions, one per column: zero divergence (its constant, x, y and z parts) ...
+    //! zero divergence (its constant, x, y and z parts) ...
     auto D = [&](int c, int a) -> double & { return Y[p * a + c]; };
     D(0, 1) = 1.0; D(0, 12) = 1.0; D(0, 23) = 1.0;
     D(1, 4) = 2.0; D(1, 15) = 1.0; D(1, 27) = 1.0;
@@ -273,6 +283,19 @@ bool velocityFit(const double *R, int m, const double *x, const double *n, doubl
         stressFunctional(n + 3 * i, t1, x + 3 * i, Y + 4 + i, p);
         stressFunctional(n + 3 * i, t2, x + 3 * i, Y + 4 + m + i, p);
     }
+}
+
+//! Velocity fit of a cut cell with m crossings at the offsets x[3 i], level-set gradient n[3 i], cell size dx.
+//! X (30 x K, row-major, K = 3 + m): column k gives output k as sum over the components c and basis functions a of
+//! X[K (10 c + a) + k] * (moment a of component c). Outputs: u, v, w at the cut cell, then the normal stress at each
+//! crossing divided by the viscosity (InterceptData::norm_shear_ / Mu). False: see projectOut
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool velocityFit(const double *R, int m, const double *x, const double *n, double dx, double *X) noexcept
+{
+    const int p = 4 + 2 * m, K = 3 + m;
+    double Y[3 * NB * MAXP];
+    velocityConditions(m, x, n, Y);
+    for (int i = 0; i < 3 * NB * K; i++) X[i] = 0.0;
 
     //! outputs
     X[0] = 1.0;
@@ -314,6 +337,43 @@ bool pressureFit(const double *R, int m, const double *x, double *X, double *wd)
     solveRT(R, X, 1);
     if (!projectOut(Y, NB, m, X, 1, wd)) return false;
     solveR(R, X, 1);
+    return true;
+}
+
+//! The 30 coefficients C (u, v, w; 10 each) of the velocity fit whose fields have the moments S. False: see projectOut
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool velocityCoefficients(const double *R, int m, const double *x, const double *n, const double *S, double *C) noexcept
+{
+    const int p = 4 + 2 * m;
+    double Y[3 * NB * MAXP];
+    velocityConditions(m, x, n, Y);
+    for (int a = 0; a < 3 * NB; a++) C[a] = S[a];
+    for (int c = 0; c < 3; c++)
+    {
+        solveRT(R, Y + p * NB * c, p);
+        solveRT(R, C + NB * c, 1);
+    }
+    if (!projectOut(Y, 3 * NB, p, C, 1, nullptr)) return false;
+    for (int c = 0; c < 3; c++) solveR(R, C + NB * c, 1);
+    return true;
+}
+
+//! The 10 coefficients C of the pressure fit with the moments S and the interface pressures d. False: see projectOut
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool pressureCoefficients(const double *R, int m, const double *x, const double *S, const double *d, double *C) noexcept
+{
+    double Y[NB * MAXC];
+    for (int i = 0; i < m; i++)
+    {
+        double f[NB];
+        basis(x[3 * i], x[3 * i + 1], x[3 * i + 2], f);
+        for (int a = 0; a < NB; a++) Y[m * a + i] = f[a];
+    }
+    for (int a = 0; a < NB; a++) C[a] = S[a];
+    solveRT(R, Y, m);
+    solveRT(R, C, 1);
+    if (!projectOut(Y, NB, m, C, 1, nullptr, d)) return false;
+    solveR(R, C, 1);
     return true;
 }
 

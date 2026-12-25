@@ -4,6 +4,8 @@ The list of items to tackle, grouped by round. When an item is done it is ticked
 
 Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the same rank count, unless an item says otherwise and you have agreed to it.
 
+Measured values stay (your rule, 2026-12-25): no change removes, zeroes or skips a value that the solver measures and reports (`Data.dat`, the log, its output files) to save time, unless you ask for it explicitly.
+
 ## Setup
 
 - [x] ~~Round 0 study: ratings of every subroutine and the top 15 avenues~~ (`docs/first-pass-optimization-study.md`; a project doc until 0021)
@@ -147,6 +149,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~The cut-cell fits at more than one rank~~ (0042; note, section 9.6): `distributeCutFitWeights` and `remoteEvalCutFits`, missed in 0037, 13.9 of the drop's 39.4 s at 8 ranks. Identical at any thread count locally
   - [x] ~~Your Threadripper run of 0042 at 8 ranks~~ (p0042, 2026-12-23; note, section 10): all identical. 8 × 1 → 8 × 4: drop 38.3 → 22.5 s, wall 32.8 → 26.1 s; hypre is 9–10 and 17.6 s of what is left
   - [ ] **Your cluster runs** (note, sections 11.2 and 11.3): AMReX 24.11 with OpenMP, then 96 × 1, 48 × 2 and 24 × 4 on 2 nodes, both cases. The 96 × 1 runs also close the open np = 96 checks of R1-1b and R1-9
+  - [ ] **A question for the original authors** (2026-12-25; note, section 9.1): the cut-cell fits test a flag `Sing_` to step down to a lower order when a fit is singular, but nothing ever sets it. Was it meant to be set? It matters in films one or two cells thick
   - [ ] **Your decision: `ghost.fallback_avg_fix = 1` as the default** (after the tests; on in the small test inputs since 0041) (0037; note, section 9.1). The fallback average of a cut-cell fit with too few points ran over the whole scratch vectors, stale entries and uninitialised memory included; with threads its value would depend on the schedule. No test case uses it; a threaded run now says when it happens
 - [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small
 - [ ] **Step 4, ranks × threads per node and larger boxes** (`max_grid_size` 32 and 64): memory and halo traffic measured. Changes results at round-off (box layout), within the Round 3 bar
@@ -164,6 +167,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~The default against p0042~~ (p0045, 2026-12-24): identical at 8 × 1 and 8 × 4, drop and wall
     - [x] ~~Your decision~~ (2026-12-24): 3 in all inputs files (0047); the code's own default stays 2 until the cluster runs
     - [x] ~~Balance on the Threadripper~~ (2026-12-24; note, section 9.5): with MPI only on 32 ranks `drop-medium` is 19 % faster (repeated, both orders), the imbalance costs 0.6 % of the run
+    - [x] ~~The accuracy of the fits at the interface measured again~~ (your request, 2026-12-25; 0048): 0045 had replaced `Max_P_Comp`, `Max_Vel_Comp` and the interface errors in the log and in `Output/Interface-*.dat` by zeros. Everything else that the first version printed or wrote is still there
     - [ ] `wall-medium` on the Threadripper again: the machine was disturbed during its pair
     - [ ] **Balance on the cluster** (note, section 9.5): the `-medium` pairs at 96 ranks, `wall-medium` on 8 nodes
     - [ ] **Your decision, after those runs:** `ghost.cut_fit_cache = 3` as the code's default

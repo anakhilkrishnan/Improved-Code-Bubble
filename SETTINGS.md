@@ -26,7 +26,7 @@ ghost.fallback_avg_fix = 1      # fallback average over the fit's own points onl
 The differences are the largest ones relative to a field's largest value, after 4 steps of a small drop and a small wall case on 2 ranks, each line rolled back alone.
 
 - **When comparing two runs number by number** on more than one rank, set `lb.memory_order = 0` in both. AMReX's default hands boxes to ranks by the memory in use, which changes the order of sums.
-- **With `ghost.cut_fit_cache = 3`** the columns `Max_P_Comp` and `Max_Vel_Comp` of `Data.dat` are 0: the fits meet those conditions by construction.
+- **How well the cut-cell fits meet their conditions at the interface** is printed with every setting: `Max_P_Comp` and `Max_Vel_Comp` in `Data.dat`, and "Errors, max and L2 in enforcing constraint" in the log. Expect round-off: a few 1e-15 of the interface pressure, and 1e-17 or less for the stress in the test cases. (Versions 0045 to 0047 printed 0 with setting 3.)
 
 ## Everything at once
 

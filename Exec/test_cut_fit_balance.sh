@@ -55,10 +55,11 @@ report() {              # two profile files -> a table. TinyProfiler's first tab
     /Incl\. Min/ { n += 100; next }
     n == 1 && $NF ~ /%$/ && NF == 6 { t[f, $1, "min"] = $3; t[f, $1, "avg"] = $4; t[f, $1, "max"] = $5 }
     END {
-        C = "FillInVelocityComponents()_cutcells"; P = "FillInGhostCLS()"
+        C = "FillInVelocityComponents()_cutcells"; P = "FillInGhostCLS()"; M = "incFSI::measureCutFits()"   # M: since 0048
         D = "incFSI::distributeCutFitWeights()"; R = "incFSI::remoteEvalCutFits()"
         for (i = 1; i <= 2; i++) {
-            own_avg[i] = get(i, C, "avg") + get(i, P, "avg"); own_max[i] = get(i, C, "max") + get(i, P, "max")
+            own_avg[i] = get(i, C, "avg") + get(i, P, "avg") + get(i, M, "avg")
+            own_max[i] = get(i, C, "max") + get(i, P, "max") + get(i, M, "max")
             calc[i] = get(i, D "_compute", "avg") + get(i, R "_compute", "avg")
             exch[i] = get(i, D, "avg") + get(i, R, "avg")
             wait[i] = get(i, "FillBoundary_finish()", "avg") + get(i, "FabArray::ParallelCopy_finish()", "avg") \

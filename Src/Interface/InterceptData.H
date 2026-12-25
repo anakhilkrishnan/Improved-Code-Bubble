@@ -72,6 +72,11 @@ struct InterceptData
 	int poly = 0;
 	std::vector<std::uint16_t> poly_cells;
 	std::vector<double> vel_poly;
+	/// What the fits were given in their latest passes, for the measured values P_comp, U_comp, V_comp and W_comp
+	/// (incFSI::measureCutFits): the 30 moments of u, v, w (poly_seen bit 1); the 10 moments of P and the interface
+	/// pressures (bit 2). A bit is cleared once its values are measured
+	std::vector<double> poly_rhs;
+	int poly_seen = 0;
 };
 
 } /*End namespace mycode */

@@ -818,3 +818,21 @@ Each entry gives:
 - **Effect on results:** the production inputs change at round-off through the cut-cell fits, and near domain boundaries through the ghost cells (`SETTINGS.md`). The `-small` cases do not change.
 - **Checked by Claude** (local, 2 ranks, 4 steps, drop and wall): each roll-back of `SETTINGS.md` alone against the newest versions; all of them together against the code of 0008: identical, on 1 rank for the drop too. Both cases built from a fresh copy, and both production inputs run on a coarser grid.
 - **Results recorded:** p0045, the balance runs and their repeats (`docs/r3-cut-cell-poly.md`, sections 7 and 9.5): with MPI only on 32 ranks, `drop-medium` takes 108.9 s instead of 133.8 s.
+
+## 0048: The accuracy of the reduced cut-cell fits measured again (2026-12-25)
+
+- **Commit:** "Measure Max_P_Comp and Max_Vel_Comp again with the reduced cut-cell fits", on `main`
+- **Item:** your request of 2026-12-25, and your rule from the same day: no measured value is removed to save time unless you ask for it (`PROGRESS.md`, at the top).
+- **Files:** `Exec/test_cut_fit_balance.sh`; `Src/ghostValueComputation/cutFitPoly.H` (`velocityCoefficients`, `pressureCoefficients`); `Src/incFSI/incFSI_interface.cpp` (`measureCutFits`, called by `ErrorInterface` and `WriteInterface`), `Src/incFSI/incFSI.H`; `Src/Interface/InterceptData.H`; `SETTINGS.md`; `docs/r3-cut-cell-poly.md` (sections 2, 4 and 5), `docs/r3-openmp.md` (section 9.1); `PROGRESS.md`; `CHANGES.md`.
+- **What was wrong:** since 0045, `ghost.cut_fit_cache = 3` stored the exact values that the fits should give at the interface instead of evaluating the fits. `Max_P_Comp` and `Max_Vel_Comp` in `Data.dat`, the log line "Errors, max and L2 in enforcing constraint" and the fifth column of `Output/Interface-*.dat` were 0, whatever the fits did.
+- **What it does now:** the passes keep the sums they work with (40 numbers and the interface pressures per cut cell). Once per step the coefficients of both polynomials are solved for from them, and the polynomials are evaluated at the crossings, as the older settings do. The time shows as `incFSI::measureCutFits()` in the profile.
+- **Effect on results:** none on the solution. With setting 3 these outputs hold the measured values, so `compare_runs.sh` reports `Data.dat` as different in these two columns against runs of 0045 to 0047 with setting 3. Settings 0 to 2: unchanged.
+- **Also corrected:** `docs/r3-openmp.md`, section 9.1, said that a singular cut-cell fit ends in the plain average. It does not: the flag that would step it down, `Sing_`, is never set, in the first version of the code either.
+- **The other outputs were checked too:** every print statement and output file of the first version is still in the code, and no other column of `Data.dat` became zero in either case. Two error checks of the level-set loops ("Trouble in defining mask for tube T") work only in debug builds of AMReX since 0026; they could no longer trigger, because the list of cells is made from that mask.
+- **The cost:** 1.0 s of 75 s in `drop-small` (1.4 %) and 0.2 s of 95 s in `wall-small` (0.3 %), 1 rank × 2 threads, 4 steps, two runs each. About 0.35 KB per cut cell.
+- **`Exec/test_cut_fit_balance.sh`** counts the new region as cut-cell work in its report.
+- **Checked by Claude** (local, drop and wall, 4 steps):
+  - Solution, modes files and every other column identical to 0047 with setting 3 at 2 ranks × 1 and 2 threads, and at 1 rank × 1 and 2 threads with AMReX 26.04; setting 2 identical in everything.
+  - The measured values are the same at 1, 2 and 3 threads, with and without OpenMP; at 2 ranks × 2 threads and with 26.04 they are there as well.
+  - They are at the level of setting 2 and of the code of 0008 (table in the note, section 5). The measured polynomials are the ones the solver uses, and an error of one millionth of the distance in where they are evaluated raises `Max_P_Comp` to 4e-7 and 5e-6.
+  - Not tested: more than 2 ranks, and GCC 8.3.

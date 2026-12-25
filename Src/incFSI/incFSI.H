@@ -219,6 +219,8 @@ private:
 	void WriteInterface();
 
 	void ErrorInterface();
+	//! ghost.cut_fit_cache = 3: P_comp, U_comp, V_comp, W_comp of the cut cells from their latest fits
+	void measureCutFits(int lev);
 
 	void WriteWallAxis();
 
