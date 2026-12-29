@@ -6,6 +6,19 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 
 Measured values stay (your rule, 2026-12-25): no change removes, zeroes or skips a value that the solver measures and reports (`Data.dat`, the log, its output files) to save time, unless you ask for it explicitly.
 
+## The authors' failed runs, and scratch branches (since 2026-12-29)
+
+Code changes on `main` are on hold while the failures are diagnosed. Tests that need changed code live on branches `scratch/<test_name>`, each with a `README.md` in `Exec/<case>/scratch/<test_name>/`. They are never merged and get no `CHANGES.md` number.
+
+| branch | question | state |
+|---|---|---|
+| `scratch/reinit-frequency` | does the surface roughening come from the level-set rebuild? | small case: yes, mostly; the Threadripper run is yours |
+
+- [ ] **Surfaces roughen where they are parallel to a grid plane, until the run fails** (two of the three cases). The rebuild (`solid->Reinit()`, once per step) adds an error at every step, so a smaller time step makes it worse. A fix changes the numerical method: for you and the authors to decide
+- [ ] **More than 2^31 cells:** the global cell numbers (`MLTraverseIndex::cell_id_` and the sums behind it) are 32-bit, as is hypre by default. The run stops with "negative column index"
+- [ ] **`VisMF::Write failed`** while writing checkpoints: the file system; four of the five failed jobs had no other job in their folder
+- [ ] **`bool Sing_;` without a value** in `ghostVelocity::fillOuterLayerVelocity`, in the original too. The default settings do not go through it
+
 ## Setup
 
 - [x] ~~Round 0 study: ratings of every subroutine and the top 15 avenues~~ (`docs/first-pass-optimization-study.md`; a project doc until 0021)
