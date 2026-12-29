@@ -15,7 +15,9 @@ Code changes on `main` are on hold while the failures are diagnosed, except the 
 | `scratch/reinit-frequency` | does the surface roughening come from the level-set rebuild? | yes, in the small case: your Threadripper runs (2026-12-29) roughen with the number of rebuilds, whatever the time step, and the original code does the same (project doc `claude/fix-plan-singular-fits-and-64bit.md`, section 1) |
 
 - [ ] **Surfaces roughen where they are parallel to a grid plane, until the run fails** (two of the three cases). The rebuild (`solid->Reinit()`, once per step) adds an error at every step, so a smaller time step makes it worse. A fix changes the numerical method: for you and the authors to decide
-- [ ] **More than 2^31 cells:** the global cell numbers (`MLTraverseIndex::cell_id_` and the sums behind it) are 32-bit, as is hypre by default. The run stops with "negative column index"
+- [x] ~~**More than 2^31 cells:** the global cell numbers (`MLTraverseIndex::cell_id_` and the sums behind it) are 32-bit, as is hypre by default. The run stops with "negative column index"~~ (0051, `docs/64-bit-cell-numbers.md`): they have hypre's own type now, and a run that does not fit stops with a clear message
+  - [ ] **On Rudra:** a hypre built with 64-bit global numbers (`hypre+mixedint`), and this code built against it
+  - [ ] **Your test of 0051:** the same on the Threadripper with `hypre.first_row = 3000000000` (note, sections 3 and 4)
 - [ ] **`VisMF::Write failed`** while writing checkpoints: the file system; four of the five failed jobs had no other job in their folder
 - [x] ~~**`bool Sing_;` without a value** in `ghostVelocity::fillOuterLayerVelocity`, in the original too. The default settings do not go through it~~ (0050)
 - [x] ~~**NaN in a cut cell's velocity** (`inf/nan in ghost vel`, case 1): the fit's cells did not determine it~~ (0050, `docs/singular-fits.md`). This removes that NaN, not the needles that lead to it

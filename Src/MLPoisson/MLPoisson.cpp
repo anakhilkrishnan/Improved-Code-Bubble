@@ -476,8 +476,8 @@ mycode::Stencil MLPoisson::getGhostStencil
     const amrex::IntVect &gcell, // fine ghost cell
     const amrex::BoxArray &fgrid,
     const amrex::Box &fdomain,
-    amrex::Array4<int const> const &cell_id_f,
-    amrex::Array4<int const> const &cell_id_c
+    amrex::Array4<CellNumber const> const &cell_id_f,
+    amrex::Array4<CellNumber const> const &cell_id_c
 )
 {
     INCFSI_CELL_PROFILE("MLPoisson::getGhostStencil()");

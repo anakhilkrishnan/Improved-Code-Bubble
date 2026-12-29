@@ -65,10 +65,10 @@ public:
 	//! set 1 row at a time: set_A_Val (or set_A_Row), then set_x_Val, then set_b_Val, which ends the row.
 	//! The rows go into the same buffer as rows built in place (rowBuffer()) and reach HYPRE in one call
 	//! in assembleSystem().
-	virtual void set_A_Val(int *ncols, int *row_id, int *col_id, amrex::Real *values);
-	virtual void set_A_Row(int row_id, const std::vector<std::pair<int, double>> &entries);
-	virtual void set_x_Val(int *row_id, amrex::Real *values);
-	virtual void set_b_Val(int *row_id, amrex::Real *values);
+	virtual void set_A_Val(int *ncols, CellNumber *row_id, CellNumber *col_id, amrex::Real *values);
+	virtual void set_A_Row(CellNumber row_id, const std::vector<std::pair<CellNumber, double>> &entries);
+	virtual void set_x_Val(CellNumber *row_id, amrex::Real *values);
+	virtual void set_b_Val(CellNumber *row_id, amrex::Real *values);
 	virtual void assembleSystem();
 	//! R1-8: this rank's rows, to be built in place (docs/r1-8-amrex-hypre-guide.md)
 	virtual IJRowBuffer *rowBuffer() override { return &rows_; }
@@ -83,7 +83,7 @@ public:
 	// protected members
 protected:
 /**************************** functions *********************************/
-	virtual void getVecVal(void *x, int nrows, int *row_id, amrex::Real *values);
+	virtual void getVecVal(void *x, int nrows, CellNumber *row_id, amrex::Real *values);
 	virtual void preAssembleSystem();
 	virtual void solverSetupAndSolve();
 

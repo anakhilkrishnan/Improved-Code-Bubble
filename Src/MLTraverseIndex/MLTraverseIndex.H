@@ -12,6 +12,7 @@ Date: Wed Nov  4 12:15:51 2020
 ************************************************************************/
 
 #include <AMReX_iMultiFab.H>
+#include <CellNumber.H>
 #include <AMReX_LO_BCTYPES.H>
 
 namespace mycode
@@ -81,7 +82,7 @@ public:
 	/**
 	 * @brief Get the Traverse Index object
 	 * 
-	 * @return amrex::iMultiFab& 
+	 * @return CellNumberFab&
 	 */
 	auto& getTrIndex() { return cell_id_; }
 	const auto& getTrIndex () const { return cell_id_; }
@@ -100,22 +101,25 @@ public:
 	 * 
 	 */
 
-	std::unique_ptr<amrex::iMultiFab> getTrIndex(int to_lev, int from_lev);
+	std::unique_ptr<CellNumberFab> getTrIndex(int to_lev, int from_lev);
 
-	const int getProcBegin() { return proc_begin_; }
-	const int getProcBegin() const { return proc_begin_; }
+	//! the number of the first row of the whole system: 0, or the test setting hypre.first_row
+	CellNumber getFirstRow() const { return first_row_; }
 
-	const int getProcEnd() { return proc_end_; }
-	const int getProcEnd() const { return proc_end_; }
+	const CellNumber getProcBegin() { return proc_begin_; }
+	const CellNumber getProcBegin() const { return proc_begin_; }
 
-	const int getWorldSize() { return nNodes_world_; } 
-	const int getWorldSize() const { return nNodes_world_; }
+	const CellNumber getProcEnd() { return proc_end_; }
+	const CellNumber getProcEnd() const { return proc_end_; }
 
-	const int getLevSize(int lev) { return nNodes_lev[lev]; }
-	const int getLevSize(int lev) const { return nNodes_lev[lev]; }
+	const CellNumber getWorldSize() { return nNodes_world_; }
+	const CellNumber getWorldSize() const { return nNodes_world_; }
 
-	const amrex::Vector<int>& getLevSize() { return nNodes_lev; }
-	const amrex::Vector<int>& getLevSize() const { return nNodes_lev; }
+	const CellNumber getLevSize(int lev) { return nNodes_lev[lev]; }
+	const CellNumber getLevSize(int lev) const { return nNodes_lev[lev]; }
+
+	const amrex::Vector<CellNumber>& getLevSize() { return nNodes_lev; }
+	const amrex::Vector<CellNumber>& getLevSize() const { return nNodes_lev; }
 
 	/************************************************************************/
 
@@ -123,17 +127,18 @@ public:
 private:
 
 /****************************   data    *********************************/
-	amrex::Vector<amrex::LayoutData<int>> offset_;
-	int proc_begin_;
-	int proc_end_;
+	//! the global numbers and their sums over ranks are CellNumbers (64 bits with a hypre built for it)
+	amrex::Vector<amrex::LayoutData<CellNumber>> offset_;
+	CellNumber first_row_ = 0;
+	CellNumber proc_begin_;
+	CellNumber proc_end_;
 	
 	// required by petsc
-	int nNodes_world_;
-	int global_begin_;
+	CellNumber nNodes_world_;
 
-	amrex::Vector<int> nNodes_lev;
+	amrex::Vector<CellNumber> nNodes_lev;
 
-	amrex::Vector<amrex::iMultiFab> cell_id_;
+	amrex::Vector<CellNumberFab> cell_id_;
 /************************************************************************/
 
 }; /*End class MLTraverseIndex */

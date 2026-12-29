@@ -271,7 +271,7 @@ private:
 
 	bool write_cc = false;
 
-	int last_plt, last_chk;
+	int last_plt = -1, last_chk = -1;	//!< step of the last plot file and checkpoint; -1: none yet
 
 	amrex::Real cfl_adv = 0.2, cfl_diff = 0.1;
 
@@ -334,7 +334,8 @@ private:
 	FieldFunc u_init, v_init, w_init, P_init;
 
 	/// poisson info
-	int poisson_iter, system_size;
+	int poisson_iter;
+	amrex::Long system_size;
 	amrex::Real poisson_tol;
 
 	char *s, *s1;

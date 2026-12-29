@@ -31,7 +31,7 @@ namespace
         amrex::Vector<int> has_mask;
         int nghost = -1;
         std::unique_ptr<MLTraverseIndex> tri;
-        amrex::Vector<std::unique_ptr<amrex::iMultiFab>> crse, fine;   //! getTrIndex(lev, lev - 1), getTrIndex(lev, lev + 1)
+        amrex::Vector<std::unique_ptr<CellNumberFab>> crse, fine;   //! getTrIndex(lev, lev - 1), getTrIndex(lev, lev + 1)
         //! c/f ghost stencils (getGhostStencil) of this numbering, per [fine level][fine/coarse row][dir][side], by cell
         std::vector<std::unordered_map<std::uint64_t, Stencil>> gst;
         //! Round 3: per level, 1 once a whole assembly of that level's rows has filled gst (no entry is erased until
@@ -63,7 +63,7 @@ namespace
     //! Used for the faces next to the finer level; its capacity is kept from row to row.
     struct SparseRow
     {
-        std::vector<int> cols;
+        std::vector<CellNumber> cols;
         std::vector<amrex::Real> vals;
         amrex::Real source = 0.0;
 
@@ -79,7 +79,7 @@ namespace
             }
             source = st.getSource();
         }
-        void add(int col, amrex::Real v)
+        void add(CellNumber col, amrex::Real v)
         {
             for (std::size_t q = 0; q < cols.size(); q++)
             {
@@ -117,7 +117,7 @@ void MLPoisson::addGhostContro
     const amrex::IntVect &gcell,            /// the cut cell
     IJRowBuffer &row,                       /// the row to which the weights are added
     amrex::Real &source,                    /// the row's right-hand side
-    amrex::Array4<int const> const &cellid, /// the traverse index data
+    amrex::Array4<CellNumber const> const &cellid, /// the traverse index data
     const amrex::Real &fact,                /// scale factor
     const InterceptData &icpt,              /// intercept data @ cut cell (to get computed wts)
     amrex::Array4<int const> const &mask,   /// PMask
@@ -221,9 +221,9 @@ void MLPoisson::solve(amrex::Real Time)
     }
     const int tr_nghost = soln_[0]->nGrow() + 1;
     std::unique_ptr<MLTraverseIndex> tridx_local;
-    amrex::Vector<std::unique_ptr<amrex::iMultiFab>> tridx_crse_local, tridx_fine_local;
+    amrex::Vector<std::unique_ptr<CellNumberFab>> tridx_crse_local, tridx_fine_local;
     MLTraverseIndex *tridx_p = nullptr;
-    amrex::Vector<const amrex::iMultiFab *> tridx_crse_p(nlevels, nullptr), tridx_fine_p(nlevels, nullptr);
+    amrex::Vector<const CellNumberFab *> tridx_crse_p(nlevels, nullptr), tridx_fine_p(nlevels, nullptr);
     if (index_cache && number_all)
     {
         bool valid = tr_cache.tri && tr_cache.nghost == tr_nghost && static_cast<int>(tr_cache.grid_ids.size()) == nlevels;
@@ -310,7 +310,7 @@ void MLPoisson::solve(amrex::Real Time)
     std::vector<std::deque<std::tuple<int, std::uint64_t, mycode::Stencil>>> gst_missed(gst_threads);
     auto ghostStencil = [&](int row_lev, int flev, int clev, int dir, int side, const amrex::IntVect &gcell,
                             const amrex::BoxArray &fgrid, const amrex::Box &fdomain,
-                            amrex::Array4<int const> const &cell_id_f, amrex::Array4<int const> const &cell_id_c)
+                            amrex::Array4<CellNumber const> const &cell_id_f, amrex::Array4<CellNumber const> const &cell_id_c)
         -> const mycode::Stencil &
     {
         const int tid = amrex::OpenMP::get_thread_num();
@@ -469,12 +469,12 @@ void MLPoisson::solve(amrex::Real Time)
             std::vector<std::pair<int, amrex::Box>> cover_isects;
 
             //! get the index of unknowns on curr, crse and fine level (built above, or cached)
-            const amrex::iMultiFab *tridx_crse = tridx_crse_p[ilev];
-            const amrex::iMultiFab *tridx_fine = tridx_fine_p[ilev];
-            const amrex::iMultiFab &tridx_curr = tridx.getTrIndex(ilev);
+            const CellNumberFab *tridx_crse = tridx_crse_p[ilev];
+            const CellNumberFab *tridx_fine = tridx_fine_p[ilev];
+            const CellNumberFab &tridx_curr = tridx.getTrIndex(ilev);
 
-            amrex::Array4<int const> cell_id_crse;
-            amrex::Array4<int const> cell_id_fine;
+            amrex::Array4<CellNumber const> cell_id_crse;
+            amrex::Array4<CellNumber const> cell_id_fine;
 
             for (amrex::MFIter mfi(*soln_[ilev]); mfi.isValid(); ++mfi)
             {
@@ -482,7 +482,7 @@ void MLPoisson::solve(amrex::Real Time)
 
                 amrex::Array4<amrex::Real> const &phi = soln_[ilev]->array(mfi);
                 amrex::Array4<amrex::Real const> const &rhs = rhs_[ilev]->const_array(mfi);
-                amrex::Array4<int const> const &cellid = tridx_curr.const_array(mfi);
+                amrex::Array4<CellNumber const> const &cellid = tridx_curr.const_array(mfi);
                 amrex::Array4<int const> const &cfmask = cfmask_[ilev].Mask().const_array(mfi);
 
                 if (tridx_crse)
@@ -565,7 +565,7 @@ void MLPoisson::solve(amrex::Real Time)
                     if (mask(i, j, k) == 1 && cfmask(i,j,k) != CFMask::covered)
                     {
                         const amrex::IntVect diag_iv(AMREX_D_DECL(i, j, k));
-                        const int P = cellid(i, j, k);
+                        const CellNumber P = cellid(i, j, k);
 
                         //! the row of cell P: its diagonal entry first, then one face after the other. Entries of the
                         //! same column are added up (IJRowBuffer::add), in the order of the faces.
@@ -692,7 +692,7 @@ void MLPoisson::solve(amrex::Real Time)
 
                         const bool pin_here = has_pin_point_
                                                   ? (ilev == pin_lev_ && i == pin_iv_[0] && j == pin_iv_[1] && k == pin_iv_[2])
-                                                  : (P == 0);
+                                                  : (P == tridx.getFirstRow());
                         if (singular_ && pin_here)
                         {
                             //! pinned row: identity, x = its current value, b = 0
@@ -757,7 +757,7 @@ void MLPoisson::solve(amrex::Real Time)
                     else if (number_all && cfmask(i, j, k) != CFMask::covered)
                     {
                         //! non-fluid cell (inside the interface / cut cell): decoupled identity row, x = 0, b = 0
-                        const int row = cellid(i, j, k);
+                        const CellNumber row = cellid(i, j, k);
                         rbt.beginRow(row);
                         rbt.push(row, 1.0);
                         rbt.endRow(0.0, 0.0);

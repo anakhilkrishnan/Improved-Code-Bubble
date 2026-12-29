@@ -27,7 +27,8 @@ Requirements:
   divergence-free interpolation between levels, which this solver uses (fixed by AMReX pull request 4048). With
   24.05 the velocity of a small Bubble-wall case was off by 2e-4 after 4 steps; with that fix alone it was
   identical to 24.11;
-- hypre 2.30.0 or 2.32.0;
+- hypre 2.30.0 or 2.32.0; for more than 2,147,483,647 cells, built with `--enable-mixedint`
+  (`docs/64-bit-cell-numbers.md`; run `make deepclean` whenever you change the hypre);
 - the headers of Algoim, Eigen 3 (3.3 or later) and Boost (Boost.Math).
 
 The current code was built and tested with AMReX 24.11 and 26.04, hypre 2.30.0 and 2.32.0, and GCC 13.3 and 15.2.

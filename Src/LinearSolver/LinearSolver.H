@@ -63,11 +63,11 @@ public:
 	void singularSystem(bool b) { is_singular_ = b; }
 
 	//! set 1 row at a time
-	virtual void set_A_Val(int *ncols, int *row_id, int *col_id, amrex::Real *values) = 0;
+	virtual void set_A_Val(int *ncols, CellNumber *row_id, CellNumber *col_id, amrex::Real *values) = 0;
 	//! set 1 row given as (col, value) pairs, in order
-	virtual void set_A_Row(int row_id, const std::vector<std::pair<int, double>> &entries)
+	virtual void set_A_Row(CellNumber row_id, const std::vector<std::pair<CellNumber, double>> &entries)
 	{
-		std::vector<int> cols;
+		std::vector<CellNumber> cols;
 		std::vector<amrex::Real> vals;
 		cols.reserve(entries.size());
 		vals.reserve(entries.size());
@@ -79,14 +79,14 @@ public:
 		int ncols = static_cast<int>(entries.size());
 		set_A_Val(&ncols, &row_id, cols.data(), vals.data());
 	}
-	virtual void set_x_Val(int *row_id, amrex::Real *values) = 0;
-	virtual void set_b_Val(int *row_id, amrex::Real *values) = 0;
+	virtual void set_x_Val(CellNumber *row_id, amrex::Real *values) = 0;
+	virtual void set_b_Val(CellNumber *row_id, amrex::Real *values) = 0;
 	virtual void assembleSystem() = 0;
 	//! R1-8: a solver that takes its rows from an IJRowBuffer returns it; rows can then be built in place
 	//! (docs/r1-8-amrex-hypre-guide.md). nullptr: use set_A_Val/set_A_Row, set_x_Val and set_b_Val.
 	virtual IJRowBuffer *rowBuffer() { return nullptr; }
 
-	int getSystemSize()
+	CellNumber getSystemSize()
 	{
 		return tridx->getWorldSize();
 	}
@@ -102,7 +102,7 @@ protected:
 
 	void getSolution(amrex::Vector<amrex::MultiFab*> &soln);
 
-	virtual void getVecVal(void *x, int nrows, int *row_id, amrex::Real *values) = 0;
+	virtual void getVecVal(void *x, int nrows, CellNumber *row_id, amrex::Real *values) = 0;
 	virtual void preAssembleSystem() = 0;
 	virtual void solverSetupAndSolve() = 0;
 

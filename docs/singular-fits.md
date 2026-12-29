@@ -99,8 +99,9 @@ Local, AMReX 24.11 unless noted.
 | Check at 0 (and 0049) | stops in the first step: `inf/nan in ghost vel`, the message of the authors' first failed case |
 | Check at 1 | runs; 336 of 6,720 cut cells drop, for each field |
 | 1 or 2 ranks, 1 or 2 threads, `cut_fit_cache` 0 to 3 | the same cells in the same order; results within 1e-9 |
+| 4 ranks | the same cells in the same order; last digits of a few pivots differ; velocities within 7e-11 |
 
-**Not tested:** more than 2 ranks, GCC 8.3, and a real run that goes through a needle.
+**Not tested:** more than 4 ranks, GCC 8.3, and a real run that goes through a needle.
 
 ## 6. What it does not do
 

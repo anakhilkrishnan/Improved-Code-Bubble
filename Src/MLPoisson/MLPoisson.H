@@ -72,9 +72,9 @@ public:
 
 	void fillBoundaryFine();
 
-	int getSystemSize() { return global_sys_size; }
+	CellNumber getSystemSize() { return global_sys_size; }
 
-	int getSystemSize(int lev) { return sys_size_lev[lev]; }
+	CellNumber getSystemSize(int lev) { return sys_size_lev[lev]; }
 	
 	amrex::Real getResidue() { return residue_; }
 	
@@ -96,7 +96,7 @@ private:
 		const amrex::IntVect &gcell,			/// the cut cell
 		IJRowBuffer &row,						/// the row to which the weights are added (R1-8)
 		amrex::Real &source,					/// the row's right-hand side
-		amrex::Array4<int const> const &cellid, /// the traverse index data
+		amrex::Array4<CellNumber const> const &cellid, /// the traverse index data
 		const amrex::Real &fact,				/// scale factor
 		const InterceptData &icpt,				/// intercept data @ cut cell (to get computed wts)
 		amrex::Array4<int const> const &mask,	/// PMask
@@ -150,8 +150,8 @@ private:
         const amrex::IntVect &gcell, // fine ghost cell
         const amrex::BoxArray &fgrid,
         const amrex::Box &fdomain, // to check if at domain bndry fine
-        amrex::Array4<int const> const &cell_id_f,    // fine cellid
-        amrex::Array4<int const> const &cell_id_c    // coarse cellid
+        amrex::Array4<CellNumber const> const &cell_id_f,    // fine cellid
+        amrex::Array4<CellNumber const> const &cell_id_c    // coarse cellid
     );
 
 	/************************************************************************/
@@ -196,8 +196,8 @@ private:
 	amrex::RealArray pin_point_;
 	int pin_lev_ = -1;
 	amrex::IntVect pin_iv_;
-	int global_sys_size;
-	amrex::Vector<int> sys_size_lev;
+	CellNumber global_sys_size;
+	amrex::Vector<CellNumber> sys_size_lev;
 	amrex::Real residue_;
 	int num_iterations;
 

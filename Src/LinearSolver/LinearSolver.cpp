@@ -112,10 +112,10 @@ void LinearSolver::getSolution(amrex::Vector<amrex::MultiFab*> &soln)
         {
             const amrex::Box &bx = mfi.validbox();
             int npts = bx.numPts();
-            std::vector<int> rows;
+            std::vector<CellNumber> rows;
             rows.reserve(npts);
 
-            amrex::Array4<int const> const &cellid = tridx->getTrIndex(ilev).const_array(mfi);
+            amrex::Array4<CellNumber const> const &cellid = tridx->getTrIndex(ilev).const_array(mfi);
             amrex::Array4<amrex::Real> const &soln_fab = soln[ilev]->array(mfi);
             amrex::Array4<int const> const &cfmask = (*cfmask_)[ilev].Mask().const_array(mfi);
 

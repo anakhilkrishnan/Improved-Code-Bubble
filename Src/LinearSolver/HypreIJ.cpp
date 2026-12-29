@@ -161,7 +161,7 @@ HypreIJ::~HypreIJ()
     HYPREsolver = NULL;
 }
 
-void HypreIJ::set_A_Val(int *ncols, int *row_id, int *col_id, amrex::Real *values)
+void HypreIJ::set_A_Val(int *ncols, CellNumber *row_id, CellNumber *col_id, amrex::Real *values)
 {
     //! the entries as given, without merging (as before R1-8); the row stays open until set_b_Val
     rows_.beginRow(*row_id);
@@ -171,7 +171,7 @@ void HypreIJ::set_A_Val(int *ncols, int *row_id, int *col_id, amrex::Real *value
     }
 }
 
-void HypreIJ::set_A_Row(int row_id, const std::vector<std::pair<int, double>> &entries)
+void HypreIJ::set_A_Row(CellNumber row_id, const std::vector<std::pair<CellNumber, double>> &entries)
 {
     rows_.beginRow(row_id);
     for (const auto &e : entries)
@@ -180,17 +180,17 @@ void HypreIJ::set_A_Row(int row_id, const std::vector<std::pair<int, double>> &e
     }
 }
 
-void HypreIJ::set_x_Val(int *, amrex::Real *values)
+void HypreIJ::set_x_Val(CellNumber *, amrex::Real *values)
 {
     pending_x_ = *values;
 }
 
-void HypreIJ::set_b_Val(int *, amrex::Real *values)
+void HypreIJ::set_b_Val(CellNumber *, amrex::Real *values)
 {
     rows_.endRow(pending_x_, *values);
 }
 
-void HypreIJ::getVecVal(void *x, int nrows, int *row_id, amrex::Real *values)
+void HypreIJ::getVecVal(void *x, int nrows, CellNumber *row_id, amrex::Real *values)
 {
     HYPRE_IJVectorGetValues(static_cast<HYPRE_IJVector>(x), nrows, row_id, values);
 }
@@ -199,8 +199,8 @@ void HypreIJ::preAssembleSystem()
 {
     hypreInitOnce();
 
-    int ilower = tridx->getProcBegin();
-    int iupper = tridx->getProcEnd() - 1;
+    const CellNumber ilower = tridx->getProcBegin();
+    const CellNumber iupper = tridx->getProcEnd() - 1;
 
     // Ready Mat_A, Vec_x, Vec_b
     HYPRE_IJMatrixCreate(comm_, ilower, iupper, ilower, iupper, &HYPREMat_A);
@@ -231,8 +231,8 @@ void HypreIJ::assembleSystem()
     //! Exact row sizes: HYPRE preallocates the row space of its auxiliary matrix
     //! instead of growing each row. SetRowSizes keeps the same insertion path
     //! (need_aux) as without it, so the assembled matrix is identical.
-    int ilower = tridx->getProcBegin();
-    int nlocal = tridx->getProcEnd() - ilower;
+    const CellNumber ilower = tridx->getProcBegin();
+    const int nlocal = static_cast<int>(tridx->getProcEnd() - ilower);
     //! hypre.diag_offd_sizes = 1 (default): give HYPRE the on-rank (diag) and off-rank (offd) size of every row, so
     //! SetValues writes straight into the ParCSR arrays instead of an auxiliary matrix that Assemble converts.
     //! Every row is set once, with its diagonal first, so both paths give the same rows (same order, diagonal first).

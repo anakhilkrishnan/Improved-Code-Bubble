@@ -14,6 +14,7 @@ Date: Mon Dec 30 18:26:32 2019
 #include <AMReX_IntVect.H>
 #include <AMReX_Array4.H>
 #include <AMReX_Print.H>
+#include <CellNumber.H>
 
 namespace mycode
 {
@@ -77,10 +78,10 @@ public:
 	/**
 	 * @brief Get the row number corresponding to global System A
 	 * 
-	 * @return int : row index
+	 * @return CellNumber : row index
 	 */
-	int getRowId() { return row_id_; }
-	const int getRowId() const { return row_id_; }
+	CellNumber getRowId() { return row_id_; }
+	const CellNumber getRowId() const { return row_id_; }
 
 	/**
 	 * @brief Get the Source
@@ -95,21 +96,21 @@ public:
 	 * @brief Get the ith Col Entry
 	 * 
 	 * @param i 
-	 * @return std::pair< int, double >& : col index and corresponding value
+	 * @return std::pair<CellNumber, double>& : col index and corresponding value
 	 */
-	std::pair< int, double >& getColEntry( unsigned int i ) { return col_entry_[i]; }
-	const std::pair< int, double >& getColEntry( unsigned int i ) const { return col_entry_[i]; }
+	std::pair<CellNumber, double>& getColEntry( unsigned int i ) { return col_entry_[i]; }
+	const std::pair<CellNumber, double>& getColEntry( unsigned int i ) const { return col_entry_[i]; }
 
 
 	/**
 	 * @brief reference to all col entries in stencil
 	 * 
 	 */
-	std::vector< std::pair< int, double > >& getColEntry() { return col_entry_; }
-	const std::vector< std::pair< int, double > >& getColEntry() const { return col_entry_; }
+	std::vector< std::pair<CellNumber, double> >& getColEntry() { return col_entry_; }
+	const std::vector< std::pair<CellNumber, double> >& getColEntry() const { return col_entry_; }
 	
-	std::vector<int> getColIdVec();
-	const std::vector<int> getColIdVec() const;
+	std::vector<CellNumber> getColIdVec();
+	const std::vector<CellNumber> getColIdVec() const;
 	
 	std::vector<double> getCoeffVec();
 	const std::vector<double> getCoeffVec() const;
@@ -119,7 +120,7 @@ public:
 	 * 
 	 * @param i 
 	 */
-	void setRowId(int i);
+	void setRowId(CellNumber i);
 
 	void setSource(double val);
 
@@ -131,7 +132,7 @@ public:
 	 * @param col_id : col index
 	 * @param val    : value corresponding to col_id
 	 */
-	void setColEntry(unsigned int i, int col_id, double val);
+	void setColEntry(unsigned int i, CellNumber col_id, double val);
 
 	/**
 	 * @brief add val to ith colEntry value
@@ -140,8 +141,8 @@ public:
 	 * @param col_id 
 	 * @param val 
 	 */
-	void addToColEntry(unsigned int i, int col_id, double val);
-	void addToColEntry(int col_id, double val);
+	void addToColEntry(unsigned int i, CellNumber col_id, double val);
+	void addToColEntry(CellNumber col_id, double val);
 	void addToSource(double val);
 
 	/**
@@ -151,7 +152,7 @@ public:
 	 * @param col_id : col index
 	 * @param val    : value corresponding to col_id
 	 */
-	void push_back_colEntry(int col_id, double val);
+	void push_back_colEntry(CellNumber col_id, double val);
 
 	void Print();
 	void Print() const;
@@ -228,7 +229,7 @@ private:
 	 * @brief row id in global system
 	 * 
 	 */
-	int row_id_;
+	CellNumber row_id_;
 
 	/**
 	 * @brief source value i.e. value that goes in rhs or b in system Ax = b
@@ -240,7 +241,7 @@ private:
 	 * @brief col id and coeff corresponding to col id in global system
 	 * 
 	 */
-	std::vector<std::pair<int, double>> col_entry_;
+	std::vector<std::pair<CellNumber, double>> col_entry_;
 
 	/************************************************************************/
 

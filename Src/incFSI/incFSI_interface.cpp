@@ -5433,7 +5433,7 @@ void incFSI::ErrorFile()
     Pl_o = p_inf * (1.0 + drop_P0_dp * sin(2.0 * M_PI * drop_P0_freq * Time)) - 4.0 * MU * y_ * R * R / (R_outer * R_outer * R_outer) + 2.0 * SIGMA / R_outer;
     Pl_i = PB - 4.0 * MU * y_ / R - 2.0 * SIGMA / R;
 
-    int N_P = 0, N_U = 0, N_V = 0, N_W = 0;
+    amrex::Long N_P = 0, N_U = 0, N_V = 0, N_W = 0;   //! over all cells of all ranks: can pass 2^31
     double r_, P_Exact, U_Exact, V_Exact, W_Exact;
     P_Max_Error = 0.0;
     P_L2_Error = 0.0;
@@ -5525,10 +5525,10 @@ void incFSI::ErrorFile()
     amrex::ParallelDescriptor::ReduceRealSum(U_L2_Error);
     amrex::ParallelDescriptor::ReduceRealSum(V_L2_Error);
     amrex::ParallelDescriptor::ReduceRealSum(W_L2_Error);
-    amrex::ParallelDescriptor::ReduceIntSum(N_P);
-    amrex::ParallelDescriptor::ReduceIntSum(N_U);
-    amrex::ParallelDescriptor::ReduceIntSum(N_V);
-    amrex::ParallelDescriptor::ReduceIntSum(N_W);
+    amrex::ParallelDescriptor::ReduceLongSum(N_P);
+    amrex::ParallelDescriptor::ReduceLongSum(N_U);
+    amrex::ParallelDescriptor::ReduceLongSum(N_V);
+    amrex::ParallelDescriptor::ReduceLongSum(N_W);
 
     P_L2_Error = std::sqrt(P_L2_Error / N_P);
     U_L2_Error = std::sqrt(U_L2_Error / N_U);

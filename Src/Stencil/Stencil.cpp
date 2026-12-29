@@ -20,9 +20,9 @@ void Stencil::define(unsigned int size)
     source_ = 0.0;
 }
 
-std::vector<int> Stencil::getColIdVec()
+std::vector<CellNumber> Stencil::getColIdVec()
 {
-    std::vector<int> col_id;
+    std::vector<CellNumber> col_id;
     col_id.reserve(col_entry_.size());
     for( const auto& col : col_entry_ )
     {
@@ -31,9 +31,9 @@ std::vector<int> Stencil::getColIdVec()
     return col_id;
 }
 
-const std::vector<int> Stencil::getColIdVec() const
+const std::vector<CellNumber> Stencil::getColIdVec() const
 {
-    std::vector<int> col_id;
+    std::vector<CellNumber> col_id;
     col_id.reserve(col_entry_.size());
     for( const auto& col : col_entry_ )
     {
@@ -64,7 +64,7 @@ const std::vector<double> Stencil::getCoeffVec() const
     return coeff;
 }
 
-void Stencil::setRowId(int i)
+void Stencil::setRowId(CellNumber i)
 {
     row_id_ = i;
 }
@@ -74,13 +74,13 @@ void Stencil::setSource(double val)
     source_ = val;
 }
 
-void Stencil::setColEntry(unsigned int i, int col_id, double val)
+void Stencil::setColEntry(unsigned int i, CellNumber col_id, double val)
 {
     assert(!col_entry_.empty());
-    col_entry_[i] = std::pair<int, double>(col_id, val);
+    col_entry_[i] = std::pair<CellNumber, double>(col_id, val);
 }
 
-void Stencil::addToColEntry(unsigned int i, int col_id, double val)
+void Stencil::addToColEntry(unsigned int i, CellNumber col_id, double val)
 {
     if( col_entry_.size() <= i )
     {
@@ -92,10 +92,10 @@ void Stencil::addToColEntry(unsigned int i, int col_id, double val)
     }
 }
 
-void Stencil::addToColEntry(int col_id, double val)
+void Stencil::addToColEntry(CellNumber col_id, double val)
 {
 	auto it = std::find_if(col_entry_.begin(), col_entry_.end(), 
-	                       [&]( const std::pair< int, double >& col )
+	                       [&]( const std::pair<CellNumber, double>& col )
 	                       { return col.first == col_id; } 
 	                      );
 	
@@ -114,9 +114,9 @@ void Stencil::addToSource(double val)
     source_ += val;
 }
 
-void Stencil::push_back_colEntry(int col_id, double val)
+void Stencil::push_back_colEntry(CellNumber col_id, double val)
 {
-    col_entry_.push_back( std::pair<int, double>(col_id, val) );
+    col_entry_.push_back( std::pair<CellNumber, double>(col_id, val) );
 }
 
 void Stencil::Print()

@@ -861,4 +861,17 @@ Each entry gives:
   - 0 against 0049: identical, drop at 1 and 2 ranks, wall at 2 ranks, also with `cut_fit_cache = 2`. 1 against 0: identical in the same runs and with AMReX 26.04; nothing listed.
   - 20,529 made-up cut cells: the 1,672 velocity and 1,965 pressure fits that cannot be solved drop, no NaN is left.
   - `inputs.drop-film`, a film less than one cell thick: 0 stops with `inf/nan in ghost vel`, 1 runs and lists 336 of 6,720 cut cells per field. The list is the same at 1 and 2 ranks, 1 and 2 threads and with `cut_fit_cache` 0 to 3; results agree within 1e-9.
-  - Not tested: more than 2 ranks, GCC 8.3, a real run that goes through a needle.
+  - Not tested: more than 4 ranks (4: `drop-film` only, with 0051), GCC 8.3, a real run that goes through a needle.
+
+## 0051: Global cell numbers in hypre's own type: grids of more than 2^31 cells (2026-12-29)
+
+- **Commit:** "Global cell numbers in hypre's own type, for more than 2^31 cells", on `main`
+- **Item:** your go-ahead of 2026-12-29 (plan: project doc `claude/fix-plan-singular-fits-and-64bit.md`).
+- **Files:** new `Src/Header/CellNumber.H`, `docs/64-bit-cell-numbers.md`; `Src/MLTraverseIndex/`, `Src/MLPoisson/`, `Src/LinearSolver/`, `Src/Stencil/`; `Src/incFSI/incFSI.H`, `incFSI_interface.cpp` (the counts of `ErrorFile`); `README.md`; `docs/README.md`, `docs/r1-8-amrex-hypre-guide.md`; `PROGRESS.md`; `CHANGES.md`.
+- **What was wrong:** the numbers of the pressure system's rows were 32-bit integers, as in the original. Above 2,147,483,647 cells they wrapped round; the run stopped with "negative column index".
+- **What it does now:** they are `HYPRE_BigInt` everywhere: 32-bit with the usual hypre, 64-bit with a hypre built with `--enable-mixedint`. A system that does not fit stops with its size and what to do.
+- **Building against another hypre needs `deepclean`:** make does not notice the change.
+- **Also fixed, in the original too:** `last_plt` and `last_chk` had no starting value, so a run could end without its final checkpoint or plot file, without a message. It showed in 3-step runs with AMReX 26.04. They start at -1 now.
+- **New test setting:** `hypre.first_row` (default 0), the number of the first row. With 3000000000 a small grid tests the 64-bit numbers.
+- **Effect on results:** none.
+- **Checked by Claude** (local, AMReX 24.11, hypre 2.32.0; note, section 5): `drop-small`, `wall-small` (6 levels) and `drop-film` at 2 ranks identical to 0050 with the usual hypre, with a 64-bit hypre, and with that hypre and rows from 3,000,000,000; `drop-film` also at 4 ranks. AMReX 26.04 with the usual hypre: `drop-small` and `drop-film` identical to 0050. Not tested: a real grid beyond 2^31 cells, hypre 3.1.0, more than 4 ranks, singular systems without a pin point.
