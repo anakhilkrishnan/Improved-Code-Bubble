@@ -1,0 +1,22 @@
+Compared:  runs/drop-small-np8-t1-hypre-today-poly (patch 0045, commit 7eea6f6), threads per rank: 1
+with:      runs/drop-small-np8-p0051 (patch 0051, commit 715dac0), threads per rank: 1
+case:      Exec/Bubble-Drop, tests/inputs.drop-small, np = 8
+date:      Wed Dec 30 12:57:12 AM IST 2026
+
+warning: the two runs used different inputs files
+IDENTICAL  InputR (data identical; the files differ only in the order the FABs were written)
+IDENTICAL  Input (data identical; the files differ only in the order the FABs were written)
+DIFFERENT  Data.dat
+    columns that differ: 30 31 
+    line 2, column 30: 0.0000000000000000e+00 vs 3.3306690738754696e-15
+    line 2, column 31: 0.0000000000000000e+00 vs 1.4029693984129390e-26
+    line 3, column 30: 0.0000000000000000e+00 vs 3.5527136788005009e-15
+    line 3, column 31: 0.0000000000000000e+00 vs 4.5449935065093637e-19
+    line 4, column 30: 0.0000000000000000e+00 vs 4.4408920985006262e-15
+    line 4, column 31: 0.0000000000000000e+00 vs 1.4397111648709949e-18
+    line 5, column 30: 0.0000000000000000e+00 vs 4.6629367034256575e-15
+    line 5, column 31: 0.0000000000000000e+00 vs 1.8760985688294702e-18
+IDENTICAL  modes/bubble.dat
+IDENTICAL  modes/drop.dat
+
+compare_runs.sh exit code 3: DIFFERENT only in ghost cells, Data.dat or the modes files

@@ -1,0 +1,20 @@
+Compared:  runs/wall-small-np8-t1-hypre-today-poly (patch 0045, commit 7eea6f6), threads per rank: 1
+with:      runs/wall-small-np8-p0051 (patch 0051, commit 715dac0), threads per rank: 1
+case:      Exec/Bubble-wall, tests/inputs.wall-small, np = 8
+date:      Wed Dec 30 12:59:38 AM IST 2026
+
+warning: the two runs used different inputs files
+IDENTICAL  InputR (data identical; the files differ only in the order the FABs were written)
+IDENTICAL  Input (data identical; the files differ only in the order the FABs were written)
+DIFFERENT  Data.dat
+    columns that differ: 17 18 
+    line 2, column 17: 0.0000000000000000e+00 vs 2.8421709430404007e-13
+    line 2, column 18: 0.0000000000000000e+00 vs 1.6000987019883952e-22
+    line 3, column 17: 0.0000000000000000e+00 vs 2.5579538487363607e-13
+    line 3, column 18: 0.0000000000000000e+00 vs 2.9191116963032029e-18
+    line 4, column 17: 0.0000000000000000e+00 vs 2.7000623958883807e-13
+    line 4, column 18: 0.0000000000000000e+00 vs 3.7391816575155716e-18
+    line 5, column 17: 0.0000000000000000e+00 vs 2.7000623958883807e-13
+    line 5, column 18: 0.0000000000000000e+00 vs 3.8145169250086854e-18
+
+compare_runs.sh exit code 3: DIFFERENT only in ghost cells, Data.dat or the modes files

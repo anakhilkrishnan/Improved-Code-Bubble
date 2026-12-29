@@ -1,0 +1,10 @@
+Patch 0051 (newest entry in CHANGES.md: ## 0051: Global cell numbers in hypre's own type: grids of more than 2^31 cells (2026-12-29))
+Commit 715dac0, 0 changed tracked files under Src/ and Exec/; host cfdlab-ada2000
+Finished Wed Dec 30 12:59:39 AM IST 2026, after 5 min
+OpenMP build: drop: yes; wall: yes; threads per rank: 1
+Times are TinyProfiler totals and hypre's GMRES solve, the maximum over the ranks.
+
+drop np 1: no earlier run to compare with | run time 105 s | hypre solve 31.51 s
+drop np 8: DIFFERENT only in ghost cells, Data.dat or the modes files against p0045 | run time 25.81 s (p0045: 25.51 s) | hypre solve 9.204 s (p0045: 9.214 s)
+wall np 1: no earlier run to compare with | run time 95.44 s | hypre solve 42.08 s
+wall np 8: DIFFERENT only in ghost cells, Data.dat or the modes files against p0045 | run time 28.39 s (p0045: 28.46 s) | hypre solve 14.15 s (p0045: 14.14 s)
