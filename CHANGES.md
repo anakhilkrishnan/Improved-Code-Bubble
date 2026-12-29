@@ -836,3 +836,13 @@ Each entry gives:
   - The measured values are the same at 1, 2 and 3 threads, with and without OpenMP; at 2 ranks × 2 threads and with 26.04 they are there as well.
   - They are at the level of setting 2 and of the code of 0008 (table in the note, section 5). The measured polynomials are the ones the solver uses, and an error of one millionth of the distance in where they are evaluated raises `Max_P_Comp` to 4e-7 and 5e-6.
   - Not tested: more than 2 ranks, and GCC 8.3.
+
+## 0049: A Slurm test script for the Rudra cluster (2026-12-29)
+
+- **Commit:** "slurm_test_rudra.sh: the test pair on the Rudra cluster", on `main`
+- **Item:** your request of 2026-12-26 and 2026-12-29.
+- **Files:** new `Exec/Bubble-Drop/tests/slurm_test_rudra.sh` (and a link to it in `Exec/Bubble-wall/tests/`); `Exec/Bubble-Drop/tests/README.md`; `PROGRESS.md`; `CHANGES.md`.
+- **What it does:** the same as `slurm_test.sh` (a pair of runs and their compare, or one run with `RUNS=1`, extra settings after the tag), with the job settings and environment of your job script on that cluster: partition `terai`, 2 nodes × 48 ranks by default, `--mem=184320M`, 1 h; hypre 3.1.0, Eigen and Boost from spack, `HYPRE_DIR/lib64` on `LD_LIBRARY_PATH`; `mpirun -n`. It runs `./run-0048.exe` unless `EXE` names another executable. A failed `spack load` stops the job before any run.
+- **Effect on results:** none (no change in `Src/`). `slurm_test.sh` for the old cluster is unchanged.
+- **Checked by Claude:** syntax; locally with the spack lines replaced by stand-ins: a pair at 2 ranks (identical), one run with `EXE` set, the usage text, a missing executable, and threads with a build without OpenMP (stops with its message). Not tried: the spack lines themselves, and threads on that cluster (they use Open MPI's options).
+
