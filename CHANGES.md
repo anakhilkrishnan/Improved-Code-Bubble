@@ -846,3 +846,19 @@ Each entry gives:
 - **Effect on results:** none (no change in `Src/`). `slurm_test.sh` for the old cluster is unchanged.
 - **Checked by Claude:** syntax; locally with the spack lines replaced by stand-ins: a pair at 2 ranks (identical), one run with `EXE` set, the usage text, a missing executable, and threads with a build without OpenMP (stops with its message). Not tried: the spack lines themselves, and threads on that cluster (they use Open MPI's options).
 
+## 0050: Cut-cell fits that cannot be solved step down to a lower order, behind `ghost.singular_check` (2026-12-29)
+
+- **Commit:** "Cut-cell fits that cannot be solved take a lower order, behind ghost.singular_check", on `main`
+- **Item:** your go-ahead and your four decisions of 2026-12-29 (plan: project doc `claude/fix-plan-singular-fits-and-64bit.md`). **A change of results where the liquid is one or two cells thick,** discussed beforehand; none elsewhere.
+- **Files:** new `Src/ghostValueComputation/fitLadder.H`, `Src/incFSI/incFSI_orderDrops.cpp`, `docs/singular-fits.md`, `Exec/Bubble-Drop/tests/inputs.drop-film`; `Src/ghostValueComputation/` (`ghostVelocity`, `ghostPressure`, `leastSquares.H`, `constraintLeastSquares.H`, `cutFitPoly.H`); `Src/Interface/InterceptData.H`; `Src/incFSI/incFSI_interface.cpp`, `incFSI.H`; all inputs files; `SETTINGS.md`; `docs/README.md`, `docs/r3-openmp.md`; `Exec/Bubble-Drop/tests/README.md`; `PROGRESS.md`; `CHANGES.md`.
+- **What was wrong:** the fits step down to a lower order `if (Sing_)`, but no fit ever set `Sing_`, in any version of the code. A fit that its cells do not determine was kept, as NaN or as amplified rounding noise.
+- **`ghost.singular_check = 1`:** every fit reports whether it can be solved (smallest relative pivot above 1e-8); one commented loop goes down from the first choice to the plain average. Cells fitted without the interface conditions add no viscous stress to the interface pressure; that value was never set there, so memory contents went in.
+- **`recursive_order_drop.dat`:** every cut cell whose fit has an order below `PORDER`, one line per cell, field and set of cut cells, with a line of totals after them. `ghost.singular_check_list = 0` writes the totals only.
+- **Default 0:** the old nested ifs, unchanged, with a comment that they are dead. All inputs files set 1.
+- **Also:** the flag of `fillOuterLayerVelocity` starts at false (it was read uninitialised). The outer layers' fits are unchanged; those that do not determine a quadratic are counted in the same file.
+- **Effect on results:** with 0, none. With 1, none unless a cell drops.
+- **Checked by Claude** (local; details in the note, section 5):
+  - 0 against 0049: identical, drop at 1 and 2 ranks, wall at 2 ranks, also with `cut_fit_cache = 2`. 1 against 0: identical in the same runs and with AMReX 26.04; nothing listed.
+  - 20,529 made-up cut cells: the 1,672 velocity and 1,965 pressure fits that cannot be solved drop, no NaN is left.
+  - `inputs.drop-film`, a film less than one cell thick: 0 stops with `inf/nan in ghost vel`, 1 runs and lists 336 of 6,720 cut cells per field. The list is the same at 1 and 2 ranks, 1 and 2 threads and with `cut_fit_cache` 0 to 3; results agree within 1e-9.
+  - Not tested: more than 2 ranks, GCC 8.3, a real run that goes through a needle.

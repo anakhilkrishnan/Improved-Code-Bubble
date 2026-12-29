@@ -18,6 +18,7 @@ Date: Mon Jun 16 23:30:31 2025
 #include <AMReX_Array4.H>
 #include <InterceptData.H>
 #include <cutFitFactors.H>
+#include <fitLadder.H>
 
 namespace mycode
 {
@@ -90,6 +91,11 @@ public:
 	//! memory): its value depends on which fits this object ran before. With threads that history depends on the
 	//! schedule. 1: the average over this fit's own entries (results change where it is used). docs/r3-openmp.md, section 9.
 	long fallback_avg_ = 0;
+	//! ghost.singular_check (fitLadder.H): 1 = a fit that its cells do not determine is replaced by a lower order
+	bool singularCheck() const { return singular_check_ != 0; }
+	//! true if the stencil of the latest outer-layer fit does not determine a quadratic (the fit then took one of many
+	//! solutions). Counted only: ghost.singular_check leaves the outer layers as they are
+	bool outerFitDeficient() const { return outer_deficient_; }
 	void fillOuterLayerVelocityWithWeights(amrex::IntVect &cell, amrex::Array4<amrex::Real> const &U, std::vector<double> &wts);
 	//! apply cached weights: U(cell, a) = sum_i sum_comp wts[(a*3+comp)*N+i] * U(pts[i], comp)
 	static void applyCachedFit(const amrex::IntVect &cell, amrex::Array4<amrex::Real> const &U,
@@ -221,6 +227,25 @@ public:
 		amrex::Array4<amrex::Real> const& U
 	);
 
+	//! ghost.singular_check = 1: the cut cell's fit after setInterfaceData, from the highest order the number of fluid
+	//! cells allows, downwards until one can be solved (fitLadder.H)
+	void fillGhostVelocityChecked
+	(
+		InterceptData &idt,
+		amrex::Array4<amrex::Real> const& U,
+		const amrex::Real &Mu,
+		const amrex::Real* dx
+	);
+
+	//! The fits below report through `sing`: with ghost.singular_check = 1 a fit that its cells do not determine sets it
+	//! and returns before it writes anything. Without the check nothing sets it, as in the original code
+	bool unsolvable(double pivot, bool &sing)
+	{
+		fit_pivot_ = pivot;
+		sing = !(pivot > fitladder::pivot_tol);
+		return sing;
+	}
+
 	void shearFree_Vel_Fourth_Order
 	(
 		bool &sing,
@@ -270,14 +295,16 @@ public:
 		const amrex::IntVect& cell,
 		amrex::Array4<amrex::Real> const &U,
 		std::vector<double> *wts = nullptr,  //! optional: also compute the solution weights (A4)
-		bool weightsOnly = false             //! R1-1b: only the weights (U, U_, V_, W_ are not used)
+		bool weightsOnly = false,            //! R1-1b: only the weights (U, U_, V_, W_ are not used)
+		bool check = false                   //! ghost.singular_check, for a cut cell: report through sing
 	);
 
 	void LS_Second_Order
 	(
 		bool &sing,
 		const amrex::IntVect& cell,
-		amrex::Array4<amrex::Real> const &U
+		amrex::Array4<amrex::Real> const &U,
+		bool check = false                   //! as in LS_Third_Order
 	);
 
 	/************************************************************************/
@@ -307,6 +334,9 @@ public:
 		Eigen::MatrixXd Vw_;                          //! R1-3: weights of the reduced cut-cell fit (reused storage)
 		int reduce_uv_ = 1;
 		int fallback_avg_fix_ = 0;   //! ghost.fallback_avg_fix (see fallback_avg_)
+		int singular_check_ = 0;     //! ghost.singular_check (see singularCheck)
+		double fit_pivot_ = -1.0;    //! smallest relative pivot of the latest checked fit
+		bool outer_deficient_ = false;
 		int cut_fit_cache_ = 0, cut_fit_verify_ = 0;
 		Eigen::VectorXd b_, d_;
 

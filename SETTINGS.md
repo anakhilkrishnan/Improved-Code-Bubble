@@ -2,12 +2,13 @@
 
 All inputs files here set the newest version of every routine. To test one change by itself, roll back its line alone: on the command line (`./run.exe inputs ghost.cut_fit_cache=2`) or at the end of the inputs file (the last value counts).
 
-**Your own inputs files:** three of the newest versions are not yet the code's own defaults. An inputs file without these lines runs the older versions:
+**Your own inputs files:** four of the newest versions are not yet the code's own defaults. An inputs file without these lines runs the older versions:
 
 ```
 ghost.cut_fit_cache = 3         # cut-cell fits in reduced form
 ghost.bc_fill_beside_box = 1    # fill every ghost cell outside a wall
 ghost.fallback_avg_fix = 1      # fallback average over the fit's own points only
+ghost.singular_check = 1        # a cut-cell fit that cannot be solved takes a lower order
 ```
 
 ## One at a time
@@ -17,6 +18,7 @@ ghost.fallback_avg_fix = 1      # fallback average over the fit's own points onl
 | **Cut-cell fits in reduced form** (`docs/r3-cut-cell-poly.md`) | `ghost.cut_fit_cache = 2` (or `0`: fit again in every pass, the same results as 2) | round-off: 1e-10 (drop), 2e-10 (wall) |
 | **Ghost cells outside a wall** (`docs/r3-max-grid-size.md`, sections 5, 11 and 12) | `ghost.bc_fill_beside_box = 0` | **more than round-off, but only near a domain boundary:** the drop's surface within 9 finest cells of it, or a bubble's within about 2. With 0, the results there depend on how the domain is cut into boxes. Small test with the drop near the boundary: 9e-5 in the liquid, 4e-3 in the ghost cells. Wall case with the bubble far from the wall: identical |
 | **Fallback average of a cut-cell fit with too few points** (`docs/r3-openmp.md`, section 9.1) | `ghost.fallback_avg_fix = 0` | none in the test cases, which never reach it |
+| **Cut-cell fits that cannot be solved** (`docs/singular-fits.md`) | `ghost.singular_check = 0` | none for normal shapes. In films and tips one or two cells thick: with 0, NaN or meaningless values; with 1, a lower order, and every such cell is listed in `recursive_order_drop.dat` |
 | **Outer-layer fits shared between cells with the same stencil** | `ghost.outer_fit_patterns = 0` | identical; slower |
 | **Stored outer-layer fits** | `ghost.outer_fit_cache = 0` | round-off (2e-13); much slower |
 | **Smaller matrices in the direct velocity fits** | `ghost.reduce_uv = 0` | round-off (2e-13) |
@@ -36,6 +38,7 @@ These lines give the results of the version this work started from, bit for bit 
 ghost.cut_fit_cache = 1
 ghost.bc_fill_beside_box = 0
 ghost.fallback_avg_fix = 0
+ghost.singular_check = 0
 sph_method = serial
 ```
 

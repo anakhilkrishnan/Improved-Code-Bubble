@@ -54,6 +54,10 @@ ghostVelocity::ghostVelocity()
         amrex::ParmParse ppg("ghost");
         ppg.query("reduce_uv", reduce_uv_);
         ppg.query("fallback_avg_fix", fallback_avg_fix_);
+        ppg.query("singular_check", singular_check_);
+        if (singular_check_ != 0 && singular_check_ != 1) amrex::Abort("ghost.singular_check must be 0 or 1");
+        //! the last resort of the checked fits is the average over the fit's own points
+        if (singular_check_) fallback_avg_fix_ = 1;
     }
 
     int nMax = (2 * stencilSize_ + 1) * (2 * stencilSize_ + 1) * (2 * stencilSize_ + 1) + 6;
@@ -239,9 +243,18 @@ void ghostVelocity::fillGhostVelocity
 )
 {
     INCFSI_CELL_PROFILE("ghostVelocity::fillGhostVelocity()");
-    bool Sing_ = false; // Need this. Sing_ is only changed to true.
-
     setInterfaceData(idt, pmask, Vel, grid, dx, prob_lo, vbx, cover);
+
+    if (singular_check_)
+    {
+        fillGhostVelocityChecked(idt, Vel, Mu, dx);
+        return;
+    }
+
+    //! ghost.singular_check = 0: the original ladder. None of the fits sets Sing_ (no version of the code did), so every
+    //! `if (Sing_)` below is dead: a cell always keeps its first fit, whether its cells determine it or not
+    //! (docs/singular-fits.md)
+    bool Sing_ = false; // Need this. Sing_ is only changed to true.
 
     int Num_i_ = nConstraints_;
     int Num_ = nTotal_;
@@ -319,6 +332,46 @@ void ghostVelocity::fillGhostVelocity
     }
 }
 
+void ghostVelocity::fillGhostVelocityChecked
+(
+    InterceptData &idt,
+    amrex::Array4<amrex::Real> const& Vel,
+    const amrex::Real &Mu,
+    const amrex::Real* dx
+)
+{
+    const int nfluid = nTotal_ - nConstraints_;
+    const bool constrained = nfluid >= 10;   //! enough cells to impose zero shear at the crossings exactly
+
+    const int order = fitladder::lowerUntilSolvable(idt.vel_choice, nfluid, PORDER, [&](int ord, double &pivot)
+    {
+        bool sing = false;
+        fit_pivot_ = -1.0;
+        if (constrained)
+        {
+            if (ord == 4) shearFree_Vel_Fourth_Order(sing, idt, Vel, Mu, dx);
+            else if (ord == 3) shearFree_Vel_Third_Order(sing, idt, Vel, Mu, dx);
+            else shearFree_Vel_Second_Order(sing, idt, Vel, Mu, dx);
+        }
+        else
+        {
+            if (ord == 3) LS_Third_Order(sing, idt.cellid_, Vel, nullptr, false, true);
+            else LS_Second_Order(sing, idt.cellid_, Vel, true);
+        }
+        pivot = fit_pivot_;
+        return !sing;
+    });
+    if (order == 1) computeWeightedAvg(idt, Vel);
+
+    if (order == 1 || !constrained)
+    {
+        //! no condition was imposed at the crossings, so there is no viscous normal stress to add to the interface
+        //! pressure: zero (decided 2026-12-29), not what an earlier fit or the memory left there
+        for (int i = 0; i < nConstraints_; i++)
+            idt.norm_shear_[i] = idt.U_comp[i] = idt.V_comp[i] = idt.W_comp[i] = 0.0;
+    }
+}
+
 void ghostVelocity::fillOuterLayerVelocity
 (
     int layer,
@@ -327,7 +380,7 @@ void ghostVelocity::fillOuterLayerVelocity
 )
 {
     INCFSI_CELL_PROFILE("ghostVelocity::fillOuterLayerVelocity()");
-    bool Sing_;
+    bool Sing_ = false;   //! (uninitialised in the original) nothing sets it here, with or without ghost.singular_check
     if (layer > LAYERS / 2)
     {
         if (PORDER >= 3)
@@ -803,7 +856,9 @@ void ghostVelocity::shearFree_Vel_Fourth_Order
         Constr_[i + Num_i_] = 0.0;
     }
 
+    if (singular_check_ && !constraintLeastSquares::sizesFit(Mat.rows(), Size_Loc, Constr_.rows()) && unsolvable(0.0, sing)) return;
     constraintLeastSquares cls(Mat, Constr_.rows());
+    if (singular_check_ && unsolvable(cls.smallestPivot(), sing)) return;
     Eigen::VectorXd Sol = cls.getSolutionVec(Vec_, Constr_);
 
     U(idata.cellid_, 0) = Sol[0];
@@ -1164,12 +1219,14 @@ void ghostVelocity::shearFree_Vel_Third_Order
         {
             fac->reduced = true;
             fac->cls.compute(AR_.topLeftCorner(nr, Size_Loc), Constr_.rows());
+            if (singular_check_ && unsolvable(fac->cls.smallestPivot(), sing)) return;
             Sol = fac->cls.getSolutionVec(bR_.head(nr - Constr_.rows()), Constr_);
         }
         else
         {
             fac->reduced = false;
             fac->cls.compute(Mat, Constr_.rows());
+            if (singular_check_ && unsolvable(fac->cls.smallestPivot(), sing)) return;
             Sol = fac->cls.getSolutionVec(Vec_, Constr_);
         }
         idata.vel_fac = std::move(fac);
@@ -1179,6 +1236,7 @@ void ghostVelocity::shearFree_Vel_Third_Order
     else if (nr > 0)
     {
         constraintLeastSquares cls(AR_.topLeftCorner(nr, Size_Loc), Constr_.rows());
+        if (singular_check_ && unsolvable(cls.smallestPivot(), sing)) return;
         Sol = cls.getSolutionVec(bR_.head(nr - Constr_.rows()), Constr_);
         if (store)
         {
@@ -1204,6 +1262,7 @@ void ghostVelocity::shearFree_Vel_Third_Order
     else
     {
         constraintLeastSquares cls(Mat, Constr_.rows());
+        if (singular_check_ && unsolvable(cls.smallestPivot(), sing)) return;
         Sol = cls.getSolutionVec(Vec_, Constr_);
         if (store)
         {
@@ -1463,7 +1522,9 @@ void ghostVelocity::shearFree_Vel_Second_Order
         Constr_[i + Num_i_] = 0.0;
     }
 
+    if (singular_check_ && !constraintLeastSquares::sizesFit(Mat.rows(), Size_Loc, Constr_.rows()) && unsolvable(0.0, sing)) return;
     constraintLeastSquares cls(Mat, Constr_.rows());
+    if (singular_check_ && unsolvable(cls.smallestPivot(), sing)) return;
     Eigen::VectorXd Sol = cls.getSolutionVec(Vec_, Constr_);
 
     U(idata.cellid_, 0) = Sol[0];
@@ -1673,7 +1734,8 @@ void ghostVelocity::LS_Third_Order
     const amrex::IntVect& cell,
     amrex::Array4<amrex::Real> const &U,
     std::vector<double> *wts,
-    bool weightsOnly
+    bool weightsOnly,
+    bool check
 )
 {
     INCFSI_CELL_PROFILE("ghostVelocity::LS_Third_Order()");
@@ -1766,6 +1828,7 @@ void ghostVelocity::LS_Third_Order
     int nr = reduce_uv_ ? reduceSharedVandermondeUV(Mat, Vec_, Num_, AR_, bR_, wts ? &qrV_ : nullptr, true, !weightsOnly)
                         : -1;
     bool done = false;
+    outer_deficient_ = false;
     //! A4: weights of the outputs Sol[0], Sol[10], Sol[20] on the raw stencil velocities
     //! (row weights wi folded in), layout wts[(a*3 + comp)*N + i]
     if (wts) wts->assign(9 * Num_, 0.0);
@@ -1777,6 +1840,7 @@ void ghostVelocity::LS_Third_Order
         //! pivoted QR's basic solution depends on round-off -> use the full system (old path)
         if (ls.rank() == ls.cols())
         {
+            if (check && unsolvable(ls.smallestPivot(), sing)) return;
             if (!weightsOnly) Sol = ls.getSolutionVec(bR_.head(nr));
             done = true;
             if (wts)
@@ -1803,6 +1867,8 @@ void ghostVelocity::LS_Third_Order
     {
         INCFSI_CELL_PROFILE("ghostVelocity::LS_Third_Order()_fullsystem");  // call count = fallbacks
         leastSquares ls(Mat);
+        if (check && unsolvable(ls.smallestPivot(), sing)) return;
+        outer_deficient_ = ls.rank() < ls.cols();
         if (!weightsOnly) Sol = ls.getSolutionVec(Vec_);
         if (wts)
         {
@@ -1825,7 +1891,8 @@ void ghostVelocity::LS_Second_Order
 (
     bool &sing,
     const amrex::IntVect& cell,
-    amrex::Array4<amrex::Real> const &U
+    amrex::Array4<amrex::Real> const &U,
+    bool check
 )
 {
     INCFSI_CELL_PROFILE("ghostVelocity::LS_Second_Order()");
@@ -1870,6 +1937,7 @@ void ghostVelocity::LS_Second_Order
     }
 
     leastSquares ls(Mat);
+    if (check && unsolvable(ls.smallestPivot(), sing)) return;
     Eigen::VectorXd Sol = ls.getSolutionVec(Vec_);
 
     U(cell, 0) = Sol[0];

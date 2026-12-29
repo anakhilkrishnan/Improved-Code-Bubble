@@ -15,6 +15,7 @@ Date: Tue Jun 10 15:54:24 2025
 #include <vector>
 #include <InterceptData.H>
 #include <cutFitFactors.H>
+#include <fitLadder.H>
 
 #include <AMReX_MultiFab.H>
 #include <AMReX_LO_BCTYPES.H>
@@ -112,6 +113,23 @@ private:
 		InterceptData &idata
 	);
 
+	//! ghost.singular_check = 1: the cut cell's fit after setInterfaceData, from the highest order the number of fluid
+	//! cells allows, downwards until one can be solved (fitLadder.H)
+	void fillGhostAndComputeWeightsChecked
+	(
+		amrex::Array4<amrex::Real> const& P,
+		InterceptData &idata
+	);
+
+	//! with ghost.singular_check = 1 a fit that its cells do not determine sets `sing` and returns before it writes
+	//! anything (see ghostVelocity::unsolvable)
+	bool unsolvable(double pivot, bool &sing)
+	{
+		fit_pivot_ = pivot;
+		sing = !(pivot > fitladder::pivot_tol);
+		return sing;
+	}
+
 	void computePInterface
 	(
 		const Eigen::VectorXd& soln,
@@ -146,6 +164,8 @@ private:
 
 	amrex::LinOpBCType IF_bc;
 	int fallback_avg_fix_ = 0;   //! ghost.fallback_avg_fix (see ghostVelocity::fallback_avg_)
+	int singular_check_ = 0;     //! ghost.singular_check (see ghostVelocity::singularCheck)
+	double fit_pivot_ = -1.0;    //! smallest relative pivot of the latest checked fit
 	int cut_fit_cache_ = 0, cut_fit_verify_ = 0;
 
 	// order of accuracy of the polynomial expansion of variable (Pressure)

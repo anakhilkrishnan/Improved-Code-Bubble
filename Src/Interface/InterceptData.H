@@ -22,6 +22,16 @@ namespace mycode
 
 struct CutFitFactors;   //! R1-3b, ghostValueComputation/cutFitFactors.H
 
+//! ghost.singular_check = 1: the fit a cut cell got for one field (ghostValueComputation/fitLadder.H). Found on the first
+//! pass of a geometry, used by its later passes, and listed in recursive_order_drop.dat if the order is below PORDER
+struct CutFitChoice
+{
+	int order = 0;        /// 0: not fitted directly (yet); 3 quadratic, 2 linear, 1 plain average (4: cubic, PORDER = 4)
+	int first = 0;        /// the order tried first
+	int nfluid = 0;       /// fluid cells in the stencil
+	double pivot = -1.0;  /// smallest relative pivot of the fit tried first (-1: none was tried)
+};
+
 struct InterceptData
 {
 	/// the cell index of cut cell
@@ -77,6 +87,18 @@ struct InterceptData
 	/// pressures (bit 2). A bit is cleared once its values are measured
 	std::vector<double> poly_rhs;
 	int poly_seen = 0;
+	/// ghost.singular_check = 1: the fits this cell got
+	CutFitChoice vel_choice, p_choice;
+
+	/// ghost.singular_check = 1: zero in everything a fit or SetInterfacePressureVel writes later. A new cut cell
+	/// otherwise starts with whatever was in memory, and the fits for fewer than 10 fluid cells never write norm_shear_,
+	/// which goes into the interface pressure
+	void clearFitValues()
+	{
+		for (auto *a : {&norm_shear_, &tan_shear_, &P, &u, &v, &w, &P_comp, &P_Int, &U_comp, &V_comp, &W_comp,
+		                &X_Visc_Int, &Y_Visc_Int, &Gamma_dot_Int})
+			a->fill(0.0);
+	}
 };
 
 } /*End namespace mycode */

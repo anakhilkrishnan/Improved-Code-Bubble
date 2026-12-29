@@ -758,6 +758,9 @@ void incFSI::GhostCellIdentification(int lev)
                         if (do_curvature_regularization)
                             RegularizeCurvature(idata, dx);
 
+                        //! ghost.singular_check = 1: nothing of what the memory held before (InterceptData.H)
+                        if (ghost_U.singularCheck()) idata.clearFitValues();
+
                         n_icpt++;
                         n_l++;
 
@@ -1302,7 +1305,11 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
     //! 3. helper: weights of the received tasks, in arrival order: [vel 3N x 26; (p + N) x 10; Interpolation_weights]
     //!    remote mode: the vel and p weights stay in cut_remote_store_ (slot = arrival index per source), only the
     //!    Interpolation_weights (used in the Poisson matrix) go back
+    //!    ghost.singular_check = 1: before each task's numbers, which of its two quadratic fits can be solved (1 velocity,
+    //!    2 pressure). The owner fits a cell itself, in every pass, where a fit cannot (fillGhostVelocityChecked); the
+    //!    buffers keep the size they would have, so that every place in them is known beforehand
     const bool remote = cutFitRemote() != 0;
+    const bool checked = ghost_U.singularCheck();
     {
         const long epoch = (static_cast<int>(geom_epoch_.size()) > lev) ? geom_epoch_[lev] : 0;
         if (remote && (cut_remote_epoch_ != epoch || cut_remote_lev_ != lev || static_cast<int>(cut_remote_store_.size()) != nprocs))
@@ -1347,6 +1354,7 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
                 const size_t np = static_cast<size_t>(k.T[5]) + k.cnt;
                 k.nw = remote ? 0 : static_cast<size_t>(3 * k.cnt) * 26;
                 if (k.T[4] != 0.0) k.nw += (remote ? 0 : np * 10) + np;
+                if (checked) k.nw += 1;
                 k.o = nrw;
                 nrw += k.nw;
                 wcount_out[src] += static_cast<int>(k.nw);
@@ -1412,16 +1420,23 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
                 const int cnt = k.cnt;
                 double *out = rw.data() + k.o;
                 gv.fillGhostVelocity(s, sc.lab.const_array(), sc.fv.array(), noba, dx, prob_lo, Mu, bx);
-                AMREX_ALWAYS_ASSERT(static_cast<int>(s.vel_pts.size()) == cnt && s.vel_fit_rows == 3 * cnt);
-                if (!remote) out = std::copy(s.vel_fit_w.begin(), s.vel_fit_w.end(), out);
+                const bool v_solved = s.vel_fit_rows == 3 * cnt;
+                AMREX_ALWAYS_ASSERT(static_cast<int>(s.vel_pts.size()) == cnt && (v_solved || checked));
+                double *solved = checked ? out++ : nullptr;
+                if (solved) *solved = v_solved ? 1.0 : 0.0;
+                if (!remote) out = v_solved ? std::copy(s.vel_fit_w.begin(), s.vel_fit_w.end(), out)
+                                            : std::fill_n(out, static_cast<size_t>(3 * cnt) * 26, 0.0);
                 if (want_p)
                 {
                     gp.setInterfaceData(s, sc.lab.const_array(), sc.fp.array(), noba, dx, prob_lo, bx);
                     s.Interpolation_weights.resize(gp.getNTotal());
                     gp.fillGhostAndComputeWeights(sc.fp.array(), s);
-                    AMREX_ALWAYS_ASSERT(s.p_fit_rows == s.n_intercepts + cnt &&
-                                        static_cast<int>(s.Interpolation_weights.size()) == s.p_fit_rows);
-                    if (!remote) out = std::copy(s.p_fit_w.begin(), s.p_fit_w.end(), out);
+                    const int np = s.n_intercepts + cnt;
+                    const bool p_solved = s.p_fit_rows == np;
+                    AMREX_ALWAYS_ASSERT((p_solved || checked) && static_cast<int>(s.Interpolation_weights.size()) == np);
+                    if (solved && p_solved) *solved += 2.0;
+                    if (!remote) out = p_solved ? std::copy(s.p_fit_w.begin(), s.p_fit_w.end(), out)
+                                                : std::fill_n(out, static_cast<size_t>(np) * 10, 0.0);
                     out = std::copy(s.Interpolation_weights.begin(), s.Interpolation_weights.end(), out);
                 }
                 AMREX_ALWAYS_ASSERT(out == rw.data() + k.o + k.nw);
@@ -1431,7 +1446,7 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
                     e.nv = 3 * cnt;
                     e.vw = std::move(s.vel_fit_w);
                     e.vf = std::move(s.vel_fac);    //! R1-3b: the factors (empty with weights)
-                    if (want_p) { e.np = s.p_fit_rows; e.pw = std::move(s.p_fit_w); e.pf = std::move(s.p_fac); }
+                    if (want_p) { e.np = s.n_intercepts + cnt; e.pw = std::move(s.p_fit_w); e.pf = std::move(s.p_fac); }
                     cut_remote_store_[k.src][k.slot] = std::move(e);
                 }
             }
@@ -1457,10 +1472,12 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
             const int h = helper[t];
             const int N = rf.N, np = idt.n_intercepts + N;
             const int nv = 3 * N * 26;
-            idt.vel_fit_rows = 3 * N;
+            const int solved = checked ? static_cast<int>(win[pos[h]++]) : 3;
+            const bool v_solved = (solved & 1) != 0, p_solved = (solved & 2) != 0;
+            if (v_solved) idt.vel_fit_rows = 3 * N;
             if (remote)
             {
-                idt.vel_remote = 1;
+                idt.vel_remote = v_solved ? 1 : 0;
                 idt.remote_rank = h;
                 idt.remote_slot = cut_remote_next_[h]++;
             }
@@ -1473,7 +1490,7 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
             {
                 if (remote)
                 {
-                    idt.p_remote = 1;
+                    idt.p_remote = p_solved ? 1 : 0;
                 }
                 else
                 {
@@ -1482,9 +1499,9 @@ long incFSI::distributeCutFitWeights(int lev, bool verify)
                 }
                 idt.Interpolation_weights.assign(win.begin() + pos[h], win.begin() + pos[h] + np);
                 pos[h] += np;
-                idt.p_fit_rows = np;
+                if (p_solved) idt.p_fit_rows = np;
             }
-            if (verify)
+            if (verify && v_solved && (p_solved || !rf.want_p))
             {
                 //! owner's own computation on the real arrays (the cell values it writes are restored)
                 InterceptData o = idt;
@@ -1771,9 +1788,13 @@ void cutFitCrossings(const InterceptData &idt, double *x, double *n)
 //! ghost.cut_fit_cache = 3: stencil and fits of a cut cell of a new geometry (cutFitPoly.H). The stencil is the one of
 //! ghostVelocity::setInterfaceData: the cells with pmask 1 within +-stencil that the level's grids cover, in the same order.
 //! Reads the masks and the intercept data, writes only idt: the cut cells can be shared among threads in any way.
+//! dep_tol: see cutfit::projectOut. With ghost.singular_check = 1 it is the direct fits' limit (fitLadder.H), so both routes
+//! call the same crossings dependent. (cutfit::factorGram's limit is stricter than the direct fits': a cell between the two
+//! limits is handed to the direct fit, which solves it)
 void buildCutFitPoly(InterceptData &idt, const CutCellBox &b, const amrex::iMultiFab *gcov, const amrex::BoxArray &grid,
-                     const cutfit::Tables &T, amrex::Real dx, bool want_p)
+                     const cutfit::Tables &T, amrex::Real dx, bool want_p, bool singular_check)
 {
+    const double dep_tol = singular_check ? fitladder::pivot_tol * fitladder::pivot_tol : 1.0e-20;
     idt.poly = -1;
     const int r = T.r, m = idt.n_intercepts;
     const amrex::IntVect &c = idt.cellid_;
@@ -1797,8 +1818,8 @@ void buildCutFitPoly(InterceptData &idt, const CutCellBox &b, const amrex::iMult
     if (!cutFitGram(cells, T, R)) return;
     cutFitCrossings(idt, x, n);
     double Xv[3 * cutfit::NB * cutfit::MAXK], Xp[cutfit::NB], wd[cutfit::MAXC];
-    if (!cutfit::velocityFit(R, m, x, n, dx, Xv)) return;
-    if (want_p && !cutfit::pressureFit(R, m, x, Xp, wd)) return;
+    if (!cutfit::velocityFit(R, m, x, n, dx, Xv, dep_tol)) return;
+    if (want_p && !cutfit::pressureFit(R, m, x, Xp, wd, dep_tol)) return;
     idt.vel_poly.assign(Xv, Xv + 3 * cutfit::NB * (3 + m));
     if (want_p)
     {
@@ -1956,7 +1977,7 @@ void incFSI::gatherFitThreadCounters()
     long nfb = ghost_U.fallback_avg_ + ghost_P.fallback_avg_;
     for (auto &g : ghost_U_thr_) nfb += g->fallback_avg_;
     for (auto &g : ghost_P_thr_) nfb += g->fallback_avg_;
-    if (nfb > 0 && !fix && amrex::OpenMP::get_max_threads() > 1 && warned < 3)
+    if (nfb > 0 && !fix && !ghost_U.singularCheck() && amrex::OpenMP::get_max_threads() > 1 && warned < 3)
     {
         warned++;
         amrex::AllPrint() << "incFSI: " << nfb << " cut-cell fit(s) fell back to the plain average with "
@@ -2060,7 +2081,7 @@ void incFSI::FillInGhost(int lev)
                 InterceptData &idt = *items[n].second;
                 if (poly_p)
                 {
-                    if (idt.poly == 0) buildCutFitPoly(idt, b, gcov, grids[lev], *ptab, dx[0], true);
+                    if (idt.poly == 0) buildCutFitPoly(idt, b, gcov, grids[lev], *ptab, dx[0], true, ghost_U.singularCheck());
                     if (idt.poly == 1)
                     {
                         applyPressurePoly(idt, b, *ptab);
@@ -2077,6 +2098,7 @@ void incFSI::FillInGhost(int lev)
         nsolid++;
     }
     gatherFitThreadCounters();
+    reportOrderDrops(lev, 1);
 
     cutFitCacheLog(ghost_P, "P", WriteLogNow);
 
@@ -2226,6 +2248,7 @@ long incFSI::distributeOuterFitWeights(int lev, bool verify, bool remote)
                 ghost_U.setOuterLayerData(layer, cell, lab.const_array(), vel.array(), dx, prob_lo, &pts);
                 AMREX_ALWAYS_ASSERT(static_cast<int>(pts.size()) == cnt);
                 ghost_U.fillOuterLayerVelocityWithWeights(cell, vel.array(), wv);
+                if (ghost_U.outerFitDeficient()) outer_deficient_cells_++;
                 if (remote)
                 {
                     const int oli = T[4];
@@ -2620,6 +2643,7 @@ void incFSI::assignOuterFitPatterns(int lev)
                 if (word & (1u << (tt % 32))) pat.cells.push_back(static_cast<std::uint16_t>(tt));
             }
             gU.outerLayerPatternWeights(cell, pat.cells, dx, prob_lo, wv);   //! this cell computes the fit
+            pat.deficient = gU.outerFitDeficient();
             const int N = static_cast<int>(pat.cells.size());
             pat.w9.resize(9 * static_cast<size_t>(N));
             for (int i = 0; i < N; i++)
@@ -2643,6 +2667,7 @@ void incFSI::assignOuterFitPatterns(int lev)
         OuterFitEntry &e = outer_fit_cache_[li_of[cr.ib]][cr.outer][cr.n];
         e.pat = pat;   //! unordered_map elements keep their address when the map grows
         e.valid = true;
+        if (pat->deficient) outer_deficient_cells_++;
     }
     outer_fit_patterns_new_ = n_new;
 
@@ -2743,7 +2768,7 @@ void incFSI::FillInVelocityComponents(int lev)
                 const CutCellBox &b = boxes[items[n].first];
                 InterceptData &idt = *items[n].second;
                 amrex::Array4<amrex::Real> const &Vel = b.f;
-                if (poly && idt.poly == 0) buildCutFitPoly(idt, b, gcov, grids[lev], *ptab, dx[0], want_p);
+                if (poly && idt.poly == 0) buildCutFitPoly(idt, b, gcov, grids[lev], *ptab, dx[0], want_p, ghost_U.singularCheck());
                 if (poly && idt.poly == 1)
                     applyVelocityPoly(idt, b, *ptab, Mu);
                 else
@@ -2785,6 +2810,7 @@ void incFSI::FillInVelocityComponents(int lev)
         }
     }
     gatherFitThreadCounters();
+    reportOrderDrops(lev, 0);
 
     BL_PROFILE_VAR_STOP(bl_cut);
     cutFitCacheLog(ghost_U, "U", WriteLogNow);
@@ -2841,6 +2867,7 @@ void incFSI::FillInVelocityComponents(int lev)
             outer_fit_cache_.assign(PMask[lev].local_size(), std::vector<std::vector<OuterFitEntry>>(LAYERS));
             outer_fit_cache_epoch_ = epoch;
             outer_fit_cache_lev_ = lev;
+            outer_deficient_cells_ = 0;
             or_epoch_ = -1;   //! the remote plan belonged to the entries just discarded
             if (use_patterns) assignOuterFitPatterns(lev);
 
@@ -2881,7 +2908,7 @@ void incFSI::FillInVelocityComponents(int lev)
     const bool outer_remote = use_cache && !use_patterns && fit_dist == 1 && fit_remote == 1 && fit_dist_verify != 1
                               && or_epoch_ == outer_fit_cache_epoch_ && or_lev_ == lev;
     amrex::Real verify_maxdiff = 0.0;
-    long n_cached = 0, n_computed = 0;
+    long n_cached = 0, n_computed = 0, n_deficient = 0;
     std::vector<double> tmp_w;
     //! R1-1b: start loading the next cell's weights, and the pattern record of the cell after it, while this cell is
     //! summed (a cell's weights are about 10 KB, read once per pass from a dictionary far larger than the caches).
@@ -2954,7 +2981,7 @@ void incFSI::FillInVelocityComponents(int lev)
         }
         const long nl = static_cast<long>(litems.size());
 #ifdef AMREX_USE_OMP
-#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && nl > 1) reduction(+ : n_cached, n_computed) reduction(max : verify_maxdiff)
+#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && nl > 1) reduction(+ : n_cached, n_computed, n_deficient) reduction(max : verify_maxdiff)
 #endif
         {
             ghostVelocity &gU = ghostUOf(amrex::OpenMP::get_thread_num());
@@ -2973,6 +3000,7 @@ void incFSI::FillInVelocityComponents(int lev)
                 {
                     gU.setOuterLayerData(outer, cell, pmask, Vel, dx, prob_lo);
                     gU.fillOuterLayerVelocity(outer, cell, Vel);
+                    if (gU.outerFitDeficient()) n_deficient++;
                     continue;
                 }
 
@@ -3014,6 +3042,7 @@ void incFSI::FillInVelocityComponents(int lev)
                 {
                     gU.setOuterLayerData(outer, cell, pmask, Vel, dx, prob_lo, &e.pts);
                     gU.fillOuterLayerVelocityWithWeights(cell, Vel, e.w);
+                    if (gU.outerFitDeficient()) n_deficient++;
                     e.valid = true;
                     n_computed++;
                 }
@@ -3026,6 +3055,7 @@ void incFSI::FillInVelocityComponents(int lev)
         BL_PROFILE_VAR_STOP(bl_fivc_exch);
     }
     BL_PROFILE_VAR_STOP(bl_outer);
+    reportOuterDeficient(lev, use_cache ? outer_deficient_cells_ + n_deficient : n_deficient);
 
     if (use_cache && WriteLogNow)
     {

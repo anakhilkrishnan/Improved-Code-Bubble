@@ -8,16 +8,17 @@ Measured values stay (your rule, 2026-12-25): no change removes, zeroes or skips
 
 ## The authors' failed runs, and scratch branches (since 2026-12-29)
 
-Code changes on `main` are on hold while the failures are diagnosed. Tests that need changed code live on branches `scratch/<test_name>`, each with a `README.md` in `Exec/<case>/scratch/<test_name>/`. They are never merged and get no `CHANGES.md` number.
+Code changes on `main` are on hold while the failures are diagnosed, except the two fixes you asked for on 2026-12-29 (0050 and 0051). Tests that need changed code live on branches `scratch/<test_name>`, each with a `README.md` in `Exec/<case>/scratch/<test_name>/`. They are never merged and get no `CHANGES.md` number.
 
 | branch | question | state |
 |---|---|---|
-| `scratch/reinit-frequency` | does the surface roughening come from the level-set rebuild? | small case: yes, mostly; the Threadripper run is yours |
+| `scratch/reinit-frequency` | does the surface roughening come from the level-set rebuild? | yes, in the small case: your Threadripper runs (2026-12-29) roughen with the number of rebuilds, whatever the time step, and the original code does the same (project doc `claude/fix-plan-singular-fits-and-64bit.md`, section 1) |
 
 - [ ] **Surfaces roughen where they are parallel to a grid plane, until the run fails** (two of the three cases). The rebuild (`solid->Reinit()`, once per step) adds an error at every step, so a smaller time step makes it worse. A fix changes the numerical method: for you and the authors to decide
 - [ ] **More than 2^31 cells:** the global cell numbers (`MLTraverseIndex::cell_id_` and the sums behind it) are 32-bit, as is hypre by default. The run stops with "negative column index"
 - [ ] **`VisMF::Write failed`** while writing checkpoints: the file system; four of the five failed jobs had no other job in their folder
-- [ ] **`bool Sing_;` without a value** in `ghostVelocity::fillOuterLayerVelocity`, in the original too. The default settings do not go through it
+- [x] ~~**`bool Sing_;` without a value** in `ghostVelocity::fillOuterLayerVelocity`, in the original too. The default settings do not go through it~~ (0050)
+- [x] ~~**NaN in a cut cell's velocity** (`inf/nan in ghost vel`, case 1): the fit's cells did not determine it~~ (0050, `docs/singular-fits.md`). This removes that NaN, not the needles that lead to it
 
 ## Setup
 
@@ -163,7 +164,9 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~The cut-cell fits at more than one rank~~ (0042; note, section 9.6): `distributeCutFitWeights` and `remoteEvalCutFits`, missed in 0037, 13.9 of the drop's 39.4 s at 8 ranks. Identical at any thread count locally
   - [x] ~~Your Threadripper run of 0042 at 8 ranks~~ (p0042, 2026-12-23; note, section 10): all identical. 8 × 1 → 8 × 4: drop 38.3 → 22.5 s, wall 32.8 → 26.1 s; hypre is 9–10 and 17.6 s of what is left
   - [ ] **Your cluster runs** (note, sections 11.2 and 11.3): AMReX 24.11 with OpenMP, then 96 × 1, 48 × 2 and 24 × 4 on 2 nodes, both cases. The 96 × 1 runs also close the open np = 96 checks of R1-1b and R1-9
-  - [ ] **A question for the original authors** (2026-12-25; note, section 9.1): the cut-cell fits test a flag `Sing_` to step down to a lower order when a fit is singular, but nothing ever sets it. Was it meant to be set? It matters in films one or two cells thick
+  - [x] ~~**A question for the original authors** (2026-12-25; note, section 9.1): the cut-cell fits test a flag `Sing_` to step down to a lower order when a fit is singular, but nothing ever sets it~~ (your decisions, 2026-12-29; 0050, `docs/singular-fits.md`): `ghost.singular_check = 1` steps down and lists every such cell in `recursive_order_drop.dat`; on in the inputs files, off in the code
+    - [ ] **Your runs of 0050:** `inputs.drop-film` with the check at 1 and 0, the usual test script, then case 1 from a checkpoint before the NaN with the check at 1
+    - [ ] **Your decision, after those runs:** `ghost.singular_check = 1` as the code's default
   - [ ] **Your decision: `ghost.fallback_avg_fix = 1` as the default** (after the tests; on in the small test inputs since 0041) (0037; note, section 9.1). The fallback average of a cut-cell fit with too few points ran over the whole scratch vectors, stale entries and uninitialised memory included; with threads its value would depend on the schedule. No test case uses it; a threaded run now says when it happens
 - [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small
 - [ ] **Step 4, ranks × threads per node and larger boxes** (`max_grid_size` 32 and 64): memory and halo traffic measured. Changes results at round-off (box layout), within the Round 3 bar
@@ -186,7 +189,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [ ] **Balance on the cluster** (note, section 9.5): the `-medium` pairs at 96 ranks, `wall-medium` on 8 nodes
     - [ ] **Your decision, after those runs:** `ghost.cut_fit_cache = 3` as the code's default
     - [ ] Next with the same idea (note, section 8): the outer-layer fits and their stored patterns; they are also the largest imbalance at 96 ranks (section 9.4)
-    - [ ] **Your decision, a question of method** (note, section 6): what a fit should do where a film is only one or two cells thick and its cells do not determine a quadratic
+    - [x] ~~**Your decision, a question of method** (note, section 6): what a fit should do where a film is only one or two cells thick and its cells do not determine a quadratic~~: the next lower order, then the average (2026-12-29, 0050)
   - [ ] **Your decision, after the cluster runs:** the OpenMP hypre for production. Results then agree to round-off, and from 3 threads on two runs differ in the last bits; patches keep being tested with today's hypre
 - [x] ~~**Your call:** the working rule for results with threads~~ (your decision, 2026-12-22; note, section 4): results stay identical, except in commits discussed beforehand where a change is expected
 

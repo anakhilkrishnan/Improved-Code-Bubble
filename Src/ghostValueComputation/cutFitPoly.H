@@ -142,10 +142,10 @@ void solveR(const double *R, double *B, int K) noexcept
 //! Householder QR of Y (L x p, row-major, destroyed), then E := (I - Q Q^T) E for the L x K matrix E.
 //! With wd: also wd := Ry^-1 Q^T E (p x K), the weights of the condition values.
 //! With d (p x K): the conditions take the values d instead of zero, E := (I - Q Q^T) E + Q Ry^-T d.
-//! False if a condition depends on the ones before it (what is left of its column is below 1e-10 of it, rounding noise that
-//! would be taken for a direction): the caller then uses the old fit
+//! False if a condition depends on the ones before it (what is left of its column is below sqrt(dep_tol) of it, rounding
+//! noise that would be taken for a direction; default 1e-10): the caller then uses the old fit
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-bool projectOut(double *Y, int L, int p, double *E, int K, double *wd, const double *d = nullptr) noexcept
+bool projectOut(double *Y, int L, int p, double *E, int K, double *wd, const double *d = nullptr, double dep_tol = 1.0e-20) noexcept
 {
     double v0[MAXP], tau[MAXP], y[MAXP], e[MAXK];
     //! E := H_j E for the reflector j
@@ -177,7 +177,7 @@ bool projectOut(double *Y, int L, int p, double *E, int K, double *wd, const dou
         const double rest = al * al + y[j];
         double full = rest;
         for (int i = 0; i < j; i++) full += Y[p * i + j] * Y[p * i + j];
-        if (!(rest > 1.0e-20 * full)) return false;
+        if (!(rest > dep_tol * full)) return false;
         const double nrm = std::sqrt(rest);
         const double be = (al > 0.0) ? -nrm : nrm;
         v0[j] = al - be;
@@ -290,7 +290,7 @@ void velocityConditions(int m, const double *x, const double *n, double *Y) noex
 //! X[K (10 c + a) + k] * (moment a of component c). Outputs: u, v, w at the cut cell, then the normal stress at each
 //! crossing divided by the viscosity (InterceptData::norm_shear_ / Mu). False: see projectOut
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-bool velocityFit(const double *R, int m, const double *x, const double *n, double dx, double *X) noexcept
+bool velocityFit(const double *R, int m, const double *x, const double *n, double dx, double *X, double dep_tol = 1.0e-20) noexcept
 {
     const int p = 4 + 2 * m, K = 3 + m;
     double Y[3 * NB * MAXP];
@@ -314,7 +314,7 @@ bool velocityFit(const double *R, int m, const double *x, const double *n, doubl
         solveRT(R, Y + p * NB * c, p);
         solveRT(R, X + K * NB * c, K);
     }
-    if (!projectOut(Y, 3 * NB, p, X, K, nullptr)) return false;
+    if (!projectOut(Y, 3 * NB, p, X, K, nullptr, nullptr, dep_tol)) return false;
     for (int c = 0; c < 3; c++) solveR(R, X + K * NB * c, K);
     return true;
 }
@@ -322,7 +322,7 @@ bool velocityFit(const double *R, int m, const double *x, const double *n, doubl
 //! Pressure fit: the value at the cut cell is sum_a X[a] * (moment a of P) + sum_i wd[i] * (interface pressure i).
 //! False: see projectOut
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-bool pressureFit(const double *R, int m, const double *x, double *X, double *wd) noexcept
+bool pressureFit(const double *R, int m, const double *x, double *X, double *wd, double dep_tol = 1.0e-20) noexcept
 {
     double Y[NB * MAXC];
     for (int i = 0; i < m; i++)
@@ -335,7 +335,7 @@ bool pressureFit(const double *R, int m, const double *x, double *X, double *wd)
     for (int a = 1; a < NB; a++) X[a] = 0.0;
     solveRT(R, Y, m);
     solveRT(R, X, 1);
-    if (!projectOut(Y, NB, m, X, 1, wd)) return false;
+    if (!projectOut(Y, NB, m, X, 1, wd, nullptr, dep_tol)) return false;
     solveR(R, X, 1);
     return true;
 }

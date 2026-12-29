@@ -19,6 +19,8 @@ ghostPressure::ghostPressure()
     {
         amrex::ParmParse ppg("ghost");
         ppg.query("fallback_avg_fix", fallback_avg_fix_);
+        ppg.query("singular_check", singular_check_);
+        if (singular_check_) fallback_avg_fix_ = 1;   //! as in ghostVelocity
     }
 
     nMax = (2 * stencilSize + 1) * (2 * stencilSize + 1) * (2 * stencilSize + 1) + 6;
@@ -147,6 +149,14 @@ void ghostPressure::fillGhostAndComputeWeights
 )
 {
     INCFSI_CELL_PROFILE("ghostPressure::fillGhostAndComputeWeights()");
+    if (singular_check_)
+    {
+        fillGhostAndComputeWeightsChecked(P, idt);
+        return;
+    }
+
+    //! ghost.singular_check = 0: the original ladder. Neither LS nor CLS sets Sing_ (no version of the code did), so every
+    //! `if (Sing_)` below is dead: a cell always keeps its first fit (docs/singular-fits.md)
     bool Sing_ = false;
     if (nTotal < 3 + nConstraints)
     {
@@ -228,6 +238,32 @@ void ghostPressure::fillGhostAndComputeWeights
 }
 
 /******************************* private members *********************/
+
+void ghostPressure::fillGhostAndComputeWeightsChecked
+(
+    amrex::Array4<amrex::Real> const &P,
+    InterceptData& idt
+)
+{
+    const int nfluid = nTotal - nConstraints;
+    const bool constrained = nfluid >= 10;   //! enough cells to meet the interface pressures exactly (CLS); else LS
+
+    const int order = fitladder::lowerUntilSolvable(idt.p_choice, nfluid, PORDER, [&](int ord, double &pivot)
+    {
+        bool sing = false;
+        fit_pivot_ = -1.0;
+        if (constrained) CLS(sing, ord, P, idt);
+        else LS(sing, ord, P, idt);
+        pivot = fit_pivot_;
+        return !sing;
+    });
+    if (order == 1)
+    {
+        computeWeightedAvg(P, idt);
+        //! the average is the fit of order 1, a constant: that is its value at the crossings too (for Max_P_Comp)
+        for (int i = 0; i < nConstraints; i++) idt.P_comp[i] = P(idt.cellid_);
+    }
+}
 
 void ghostPressure::computeLSQWeights(double &weights, double dist)
 {
@@ -410,6 +446,7 @@ void ghostPressure::LS
 
     Eigen::Block<Eigen::MatrixXd> A_view = AC.topLeftCorner(nTotal, ncols);
     leastSquares ls(A_view);
+    if (singular_check_ && unsolvable(ls.smallestPivot(), sing)) return;
 
     auto b_view = b.topRows(nTotal);
 
@@ -487,6 +524,7 @@ void ghostPressure::CLS
     auto d_view = d.topRows(nConstraints);
 
     auto AC_view = AC.block(0, 0, nTotal, ncols);
+    if (singular_check_ && !constraintLeastSquares::sizesFit(nTotal, ncols, nConstraints) && unsolvable(0.0, sing)) return;
 
     if (cacheable && cut_fit_cache_ == 2 && !cached)
     {
@@ -498,6 +536,7 @@ void ghostPressure::CLS
         fac->N = nInternal;
         fac->p = nConstraints;
         fac->cls.compute(AC_view, nConstraints);
+        if (singular_check_ && unsolvable(fac->cls.smallestPivot(), sing)) return;
         soln = fac->cls.getSolutionVec(b_view, d_view);
         fac->cls.getWts(idata.Interpolation_weights);
         idata.p_fac = std::move(fac);
@@ -509,6 +548,7 @@ void ghostPressure::CLS
     }
 
     constraintLeastSquares cls(AC_view, nConstraints);
+    if (singular_check_ && unsolvable(cls.smallestPivot(), sing)) return;
     soln = cls.getSolutionVec(b_view, d_view);
     if (cached)
     {

@@ -10,6 +10,7 @@ Date: Tue Jun 10 19:05:14 2025
 
 ************************************************************************/
 
+#include <fitLadder.H>
 #include "EigenConfig.H"   //! Eigen, with its own threading off (Src/Header/EigenConfig.H)
 #include <vector>
 
@@ -39,6 +40,14 @@ public:
 	// the factorization the constructor does
 	void compute(const Eigen::Ref<const Eigen::MatrixXd> &AC, int p);
 	int p() const { return static_cast<int>(p_); }
+	//! ghost.singular_check: smallest relative pivot (fitLadder.H) of the two triangular factors. R: do the cells and
+	//! the conditions together determine every coefficient; Rbar: are the conditions independent of each other
+	double smallestPivot() const
+	{
+		return std::min(fitladder::smallestPivot(R, static_cast<int>(n_)), fitladder::smallestPivot(Rbar, static_cast<int>(p_)));
+	}
+	//! compute() needs at least as many rows as unknowns, and no more conditions than unknowns
+	static bool sizesFit(int mp, int n, int p) { return mp >= n && p <= n; }
 
 	/**************************** functions *********************************/
 

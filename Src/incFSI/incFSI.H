@@ -370,6 +370,7 @@ private:
 		                                  //! (x fastest), in collection order (ghostVelocity::applyCachedFitPattern)
 		std::vector<double> w9;           //! R1-1b: the 9N weights point by point, w9[9 i + 3 a + comp]
 		long used = 0;                    //! R1-1c: the latest assignment (outer_fit_patterns_gen_) that used it
+		bool deficient = false;           //! its cells do not determine a quadratic (ghostVelocity::outerFitDeficient)
 	};
 	struct OuterFitEntry
 	{
@@ -570,6 +571,16 @@ private:
 	//! after a threaded loop: adds the copies' counters to ghost_U's and ghost_P's and zeroes them (integer sums
 	//! and a maximum: the same totals in any order)
 	void gatherFitThreadCounters();
+	//! ghost.singular_check = 1 (docs/singular-fits.md): after the first pass over a new geometry, lists every cut cell
+	//! whose fit has an order below PORDER in recursive_order_drop.dat (which = 0: velocity, 1: pressure)
+	void reportOrderDrops(int lev, int which);
+	//! the same file, one line: how many outer-layer cells lie so that their stencil does not determine the quadratic.
+	//! Those fits are as before (one of many solutions is taken); they are only counted
+	void reportOuterDeficient(int lev, long n);
+	long drop_epoch_[3] = {-1, -1, -1};       //! geometry already reported: velocity, pressure, outer layers
+	int drop_lev_[3] = {-1, -1, -1};
+	long drop_total_[2] = {0, 0};             //! drops so far in this run: velocity, pressure
+	long outer_deficient_cells_ = 0;          //! this rank's count for the latest geometry
 	ghostVelocity &ghostUOf(int t) { return t == 0 ? ghost_U : *ghost_U_thr_[t - 1]; }
 	ghostPressure &ghostPOf(int t) { return t == 0 ? ghost_P : *ghost_P_thr_[t - 1]; }
 

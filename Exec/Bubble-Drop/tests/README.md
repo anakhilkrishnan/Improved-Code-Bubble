@@ -5,6 +5,7 @@ Two short runs of the production Bubble-Drop setup on coarser grids. Physics, so
 | Case | Grid (base, max_level 1) | Steps | Where | Ranks |
 |---|---|---|---|---|
 | `inputs.drop-small`  | 64³  | 8  | Threadripper | 1 and 8 |
+| `inputs.drop-film` | 48³ (one level) | 3 | anywhere, a few seconds; tests `ghost.singular_check` (`docs/singular-fits.md`) | 1 or 2 |
 | `inputs.drop-medium` | 128³ | 12 | cluster (or Threadripper) | 96 on the debug partition (32–64 elsewhere) |
 
 Both keep powers of two in the grid spacing (as the production 512³ does), so grid coordinates are exact in floating point.
