@@ -5668,7 +5668,28 @@ void incFSI::MoveInterface(int RKStage)
                     {
                         solid->TubeAdvectLevelSet(u[lev], v[lev], w[lev], dt);
                         RK2Avg_Psi(solid->Psi(), FRK_Psi[lev][nsolid]);
-                        solid->Reinit();
+                        //! SCRATCH TEST (branch scratch/reinit-frequency, never for main): rebuild the level set only
+                        //! every test.reinit_every steps (default 1), test.reinit_times times in a row (default 1).
+                        //! With the defaults this is the one Reinit() per step of main.
+                        static int r_every = 0, r_times = 1;
+                        if (r_every == 0)
+                        {
+                            r_every = 1;
+                            amrex::ParmParse ppt("test");
+                            ppt.query("reinit_every", r_every);
+                            ppt.query("reinit_times", r_times);
+                            AMREX_ALWAYS_ASSERT(r_every > 0 && r_times > 0);
+                            amrex::PrintToFile("log") << "SCRATCH TEST: test.reinit_every = " << r_every
+                                                      << ", test.reinit_times = " << r_times << "\n";
+                        }
+                        if (Iter % r_every == 0)
+                        {
+                            for (int q = 0; q < r_times; q++)
+                            {
+                                if (q > 0) solid->Psi().FillBoundary();
+                                solid->Reinit();
+                            }
+                        }
                     }
                     else
                     {
