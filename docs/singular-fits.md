@@ -100,8 +100,9 @@ Local, AMReX 24.11 unless noted.
 | Check at 1 | runs; 336 of 6,720 cut cells drop, for each field |
 | 1 or 2 ranks, 1 or 2 threads, `cut_fit_cache` 0 to 3 | the same cells in the same order; results within 1e-9 |
 | 4 ranks | the same cells in the same order; last digits of a few pivots differ; velocities within 7e-11 |
+| 8 ranks, Threadripper (2026-12-30) | the same numbers: 336 of 6,720 in all 7 sets of cut cells; with the check at 0 it stops |
 
-**Not tested:** more than 4 ranks, GCC 8.3, and a real run that goes through a needle.
+**Not tested:** more than 8 ranks, GCC 8.3, and a real run that goes through a needle.
 
 ## 6. What it does not do
 

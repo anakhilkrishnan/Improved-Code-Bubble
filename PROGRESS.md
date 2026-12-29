@@ -16,8 +16,9 @@ Code changes on `main` are on hold while the failures are diagnosed, except the 
 
 - [ ] **Surfaces roughen where they are parallel to a grid plane, until the run fails** (two of the three cases). The rebuild (`solid->Reinit()`, once per step) adds an error at every step, so a smaller time step makes it worse. A fix changes the numerical method: for you and the authors to decide
 - [x] ~~**More than 2^31 cells:** the global cell numbers (`MLTraverseIndex::cell_id_` and the sums behind it) are 32-bit, as is hypre by default. The run stops with "negative column index"~~ (0051, `docs/64-bit-cell-numbers.md`): they have hypre's own type now, and a run that does not fit stops with a clear message
-  - [ ] **On Rudra:** a hypre built with 64-bit global numbers (`hypre+mixedint`), and this code built against it
-  - [ ] **Your test of 0051:** the same on the Threadripper with `hypre.first_row = 3000000000` (note, sections 3 and 4)
+  - [x] ~~The usual test script on the Threadripper~~ (2026-12-30, `Exec/results-p0051/`): checkpoints identical to 0045 at 8 ranks, same run times
+  - [ ] **On Rudra:** a hypre built with 64-bit global numbers, and this code built against it (note, section 3; the commands were tried here with hypre 3.1.0)
+  - [ ] **Your test with that build:** a small or medium case with and without `hypre.first_row = 3000000000` (note, section 4)
 - [ ] **`VisMF::Write failed`** while writing checkpoints: the file system; four of the five failed jobs had no other job in their folder
 - [x] ~~**`bool Sing_;` without a value** in `ghostVelocity::fillOuterLayerVelocity`, in the original too. The default settings do not go through it~~ (0050)
 - [x] ~~**NaN in a cut cell's velocity** (`inf/nan in ghost vel`, case 1): the fit's cells did not determine it~~ (0050, `docs/singular-fits.md`). This removes that NaN, not the needles that lead to it
@@ -167,7 +168,8 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Your Threadripper run of 0042 at 8 ranks~~ (p0042, 2026-12-23; note, section 10): all identical. 8 × 1 → 8 × 4: drop 38.3 → 22.5 s, wall 32.8 → 26.1 s; hypre is 9–10 and 17.6 s of what is left
   - [ ] **Your cluster runs** (note, sections 11.2 and 11.3): AMReX 24.11 with OpenMP, then 96 × 1, 48 × 2 and 24 × 4 on 2 nodes, both cases. The 96 × 1 runs also close the open np = 96 checks of R1-1b and R1-9
   - [x] ~~**A question for the original authors** (2026-12-25; note, section 9.1): the cut-cell fits test a flag `Sing_` to step down to a lower order when a fit is singular, but nothing ever sets it~~ (your decisions, 2026-12-29; 0050, `docs/singular-fits.md`): `ghost.singular_check = 1` steps down and lists every such cell in `recursive_order_drop.dat`; on in the inputs files, off in the code
-    - [ ] **Your runs of 0050:** `inputs.drop-film` with the check at 1 and 0, the usual test script, then case 1 from a checkpoint before the NaN with the check at 1
+    - [x] ~~**Your runs of 0050 on the Threadripper**~~ (2026-12-30): `inputs.drop-film` at 8 ranks runs with the check at 1 (336 of 6,720 cells drop, as here) and stops at 0; the usual test script is clean
+    - [ ] **Case 1** from a checkpoint before the NaN, with the check at 1
     - [ ] **Your decision, after those runs:** `ghost.singular_check = 1` as the code's default
   - [ ] **Your decision: `ghost.fallback_avg_fix = 1` as the default** (after the tests; on in the small test inputs since 0041) (0037; note, section 9.1). The fallback average of a cut-cell fit with too few points ran over the whole scratch vectors, stale entries and uninitialised memory included; with threads its value would depend on the schedule. No test case uses it; a threaded run now says when it happens
 - [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small

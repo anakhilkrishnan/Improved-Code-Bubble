@@ -35,7 +35,26 @@ make -j 16 && make install
 grep MIXEDINT hypre/include/HYPRE_config.h        # must read: #define HYPRE_MIXEDINT 1
 ```
 
-With spack (Rudra) the variant should be `hypre+mixedint`; `spack info hypre` lists it. Not tried here.
+**On a cluster where hypre comes as a module.** First see whether a suitable one exists. With the module's folder as `HYPRE_DIR`, this must print the line `#define HYPRE_MIXEDINT 1`:
+
+```bash
+grep MIXEDINT $HYPRE_DIR/include/HYPRE_config.h
+```
+
+If none does, build your own copy. It needs no administrator and no module: load the compiler and MPI of your job script, then (a login node with internet access; else copy the source there):
+
+```bash
+cd <your software folder>
+git clone --depth 1 --branch v3.1.0 https://github.com/hypre-space/hypre.git hypre-3.1.0-mixedint
+cd hypre-3.1.0-mixedint/src
+./configure CC=mpicc CXX=mpicxx --enable-mixedint --with-MPI --enable-shared=no CFLAGS="-O3 -fPIC" CXXFLAGS="-O3 -fPIC"
+make -j 8 && make install                         # goes to hypre-3.1.0-mixedint/src/hypre
+```
+
+- **`--enable-shared=no` matters.** hypre then becomes part of `run.exe`, and the 32-bit hypre that a job script loads (`LD_LIBRARY_PATH`) cannot take its place. `ldd run.exe | grep -i hypre` must print nothing.
+- **With spack,** the variant should be `hypre+mixedint` (`spack info hypre` lists it; not tried). It normally builds a shared library, so the job script must then load that one and not the old one.
+- **Sign of a mix-up** (code compiled for 64 bits, 32-bit hypre library): many lines "Index out of range! -- hypre_ParVectorGetValues", then a stop with "MLPoisson::solve: inf/nan in x".
+- **`--enable-mixedint` switches off** Euclid, ParaSails, pilut and CGC coarsening. This code uses none of them.
 
 **This code: remove all objects first.** make does not notice that hypre changed, and old objects with 32-bit numbers must not be linked with a 64-bit hypre:
 
@@ -44,7 +63,7 @@ bash build-local.sh deepclean
 bash build-local.sh HYPRE_DIR=/data/mahesh/softwares/hypre-2.30.0-mixedint/src/hypre
 ```
 
-The same holds when you go back to the usual hypre.
+On a cluster: `make deepclean`, then `make -j8 HYPRE_DIR=<...>/hypre-3.1.0-mixedint/src/hypre`. The same holds when you go back to the usual hypre.
 
 ## 4. Testing it on a small grid
 
@@ -74,7 +93,10 @@ Local: AMReX 24.11, hypre 2.32.0 built both ways, 2 ranks unless noted. "Identic
 - **4 ranks** (`drop-film`): the 64-bit hypre with rows from 3 billion is identical to the usual hypre.
 - **AMReX 26.04** with the usual hypre: `drop-small` (3 steps) and `drop-film` identical to 0050.
 
-**Not tested:** a real grid of more than 2^31 cells, hypre 3.1.0, more than 4 ranks, a 64-bit hypre with AMReX 26.04, and singular systems without a pin point (their pinned row is now the first row's number instead of 0).
+- **hypre 3.1.0** (Rudra's version; 2026-12-30), built both ways with the commands of section 3: `drop-film`, `drop-small` and `wall-small` with the 64-bit build and rows from 3 billion are identical to the 32-bit build, and that is identical to hypre 2.32.0.
+- **Threadripper, usual hypre** (2026-12-30, `Exec/results-p0051/`): `drop-small` and `wall-small` at 8 ranks have the same checkpoints as with 0045, bit for bit, in the same time (25.8 s against 25.5 s; 28.4 s against 28.5 s). In `Data.dat` only `Max_P_Comp` and `Max_Vel_Comp` differ, which 0045 printed as 0 (restored in 0048).
+
+**Not tested:** a real grid of more than 2^31 cells, a 64-bit hypre at more than 4 ranks or with AMReX 26.04, and singular systems without a pin point (their pinned row is now the first row's number instead of 0).
 
 ### Found on the way: the last checkpoint could be missing
 
