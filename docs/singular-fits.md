@@ -104,7 +104,7 @@ Local, AMReX 24.11 unless noted.
 
 - **The authors' first failed case** (2026-12-30, Rudra, 768 ranks, `Exec/results-case1/`): restarted at step 5000 with the check at 1, it ran all 210 steps, past the steps where their attempts stopped (5006 to 5027). In the first set of cut cells the check drops the direct neighbours of the cells named in five of six `ErrorLog` files. With one more grid level the drops vanish for 66 steps and then come back.
 
-**Not tested:** GCC 8.3, and the same restart with the check at 0.
+- **The same case on the authors' three levels, check at 1 against 0** (2026-12-30, 384 ranks on the older cluster): with 0 it stops in step 5027 in cell (40,289,306), as theirs did; with 1 it runs to the end (step 5040), at the same speed. Until the stop, volumes and bubble pressure agree to 3e-9.
 
 ## 6. What it does not do
 

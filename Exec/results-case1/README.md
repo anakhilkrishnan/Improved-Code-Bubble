@@ -17,7 +17,7 @@ Rudra, 16 nodes, 768 ranks, MPI only. AMReX with both profilers. Restarted from 
 - **A finer grid does not cure the needles.** They were gone for 66 steps, then came back at one place after another: 15 at the end. Only one other place cleared up again, after 3 steps.
 - **The largest speeds tripled** (sum of the largest components, from `dt_adv`): 6.3 at step 5010, 18.3 at step 5128, 11.3 at the end. The rise starts near step 5047, before the first drop. These files do not show where it happens.
 
-**Not shown yet:** that this same run would have failed with the check at 0.
+**Does the check make the difference?** Yes: see the last section, on the grid the authors used.
 
 ## Where the time went
 
@@ -38,3 +38,20 @@ First profile of a production-size grid. 11.5 s for a plain step, 17.5 s for a s
 ## Memory
 
 At most 1.46 GB per rank at a time (peak 1.55 GB), and at most 57 GB in use per node, including the system. Steady from step 5050 on.
+
+## The same restart on the authors' grid, check at 1 and at 0
+
+Three levels (`amr.max_level = 2`, 60 million unknowns), from the same step 5000, `MaxIter = 5040`. The older cluster (`parampravega`), 8 nodes, 384 ranks. Files in `three-levels-on/` and `three-levels-off/`.
+
+| | check at 1 | check at 0 |
+|---|---|---|
+| End | step 5040, normal | stopped in step 5027: `inf/nan in A lev:2 cell:(40,289,306)`, the authors' message and one of their two cells |
+| Beside that cell | pressure fit of (39,289,306) dropped to linear in every set of cut cells | the unsolvable fit was used |
+| `Max_Vel_Comp` (how well the fits meet the zero-shear condition) | 2e-15 to 6e-15 | 2e-7 to 7e-5 |
+| Time, steps 5001 to 5026 | 169.7 s | 169.5 s |
+
+- **The dropped cells are the same 15 (pressure) and 2 (velocity) in all 41 steps:** the tips do not move by a cell in this time.
+- **The two runs agree closely until the stop.** Largest relative differences over 26 steps: volumes 3e-9, bubble pressure 2e-9, kinetic energy 4e-5, largest speed 2e-4. Only the extremes at single cells differ more: largest pressure 9 %, `dt_adv` 2 %.
+- **`Max_Vel_Comp` is a warning sign:** round-off when every fit can be solved, eight or more orders of magnitude above it when one cannot.
+- **`Max_P_Comp` is about 1 in both runs.** Probably this is cell (302,469,202), which has only 8 fluid cells: with fewer than 10, the fit does not impose the interface pressure, by design.
+- In step 5016 the largest speed jumps from 2.3 to 3.6 for one step, in both runs. So the check has nothing to do with it; the cause is not known.
