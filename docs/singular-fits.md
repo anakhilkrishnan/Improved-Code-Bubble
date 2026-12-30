@@ -102,7 +102,9 @@ Local, AMReX 24.11 unless noted.
 | 4 ranks | the same cells in the same order; last digits of a few pivots differ; velocities within 7e-11 |
 | 8 ranks, Threadripper (2026-12-30) | the same numbers: 336 of 6,720 in all 7 sets of cut cells; with the check at 0 it stops |
 
-**Not tested:** more than 8 ranks, GCC 8.3, and a real run that goes through a needle.
+- **The authors' first failed case** (2026-12-30, Rudra, 768 ranks, `Exec/results-case1/`): restarted at step 5000 with the check at 1, it ran all 210 steps, past the steps where their attempts stopped (5006 to 5027). In the first set of cut cells the check drops the direct neighbours of the cells named in five of six `ErrorLog` files. With one more grid level the drops vanish for 66 steps and then come back.
+
+**Not tested:** GCC 8.3, and the same restart with the check at 0.
 
 ## 6. What it does not do
 
