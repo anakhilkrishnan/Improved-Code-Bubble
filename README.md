@@ -31,7 +31,7 @@ Requirements:
   (`docs/64-bit-cell-numbers.md`; run `make deepclean` whenever you change the hypre);
 - the headers of Algoim, Eigen 3 (3.3 or later) and Boost (Boost.Math).
 
-The current code was built and tested with AMReX 24.11 and 26.04, hypre 2.30.0, 2.32.0 and 3.1.0, and GCC 13.3 and 15.2.
+The current code was built and tested with AMReX 24.11, 26.04 and 26.09, hypre 2.30.0, 2.32.0 and 3.1.0, and GCC 13.3 and 15.2.
 GCC 8.3 built the code up to change 0022; the later changes have not been tried with it.
 
 Set the library paths at the top of the case `GNUmakefile`, or pass them to make:

@@ -78,6 +78,18 @@ make deepclean
 make -j 16 AMREX_HOME=/scratch/mecpra/softwares/amrex/24.11/build3d-tpmp
 ```
 
+**From scratch, for example on Rudra** (AMReX 26.09; tried with these lines on 2026-12-30). Load the MPI of your job script first (there: `spack load hypre@3.1.0/hpmoz2j`), then:
+
+```bash
+cd <amrex source folder>
+cp GNUmakefile GNUmakefile.before    # if there is one: the settings of the present install
+./configure --dim 3 --prefix $PWD/26.09/build3d-tp-mem --enable-tiny-profile yes --with-fortran no --enable-fortran-api no
+sed -i '/^TINY_PROFILE = /a MEM_PROFILE = TRUE' GNUmakefile
+grep PROFILE GNUmakefile             # expect: TINY_PROFILE = TRUE, then MEM_PROFILE = TRUE
+make -j 8 && make install
+grep "define AMREX_.*PROFILING" $PWD/26.09/build3d-tp-mem/include/AMReX_Config.H   # expect 2 lines
+```
+
 **What the run writes.** With this build the solver calls AMReX's memory report once after the initialisation and then after every step (`prof.mem_report_int`, default 1; 0 switches it off; the input is ignored with the other builds). Each report is appended to `memlog` in the run folder. It holds, each as `min ... max` over the ranks:
 - the memory AMReX tracks, by category, now and its high-water mark so far: `Fab` (the data of all MultiFabs and FABs), communication caches, `BoxArray`, …;
 - the process memory from `/proc`: `VmRSS` (resident now), `VmHWM` (resident peak so far), `VmSize`, `VmPeak`;
