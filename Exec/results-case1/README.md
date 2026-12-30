@@ -45,13 +45,13 @@ Three levels (`amr.max_level = 2`, 60 million unknowns), from the same step 5000
 
 | | check at 1 | check at 0 |
 |---|---|---|
-| End | step 5040, normal | stopped in step 5027: `inf/nan in A lev:2 cell:(40,289,306)`, the authors' message and one of their two cells |
+| End | step 5040, normal | stopped in step 5027: `inf/nan in A lev:2 cell:(40,289,306)`, the authors' message, in a cell that two of their logs name |
 | Beside that cell | pressure fit of (39,289,306) dropped to linear in every set of cut cells | the unsolvable fit was used |
 | `Max_Vel_Comp` (how well the fits meet the zero-shear condition) | 2e-15 to 6e-15 | 2e-7 to 7e-5 |
 | Time, steps 5001 to 5026 | 169.7 s | 169.5 s |
 
 - **The dropped cells are the same 15 (pressure) and 2 (velocity) in all 41 steps:** the tips do not move by a cell in this time.
 - **The two runs agree closely until the stop.** Largest relative differences over 26 steps: volumes 3e-9, bubble pressure 2e-9, kinetic energy 4e-5, largest speed 2e-4. Only the extremes at single cells differ more: largest pressure 9 %, `dt_adv` 2 %.
-- **`Max_Vel_Comp` is a warning sign:** round-off when every fit can be solved, eight or more orders of magnitude above it when one cannot.
+- **`Max_Vel_Comp` is a warning sign:** round-off when every fit can be solved, at least seven orders of magnitude above it when one cannot.
 - **`Max_P_Comp` is about 1 in both runs.** Probably this is cell (302,469,202), which has only 8 fluid cells: with fewer than 10, the fit does not impose the interface pressure, by design.
 - In step 5016 the largest speed jumps from 2.3 to 3.6 for one step, in both runs. So the check has nothing to do with it; the cause is not known.
