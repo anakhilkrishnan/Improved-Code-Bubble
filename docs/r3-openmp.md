@@ -533,13 +533,14 @@ Your plan: check that OpenMP works and what it gains, sweep `amr.max_grid_size` 
 
 | | list | question | runs | time, about |
 |---|---|---|---|---|
-| 1 | `openmp-1-check.txt` | does it work: are results independent of the threads? | 8 | 25 min |
-| 2 | `openmp-2-mixes.txt` | does it pay: 96 cores as 96 × 1, 48 × 2, 24 × 4, 16 × 6, 8 × 12, 4 × 24 | 14 | 25–35 min |
-| 3 | `boxes-1-drop.txt` | box sizes 32 to 256, drop | 12 | 20–30 min |
-| 4 | `boxes-2-wall.txt` | box sizes 32 to 256, wall | 14 | 30–50 min |
+| 1 | `openmp-1-check.txt` | does it work: are results independent of the threads? | 8 | done, 15 min |
+| 1b | `openmp-1b-cells.txt` | the same, cell by cell (missing in 1, see its results below) | 8 | 7 min |
+| 2 | `openmp-2-mixes.txt` | does it pay: 96 cores as 96 × 1, 48 × 2, 24 × 4, 16 × 6, 8 × 12, 4 × 24 | 14 | 20 min |
+| 3 | `boxes-1-drop.txt` | box sizes 32 to 256, drop | 12 | 15 min |
+| 4 | `boxes-2-wall.txt` | box sizes 32 to 256, wall | 14 | 20–35 min |
 | 5 | `openmp-3-more-nodes.txt` | optional, 8 nodes: do threads pay when there are many ranks? | 4 | 10 min |
 
-The times are estimates from the 96-rank runs of 0022 (89.6 and 115.6 s).
+The times are estimates from the runs of list 1.
 
 ### The box size cannot be swept alone
 
@@ -584,3 +585,22 @@ The share of the cores that has work, from the cells per rank (average over busi
 ### Placement of the ranks
 
 `Tools/` now asks Open MPI for `--map-by ppr:<ranks per socket>:socket:PE=<threads>`. Neighbouring ranks sit side by side on one socket, each with its own cores. Checked on simulated nodes with 2 × 24 cores, with Open MPI 4.1.6 and 5.0.10. The older `--map-by socket:PE=<threads>` does the same in 5, but in 4 (Param Pravega) it deals neighbouring ranks to the two sockets in turn.
+
+### Results of list 1 (Param Pravega, 2026-12-31)
+
+`Exec/results-openmp-1-check-parampravega/`; 12 steps, 2 nodes, GCC 8.3, AMReX 24.11, hypre 2.32.0 with 64-bit numbers. Seconds, whole run and AMReX's timers averaged over the ranks:
+
+| | drop: run | hypre | the rest | memory, GB | wall: run | hypre | the rest | memory, GB |
+|---|---|---|---|---|---|---|---|---|
+| 96 × 1, MPI only | 56.1 | 21.6 | 34.5 | 31–46 | 77.7 | 32.4 | 45.3 | 47–67 |
+| 96 × 1, OpenMP build | 57.0 | 22.4 | 34.6 | 31–45 | 77.6 | 32.5 | 45.1 | 47–67 |
+| 24 × 1, hypre without threads | 118.4 | 55.9 | 62.5 | 23–31 | 166.8 | 79.3 | 87.5 | 37–43 |
+| 24 × 4, hypre without threads | 93.1 | 55.7 | 37.4 | 24–32 | 131.7 | 79.2 | 52.5 | 38–45 |
+
+- **The build with OpenMP costs nothing at 1 thread** (within 2 %).
+- **4 threads make our code 1.67 times faster** in both cases (the rest: 62.5 → 37.4 s and 87.5 → 52.5 s). The interface fits gain most (cut cells 3.2–3.3 times, outer layers 2.3–2.4), ghost-cell fills and copies 1.3–1.8 times.
+- **On the same 96 cores the rest is still 8 % (drop) and 16 % (wall) slower with 24 × 4 than with 96 × 1.** Threads replace ranks almost, not fully.
+- **hypre decides.** Without threads it runs on 24 of the 96 cores and takes 60 % of the 24 × 4 runs. If its threads did as well as ranks, 24 × 4 would take about 59 s (drop) and 85 s (wall), a little more than MPI only. List 2 measures this.
+- **24 ranks need about a quarter less memory** than 96.
+
+**The same results with 4 threads as with 1, as far as this run can show.** `Data.dat` (17 digits, every step) and the modes files are identical in all four pairs: 24 × 4 against 24 × 1, and the OpenMP build against the MPI-only one, in both cases. A difference of 1e-11 in the pressure would change most columns of `Data.dat` (section 12.2). **The checkpoints were not compared:** the cluster's Python has no numpy, so `compare_runs.sh` compared the raw files, whose boxes AMReX writes in varying order, and called them different; the list then deleted them. List 1b repeats it with a comparison that needs no Python.

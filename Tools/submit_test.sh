@@ -15,7 +15,7 @@
 #   --nodes N        --ranks N (per node)        --threads N (per rank)
 #   --time H:MM:SS   --partition NAME            --runs 1|2
 #   --dry-run        only show the command
-# By default ranks x threads fills the cores of each node. Uses tests/run_test.sh and tests/compare_runs.sh.
+# By default ranks x threads fills the cores of each node. Uses tests/run_test.sh and compare_checkpoints.cpp.
 
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
@@ -48,6 +48,7 @@ fi
 nodes=${nodes:-$JOB_NODES}
 ranks=${ranks:-$((CORES_PER_NODE / threads))}
 [ $ranks -gt 0 ] && [ $((ranks * threads)) -le $CORES_PER_NODE ] || die "$ranks ranks x $threads threads do not fit the $CORES_PER_NODE cores of a node"
+[ "$runs" = 1 ] || ( load_env > /dev/null 2>&1; comparison_program > /dev/null ) || die "the two runs could not be compared; use --runs 1"
 say "$machine: $(basename "$exe"), $nodes node(s) x $ranks ranks x $threads thread(s)"
 
 job=("$top/Tools/job_test.sh" "$top" "$machine" "$exe" "$runs" $((nodes * ranks)) "$threads" "$@")

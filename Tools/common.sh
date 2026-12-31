@@ -246,3 +246,18 @@ boxes_of() {            # number of boxes on each level, from a checkpoint of th
     echo "$b"
 }
 build_words() { case $1 in *-prof) echo "$(build_words "${1%-prof}") prof" ;; *) echo "$1" ;; esac; }
+
+# ---- comparing two runs ------------------------------------------------------------------------
+
+# Tools/compare_checkpoints.cpp, compiled when it is missing or older than its source. Needs the machine's
+# compiler (load_env). Nothing is run here: safe on a login node.
+comparison_program() {
+    local src=$top/Tools/compare_checkpoints.cpp exe=$top/build/$machine/compare_checkpoints cxx
+    if [ ! -x "$exe" ] || [ "$src" -nt "$exe" ]; then
+        cxx=$(mpicxx --showme:command 2>/dev/null) || cxx=g++
+        mkdir -p "$top/build/$machine" &&
+        $cxx -O2 -std=c++17 -o "$exe.new" "$src" > "$exe.log" 2>&1 && mv "$exe.new" "$exe" ||
+            { echo "the comparison program does not compile, see $exe.log" >&2; return 1; }
+    fi
+    echo "$exe"
+}

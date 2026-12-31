@@ -17,7 +17,8 @@
 #   identical np24-t4-tag np24-tag                                compare two runs of the case: must be bitwise equal
 #   roundoff np24-t4-tag np96-tag                                 ... largest difference, for other ranks or boxes
 #   delete-fields                                                 remove checkpoints and plot files of the case's runs above
-#                                                                 (3 to 5 GB each for a medium case; logs and tables stay)
+#                                                                 (3 to 5 GB each for a medium case; logs and tables stay).
+#                                                                 Not done if a run failed or could not be compared
 # The program of a flavour is the newest Exec/<case>/run-<flavour>-<commit>.exe at the time of this command;
 # programs built while the job waits do not matter.
 
@@ -63,6 +64,9 @@ while read -r word a b c d e rest; do
     esac
 done < "$list"
 say "$machine: $n runs on $nodes node(s)"
+if grep -qE '^(identical|roundoff) ' "$list"; then
+    ( load_env > /dev/null 2>&1; comparison_program > /dev/null ) || die "the runs could not be compared at the end; nothing was submitted"
+fi
 
 job=("$top/Tools/job_list.sh" "$top" "$machine" "$nodes" "$list" "${programs[@]}")
 if [ $SCHEDULER = slurm ]; then

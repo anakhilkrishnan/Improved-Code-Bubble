@@ -42,7 +42,7 @@ Tools/submit_list.sh --dry-run Tools/lists/openmp-1-check.txt      check it firs
 Tools/submit_list.sh Tools/lists/openmp-1-check.txt
 ```
 
-All runs use the same nodes, one after the other. After a time limit, submit the list again: finished runs are skipped. Tables, logs and comparisons end up in `Exec/results-<list>-<machine>/`. `Tools/run_table.sh <run folders>` prints the table for any runs.
+All runs use the same nodes, one after the other. The comparisons need no Python: `Tools/compare_checkpoints.cpp` is compiled when needed. By hand: `build/<machine>/compare_checkpoints <run A> <run B>`, in a job. After a time limit, submit the list again: finished runs are skipped. Tables, logs and comparisons end up in `Exec/results-<list>-<machine>/`. `Tools/run_table.sh <run folders>` prints the table for any runs.
 
 ## How it finds the libraries
 

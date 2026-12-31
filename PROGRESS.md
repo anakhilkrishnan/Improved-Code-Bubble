@@ -168,7 +168,8 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Your Threadripper run of 0042 at 8 ranks~~ (p0042, 2026-12-23; note, section 10): all identical. 8 × 1 → 8 × 4: drop 38.3 → 22.5 s, wall 32.8 → 26.1 s; hypre is 9–10 and 17.6 s of what is left
   - [ ] **Your cluster runs, the last ones before the GPU port** (your plan, 2026-12-31; note, section 13; lists in `Tools/lists/`):
     - [ ] The first batch: `drop-medium` with `omp-hypre prof` at 96 × 1, 48 × 2 and 24 × 4 on 2 nodes
-    - [ ] `openmp-1-check.txt`: results independent of the threads, both cases
+    - [x] ~~`openmp-1-check.txt`: results independent of the threads, both cases~~ (2026-12-31, note, section 13): `Data.dat` and modes identical in all pairs; our code 1.67 times faster with 4 threads; the checkpoints could not be compared (no numpy)
+    - [ ] `openmp-1b-cells.txt`: the checkpoints, cell by cell, with the new comparison (0055)
     - [ ] `openmp-2-mixes.txt`: what OpenMP gains, 96 × 1 to 4 × 24
     - [ ] `boxes-1-drop.txt`, `boxes-2-wall.txt`: `amr.max_grid_size` 32 to 256, until the time clearly rises
     - [ ] Optional, 8 nodes: `openmp-3-more-nodes.txt`

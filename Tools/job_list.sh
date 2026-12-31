@@ -26,7 +26,7 @@ while read -r word a b c d e rest; do
         ''|'#'*|nodes) continue ;;
         case)
             dir=$top/Exec/$a inputs=$b settings="$c $d $e $rest" short=${a#Bubble-}-$(case_name "$b")
-            caseruns=()
+            caseruns=() uncompared=no
             cd "$dir" || exit 2 ;;
         run)
             name=$(case_name "$inputs")-$(run_name "$b" "$d" "$e")-a run=runs/$(case_name "$inputs")-$(run_name "$b" "$d" "$e")-a
@@ -46,6 +46,7 @@ while read -r word a b c d e rest; do
                     failed=$((failed + 1)); tail -5 "$run/stdout.txt" 2>/dev/null; }
                 cp "${EXE%.exe}.build.txt" "$run/" 2>/dev/null
             fi
+            cp "$run"/run-*.build.txt "$results/" 2>/dev/null
             for f in profile.txt memlog run_info.txt inputs; do
                 [ -f "$run/$f" ] && cp "$run/$f" "$results/${f%.txt}-$short-${name#*-}$([[ $f == *.txt ]] && echo .txt)"
             done
@@ -56,15 +57,25 @@ while read -r word a b c d e rest; do
         identical|roundoff)
             pre=runs/$(case_name "$inputs") title="== $short: $a against $b, expected: $word"
             grep -qxF "$title" "$results/compare.txt" && continue       # done before
-            if ! finished "$pre-$a-a" || ! finished "$pre-$b-a"; then echo "$title: not both finished"; continue; fi
-            {   echo "$title"
-                if [ "$word" = identical ]; then tests/compare_runs.sh "$pre-$a-a" "$pre-$b-a" 2>&1 | cut -c1-200 | head -40
-                else python3 tests/chk_layout_diff.py "$pre-$a-a" "$pre-$b-a" InputR 2>&1 | cut -c1-200 | head -60; fi
-                echo; } < /dev/null | tee -a "$results/compare.txt" ;;
-        delete-fields)      # not while a run is missing: its repeat will be compared with these
+            if ! finished "$pre-$a-a" || ! finished "$pre-$b-a"; then
+                echo "$title: not both finished"; uncompared=yes; continue
+            fi
+            if program=$(comparison_program); then
+                text=$("$program" "$pre-$a-a" "$pre-$b-a" 2>&1 < /dev/null); status=$?
+            else text="no comparison program" status=2; fi
+            case $status:$word in
+                0:*)          verdict="IDENTICAL" ;;
+                3:identical)  verdict="NOT AS EXPECTED: ghost cells or text files differ" ;;
+                1:identical)  verdict="NOT AS EXPECTED: results differ" ;;
+                [13]:*)       verdict=$(echo "$text" | sed -n 's/^Input.*DIFFERENT, //p' | tail -1); verdict="differs, ${verdict:-in ghost cells or text files only}" ;;
+                *)            verdict="COULD NOT BE COMPARED"; uncompared=yes; title="$title, failed" ;;
+            esac
+            { echo "$title"; echo "$verdict"; echo "$text"; echo; } >> "$results/compare.txt" ;;
+        delete-fields)      # not while a comparison is missing: it needs these
             all=yes
+            [ $uncompared = no ] || all=no
             for run in ${caseruns[@]+"${caseruns[@]}"}; do finished "$run" || all=no; done
-            [ $all = yes ] || { echo "$short: a run is missing, so all checkpoints are kept"; continue; }
+            [ $all = yes ] || { echo "$short: a run or a comparison is missing, so all checkpoints are kept"; continue; }
             for run in ${caseruns[@]+"${caseruns[@]}"}; do
                 rm -rf "${run:?}/Input" "${run:?}/InputR" "${run:?}"/Output/plt*
             done ;;
@@ -72,5 +83,8 @@ while read -r word a b c d e rest; do
 done < "$list"
 
 cat "$results/summary.txt"
+echo
+# title and verdict of every comparison, also those of earlier submissions
+awk '/^== / {t = substr($0, 4); getline; print t " -> " $0}' "$results/compare.txt" | tee "$results/verdicts.txt"
 echo
 echo "$failed run(s) failed. Everything to send back is in Exec/$(basename "$results")/"

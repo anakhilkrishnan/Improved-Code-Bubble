@@ -925,3 +925,16 @@ Each entry gives:
 - **Effect on results:** none (no change in `Src/`).
 - **Checked by Claude** (local, 2 cores): lists with both cases, a failing run, a second submission, the clean-up; all five cluster lists with `--dry-run` for Param Pravega and Rudra; the placement of every shape in the lists on simulated nodes of 2 × 24 cores (Open MPI 4.1.6 and 5.0.10).
 - **Not tested:** a real Slurm job; the run times of the lists are estimates.
+
+## 0055: Compare checkpoints without Python; results of the first OpenMP list (2026-12-31)
+
+- **Commit:** "Tools: compare checkpoints without Python", on `main`
+- **Item:** your results of `openmp-1-check.txt` on Param Pravega (`docs/r3-openmp.md`, section 13).
+- **Files:** new `Tools/compare_checkpoints.cpp`, `Tools/lists/openmp-1b-cells.txt`, `Exec/results-openmp-1-check-parampravega/`; `Tools/common.sh`, `submit_list.sh`, `job_list.sh`, `submit_test.sh`, `job_test.sh`, `README.md`, `lists/`; `docs/r3-openmp.md`; `PROGRESS.md`; `CHANGES.md`.
+- **What was wrong with 0054:** the lists compared checkpoints with the scripts in `tests/`, which need numpy. Without it they compare raw files and report DIFFERENT even for equal data, and the list then deleted the checkpoints.
+- **`compare_checkpoints <run A> <run B>`** needs only the compiler. Same boxes: bit for bit, ghost cells included. Other boxes: every valid cell with the one at the same place. It is compiled at submission, so a problem shows before the job runs.
+- **Checkpoints are deleted only when every run of the case finished and every comparison worked.** `verdicts.txt` has one line per comparison.
+- **The scripts in `tests/` are unchanged.**
+- **Effect on results:** none (no change in `Src/`).
+- **Checked by Claude** (local): the same numbers as `chk_diff.py` (same boxes) and `chk_layout_diff.py` (other boxes, 6 levels); a single flipped bit in a valid cell and in a ghost cell, a shortened file and missing checkpoints are reported as such; a list with all outcomes, submitted twice.
+- **Not tested:** GCC 8.3, checkpoints of the `-medium` size.

@@ -1,0 +1,23 @@
+# The cell-by-cell comparison that openmp-1-check.txt missed on Param Pravega (its Python has no numpy).
+# The same 8 runs, 5 steps each: about 7 minutes on 2 nodes.
+nodes 2
+
+case Bubble-Drop tests/inputs.drop-medium PlotInt=-100000 ChkInt=-100000 MaxIter=5
+run        mpi-prof         96 x 1   ref5
+run        omp-hypre-prof   96 x 1   oh5
+run        omp-prof         24 x 1   omp5
+run        omp-prof         24 x 4   omp5
+identical  np96-oh5  np96-ref5
+identical  np24-t4-omp5  np24-omp5
+roundoff   np24-t4-omp5  np96-ref5
+delete-fields
+
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000 ChkInt=-100000 MaxIter=5
+run        mpi-prof         96 x 1   ref5
+run        omp-hypre-prof   96 x 1   oh5
+run        omp-prof         24 x 1   omp5
+run        omp-prof         24 x 4   omp5
+identical  np96-oh5  np96-ref5
+identical  np24-t4-omp5  np24-omp5
+roundoff   np24-t4-omp5  np96-ref5
+delete-fields

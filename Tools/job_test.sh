@@ -38,4 +38,5 @@ if [ "$threads" -gt 2 ] && [[ $(basename "$exe") == run-omp-hypre* ]]; then
     echo "note: this program's hypre has threads. From 3 threads on two runs differ in the last digits"
     echo "      (docs/r3-openmp.md, section 12.2); to test a change of the code use a program made with 'omp'."
 fi | tee "runs/$name-compare.txt"
-tests/compare_runs.sh "runs/$name-a" "runs/$name-b" | tee -a "runs/$name-compare.txt"
+program=$(comparison_program) || die "the two runs were not compared"
+"$program" "runs/$name-a" "runs/$name-b" | tee -a "runs/$name-compare.txt"
