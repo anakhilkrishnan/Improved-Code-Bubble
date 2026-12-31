@@ -171,8 +171,9 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~**Your runs of 0050 on the Threadripper**~~ (2026-12-30): `inputs.drop-film` at 8 ranks runs with the check at 1 (336 of 6,720 cells drop, as here) and stops at 0; the usual test script is clean
     - [x] ~~**Case 1** from a checkpoint before the NaN, with the check at 1~~ (2026-12-30, `Exec/results-case1/`): 210 steps without a NaN; the dropped cells lie beside the cells where the old runs stopped; the needles come back on the finer grid
     - [x] ~~The same restart with three levels, check at 0 and at 1~~ (2026-12-30): with 0 it stops in the authors' cell at step 5027, with 1 it finishes
-    - [ ] Decide: `ghost.singular_check = 1` as the code's default
-- [ ] **`ErrorFile` solves the bubble equation from t = 0 in every step** (3 % of case 1, growing with time). Continuing from the last step would give the same numbers. Code change, on hold
+    - [ ] `ghost.singular_check = 1` as the code's default: not yet (your decision, 2026-12-31). The code keeps 0; our tests run with 1. To be changed once other tests have shown repeatedly that it behaves
+- [ ] **`ErrorFile` solves the bubble equation from t = 0 in every step** (3 % of case 1, growing with time). Continuing from the last step would give the same numbers. On hold: you are looking into it (2026-12-31)
+- [ ] **Build toolkit** (`Tools/`, `External/`): one command per machine, plain `make` unchanged. Plan for review: project doc `claude/build-toolkit-plan.md`. Comes before the OpenMP tests go on
     - [ ] **Your decision, after those runs:** `ghost.singular_check = 1` as the code's default
   - [ ] **Your decision: `ghost.fallback_avg_fix = 1` as the default** (after the tests; on in the small test inputs since 0041) (0037; note, section 9.1). The fallback average of a cut-cell fit with too few points ran over the whole scratch vectors, stale entries and uninitialised memory included; with threads its value would depend on the schedule. No test case uses it; a threaded run now says when it happens
 - [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small
