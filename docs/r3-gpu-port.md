@@ -275,7 +275,7 @@ Compared with `fae452a`, the commit before entry 0057, byte by byte: checkpoints
 
 ### 9.2 The GPU version, run on a CPU
 
-AMReX can also produce GPU code for Intel's GPUs (its SYCL backend), and Intel's compiler can run such code on an ordinary CPU. I built AMReX and our code that way in a scratch folder, not in the repository, with one change to AMReX: it accepts the CPU as "the GPU". Then all kernels run through the GPU branches of AMReX and of our code: `ParallelFor` on a device queue, prefix sums, reductions, copies to and from the device, while the CPU goes on without waiting. hypre was a CPU build.
+AMReX can also produce GPU code for Intel's GPUs (its SYCL backend), and Intel's compiler can run such code on an ordinary CPU. I built AMReX and our code that way in a scratch folder, not in the repository, with three small changes to that copy of AMReX: it accepts the CPU as "the GPU", it allows loops that are meant for the CPU (switched off in this backend), and it does without Intel's random numbers, which we do not use. Then all kernels run through the GPU branches of AMReX and of our code: `ParallelFor` on a device queue, prefix sums, reductions, copies to and from the device, while the CPU goes on without waiting. hypre was a CPU build.
 
 The largest difference in the last checkpoint, relative to the field's largest value (all fields, all levels):
 
