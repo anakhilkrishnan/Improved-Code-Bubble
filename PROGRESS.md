@@ -169,11 +169,11 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [ ] **Your cluster runs, the last ones before the GPU port** (your plan, 2026-12-31; note, section 13; lists in `Tools/lists/`):
     - [ ] The first batch: `drop-medium` with `omp-hypre prof` at 96 × 1, 48 × 2 and 24 × 4 on 2 nodes
     - [x] ~~`openmp-1-check.txt`: results independent of the threads, both cases~~ (2026-12-31, note, section 13): `Data.dat` and modes identical in all pairs; our code 1.67 times faster with 4 threads; the checkpoints could not be compared (no numpy)
-    - [ ] `openmp-1b-cells.txt`: the checkpoints, cell by cell, with the new comparison (0055)
-    - [ ] `openmp-2-mixes.txt`: what OpenMP gains, 96 × 1 to 4 × 24
-    - [ ] `boxes-1-drop.txt`, `boxes-2-wall.txt`: `amr.max_grid_size` 32 to 256, until the time clearly rises
+    - [x] ~~`openmp-1b-cells.txt`: the checkpoints, cell by cell~~ (2026-12-31): all identical, 4 threads against 1 and OpenMP build against MPI only
+    - [x] ~~`openmp-2-mixes.txt`: what OpenMP gains, 96 × 1 to 4 × 24~~ (2026-12-31): with boxes of 64, 6 % in the drop (16 × 6), nothing in the wall
+    - [x] ~~`boxes-1-drop.txt`, `boxes-2-wall.txt`: `amr.max_grid_size` 32 to 256~~ (2026-12-31): 64 is best with several threads and for the wall also with MPI only (5 %); 128 nearly doubles the wall's time on 96 ranks; with 4 ranks the size hardly matters
     - [ ] Optional, 8 nodes: `openmp-3-more-nodes.txt`
-  - [ ] **Then the GPU port** (your decision, 2026-12-31): no further OpenMP-only work; later improvements of the loops should serve both
+  - [ ] **Then the GPU port** (your decision, 2026-12-31): no further OpenMP-only work; later improvements of the loops should serve both. The loops to port first: the work with no or little threading, table at the end of `docs/r3-openmp.md`, section 13
   - [x] ~~**A question for the original authors** (2026-12-25; note, section 9.1): the cut-cell fits test a flag `Sing_` to step down to a lower order when a fit is singular, but nothing ever sets it~~ (your decisions, 2026-12-29; 0050, `docs/singular-fits.md`): `ghost.singular_check = 1` steps down and lists every such cell in `recursive_order_drop.dat`; on in the inputs files, off in the code
     - [x] ~~**Your runs of 0050 on the Threadripper**~~ (2026-12-30): `inputs.drop-film` at 8 ranks runs with the check at 1 (336 of 6,720 cells drop, as here) and stops at 0; the usual test script is clean
     - [x] ~~**Case 1** from a checkpoint before the NaN, with the check at 1~~ (2026-12-30, `Exec/results-case1/`): 210 steps without a NaN; the dropped cells lie beside the cells where the old runs stopped; the needles come back on the finer grid

@@ -1,0 +1,736 @@
+
+
+TinyProfiler total time across processes [min...avg...max]: 100.7 ... 100.7 ... 100.7
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Excl. Min  Excl. Avg  Excl. Max   Max %
+--------------------------------------------------------------------------------------------
+HypreIJ::GMRES_solve                             25      26.22      26.23      26.23  26.05%
+HypreIJ::GMRES_setup                             25      16.03      16.04      16.04  15.93%
+LinearSolver::assembleSystem()                   25      6.591      7.533      8.474   8.41%
+MLPoisson::solve()_assemble                      25       6.13      7.057      7.986   7.93%
+FillBoundary_finish()                          8708      5.506      6.233      7.347   7.29%
+FabArray::ParallelCopy_finish()               12268      4.664      5.169      5.523   5.48%
+FillBoundary_nowait()                          8708      4.169      4.554      4.837   4.80%
+FabArray::ParallelCopy_nowait()               12268      2.114      2.456      2.668   2.65%
+FIVC_layer_work                                 510      1.933       2.31       2.49   2.47%
+incFSI::assignOuterFitPatterns()                 25      1.811      2.142        2.3   2.28%
+VisMF::Write(FabArray)                           48       1.55      1.784      2.198   2.18%
+FillInVelocityComponents()_cutcells              85     0.9367      1.125      1.308   1.30%
+FabArray::setVal()                             6638      1.035       1.15      1.259   1.25%
+incFSI::WriteDataFile()                          12      1.043      1.082       1.13   1.12%
+Interface::TubeComputeLevelSetRHS()             360     0.7728      0.939      1.103   1.09%
+FaceDivFree::interp()                         11002     0.6979      0.892      1.016   1.01%
+GCI_label_work                                  162     0.7129     0.8073     0.9234   0.92%
+MLPoisson::fillBoundaryFine()                    25     0.6977     0.7819     0.9064   0.90%
+GCI_intercepts                                   27     0.8844     0.8862     0.8874   0.88%
+InterfaceAdvect::TubeIdentification()            36     0.7328     0.7754     0.8227   0.82%
+Interface::ComputeVolume()                      200     0.7366     0.7416     0.7539   0.75%
+AmrMesh::MakeNewGrids()                          12     0.4467     0.5758     0.7342   0.73%
+LinearSolver::getSolution()                      25     0.4975      0.572     0.6499   0.65%
+ComputeIntermediateVelocity()                   192     0.4794     0.5794       0.64   0.64%
+incFSI::ComputeBubbleDetails()                   12     0.5614     0.5922     0.6151   0.61%
+FabArrayBase::CPC::define()                   10156     0.3754     0.4523      0.516   0.51%
+incFSI::ErrorEst()                               42     0.1867     0.2523     0.4768   0.47%
+incFSI::WriteFile()                               1     0.3814     0.4102     0.4507   0.45%
+amrex::Copy()                                  1326     0.3619     0.4117     0.4505   0.45%
+PhysBCFunct::()                                7032    0.05731     0.2302     0.4199   0.42%
+NFI::CleanUpMessages                             48  0.0001039      0.178     0.4006   0.40%
+FillInVelocityComponents()                       85     0.1503     0.2986      0.397   0.39%
+incFSI::memReport()                              13   0.004293    0.09799     0.3857   0.38%
+ComputeCollocatedVelocityField()                 85     0.2491     0.3329     0.3739   0.37%
+CFMask::define()                                608     0.2927     0.3227       0.36   0.36%
+incFSI::reportOrderDrops()                       50    0.05449     0.1904     0.3418   0.34%
+FillPatchTwoLevels (Array<MF*>)                 784     0.2743      0.299     0.3334   0.33%
+FillInGhostCLS()                                 86     0.2812     0.3043     0.3331   0.33%
+incFSI::RK2Avg()                                 12     0.2508     0.2827     0.3116   0.31%
+AMGPressurePoisson()                             25     0.2259     0.2567     0.2792   0.28%
+MLPoisson::fbfCells()_build                      12     0.1333     0.2194     0.2665   0.26%
+incFSI::ComputeDt()                              12     0.2409      0.243     0.2478   0.25%
+ComputeStaggeredVelocityField()                  85     0.1975     0.2151     0.2293   0.23%
+Interface::Reinit()                              24     0.1298     0.1705     0.2211   0.22%
+incFSI::measureCutFits()                         12     0.1573     0.1888     0.2195   0.22%
+HypreIJ::init()                                  25     0.1963     0.2058     0.2155   0.21%
+GhostCellIdentification()                        27     0.1753     0.1882     0.2011   0.20%
+incFSI::ComputeMasks()                          183     0.1524     0.1733     0.1884   0.19%
+CellConservativeLinear::interp()                524     0.0611     0.1388     0.1789   0.18%
+ComputeFinalVelocityField()                     192     0.1143     0.1336     0.1553   0.15%
+FabArray::setDomainBndry()                     4959    0.08212     0.1051     0.1348   0.13%
+LinearSolver::solve()                            25    0.03913    0.06762     0.1339   0.13%
+incFSI::MakeNewLevelFromScratch()                12     0.0376    0.06123     0.1223   0.12%
+MLPoisson::solve()_traverseIndex                 25    0.07857    0.09745     0.1182   0.12%
+InterfaceAdvect::TubeAdvectLevelSet()            24    0.08716     0.1032     0.1179   0.12%
+amrex::average_down                             422    0.06771    0.07259    0.07842   0.08%
+incFSI::ErrorInterface()                         12    0.01538    0.04593    0.07746   0.08%
+FillPatchAroundBox_vel()                        109    0.05237    0.06373    0.07527   0.07%
+WriteMultiLevelPlotfile()                         1  6.702e-05    0.04181    0.07086   0.07%
+main()                                            1    0.04789     0.0609    0.06475   0.06%
+incFSI::ChkFile()                                 1   0.001394    0.02283    0.05699   0.06%
+MI_levelset                                      24    0.04276    0.04767    0.05394   0.05%
+FillPatchInterp(Fab)                            279    0.02527    0.03479    0.04464   0.04%
+FillPatchSingleLevel                           7960    0.03617    0.03756     0.0388   0.04%
+FabArrayBase::getCPC()                        12268    0.03191    0.03487    0.03641   0.04%
+FillPatchTwoLevels                              285      0.026    0.02892    0.03189   0.03%
+incFSI::RemakeInterface()                         5     0.0217    0.02699    0.03053   0.03%
+incFSI::AvgDownVelocity()                        48    0.01344    0.01727    0.02025   0.02%
+FabArray::FillBoundary()                       8708    0.01621    0.01757    0.01877   0.02%
+FabArray::ParallelCopy()                      12268    0.01538    0.01649    0.01752   0.02%
+ZVelBoundaryConditions()                       1454    0.00943    0.01271    0.01666   0.02%
+YVelBoundaryConditions()                       1454   0.006894    0.01145    0.01624   0.02%
+XVelBoundaryConditions()                       1454   0.007203     0.0112    0.01582   0.02%
+MLPoisson::solve()                               25   0.002808   0.004638    0.01446   0.01%
+incFSI::MakeInterface()                          12   0.002217   0.005418    0.01231   0.01%
+FillPatchAroundBox_Pressure()                    37   0.007413   0.008901    0.01068   0.01%
+PressureBoundaryConditions()                    597   0.004963   0.006675   0.008716   0.01%
+CollocatedVelBoundaryConditions()               680   0.005203   0.005869   0.007114   0.01%
+incFSI::Program()                                 1  0.0002071   0.001053   0.006681   0.01%
+FillInVelocityComponents()_outerlayers           85   0.003997   0.005199   0.006356   0.01%
+incFSI::RemakeLevel()                             5   0.002418     0.0043   0.005622   0.01%
+PMaskBC()                                       372    0.00308   0.004061    0.00511   0.01%
+MLTraverseIndex::getTrIndex()                    42   0.001577   0.002787   0.005087   0.01%
+FIVC_layer_exchange                             510   0.003379   0.003978   0.004672   0.00%
+incFSI::WriteCheckpointFile()                     1   0.003654   0.003748   0.003964   0.00%
+Interface::PhaseFieldBC()                       432   0.003017   0.003238   0.003429   0.00%
+incFSI::ComputeVolume()                          25   0.001483   0.001746   0.001914   0.00%
+incFSI::ComputeCutFaceVel()                      85  0.0009988   0.001126   0.001225   0.00%
+MLPoisson::solve()_createSolver                  25  0.0003534  0.0004703   0.001076   0.00%
+TagBoxArray::mapPRD                              42  0.0008177  0.0008961  0.0009588   0.00%
+FIVC_cut_exchange                                85  0.0005184  0.0005476  0.0005932   0.00%
+GCI_label_exchange                              162  0.0004644   0.000512  0.0005672   0.00%
+Scheme()                                         12  0.0003629  0.0004031    0.00046   0.00%
+MI_avgdown_masks                                 24  0.0003536  0.0003858  0.0004324   0.00%
+incFSI::CopyNewToOld()                           24  0.0002959   0.000333  0.0003971   0.00%
+Scheme()_RK2stage2                               12  0.0002571  0.0002967  0.0003421   0.00%
+Scheme()_prediction                              24  0.0002565  0.0002923  0.0003195   0.00%
+incFSI::MoveInterface()                          24  0.0002275  0.0002508  0.0002719   0.00%
+FillPatchAroundBox()                             37  0.0002062  0.0002207  0.0002463   0.00%
+REG::R_postcorrection                            24  0.0001664  0.0001846   0.000226   0.00%
+Scheme()_correction                              24  0.0001918  0.0002065  0.0002187   0.00%
+REG::R_prediction                                24  0.0001356  0.0001713   0.000201   0.00%
+Scheme()_regrid                                  12  7.181e-05  9.267e-05  0.0001382   0.00%
+REG::R_MoveInterface                             24  0.0001129  0.0001239  0.0001355   0.00%
+REG::R_ComputeDt_IO                              12  7.473e-05  8.569e-05   0.000131   0.00%
+REG::R_correction                                24  0.0001069  0.0001142  0.0001249   0.00%
+REG::R_stageend                                  24  9.811e-05  0.0001047   0.000114   0.00%
+REG::R_RK2stage2                                 12  6.419e-05  6.979e-05  8.334e-05   0.00%
+REG::R_stepend                                   12   4.87e-05    5.5e-05  6.261e-05   0.00%
+REG::R_regrid                                    12  2.657e-05  3.319e-05   4.86e-05   0.00%
+Other                                         14331     0.3146      0.403     0.5248   0.52%
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Incl. Min  Incl. Avg  Incl. Max   Max %
+--------------------------------------------------------------------------------------------
+main()                                            1      100.7      100.7      100.7 100.00%
+incFSI::Program()                                 1      85.77      85.97      86.15  85.53%
+Scheme()                                         12      81.72      81.85      82.01  81.42%
+AMGPressurePoisson()                             25      60.49       60.5      60.51  60.08%
+MLPoisson::solve()                               25      58.05      58.14      58.24  57.82%
+REG::R_correction                                24      52.14      52.15      52.15  51.78%
+Scheme()_correction                              24      52.14      52.15      52.15  51.78%
+LinearSolver::solve()                            25      49.56      50.44       51.3  50.94%
+HypreIJ::GMRES_solve                             25      26.22      26.23      26.23  26.05%
+HypreIJ::GMRES_setup                             25      16.03      16.04      16.04  15.93%
+REG::R_MoveInterface                             24      12.12      12.24       12.4  12.31%
+incFSI::MoveInterface()                          24      12.12      12.24       12.4  12.31%
+FabArray::FillBoundary()                       8708       10.1      10.83       11.8  11.71%
+incFSI::ComputeCutFaceVel()                      85      11.62      11.63      11.64  11.56%
+FillInVelocityComponents()                       85      9.439      9.476      9.509   9.44%
+FillPatchAroundBox_vel()                        109      9.002      9.077       9.19   9.12%
+LinearSolver::assembleSystem()                   25      6.591      7.533      8.474   8.41%
+FabArray::ParallelCopy()                      12268      7.217       8.04      8.447   8.39%
+MLPoisson::solve()_assemble                      25       6.13      7.057      7.986   7.93%
+REG::R_prediction                                24      7.644      7.664      7.694   7.64%
+Scheme()_prediction                              24      7.644      7.664      7.694   7.64%
+FillBoundary_finish()                          8708      5.506      6.233      7.347   7.29%
+FillPatchTwoLevels (Array<MF*>)                 784      6.929      7.049      7.131   7.08%
+FillInVelocityComponents()_outerlayers           85      5.193      5.354      5.598   5.56%
+FabArray::ParallelCopy_finish()               12268      4.664      5.169      5.523   5.48%
+incFSI::AvgDownVelocity()                        48      5.023      5.037      5.049   5.01%
+FillBoundary_nowait()                          8708      4.194      4.582      4.867   4.83%
+CollocatedVelBoundaryConditions()               680      3.787      4.049      4.679   4.65%
+FillPatchSingleLevel                           7960       4.11      4.452      4.579   4.55%
+FillPatchAroundBox()                             37      3.895      3.922      3.943   3.92%
+FIVC_layer_exchange                             510      2.753      3.039      3.659   3.63%
+MI_levelset                                      24       2.92       3.04      3.194   3.17%
+FabArray::ParallelCopy_nowait()               12268      2.456      2.854      3.045   3.02%
+GhostCellIdentification()                        27      2.755      2.756      2.759   2.74%
+REG::R_postcorrection                            24       2.53      2.533      2.537   2.52%
+FIVC_layer_work                                 510      1.933       2.31       2.49   2.47%
+REG::R_stageend                                  24      2.468      2.476      2.484   2.47%
+incFSI::assignOuterFitPatterns()                 25      1.811      2.142        2.3   2.28%
+VisMF::Write(FabArray)                           48      1.778      1.971      2.199   2.18%
+incFSI::WriteDataFile()                          12      2.006      2.007      2.015   2.00%
+REG::R_RK2stage2                                 12      1.853      1.854      1.855   1.84%
+Scheme()_RK2stage2                               12      1.853      1.854      1.855   1.84%
+Interface::Reinit()                              24      1.751      1.753      1.755   1.74%
+AmrMesh::MakeNewGrids()                          12      1.619      1.621      1.624   1.61%
+MLPoisson::fillBoundaryFine()                    25       1.25       1.42      1.548   1.54%
+incFSI::ChkFile()                                 1      1.452      1.452      1.453   1.44%
+incFSI::WriteCheckpointFile()                     1      1.395      1.429      1.451   1.44%
+incFSI::WriteFile()                               1     0.9894      1.167      1.372   1.36%
+REG::R_regrid                                    12      1.344      1.348      1.349   1.34%
+Scheme()_regrid                                  12      1.344      1.348      1.349   1.34%
+XVelBoundaryConditions()                       1454      1.176      1.246      1.346   1.34%
+FillInVelocityComponents()_cutcells              85      1.216      1.281       1.34   1.33%
+Interface::PhaseFieldBC()                       432     0.6674     0.9258      1.296   1.29%
+ComputeCollocatedVelocityField()                 85      1.223      1.244      1.263   1.25%
+FabArray::setVal()                             6638      1.035       1.15      1.259   1.25%
+REG::R_stepend                                   12      1.235      1.236       1.24   1.23%
+InterfaceAdvect::TubeIdentification()            36     0.8845      1.009      1.163   1.15%
+FillInGhostCLS()                                 86     0.8066     0.9345      1.113   1.11%
+Interface::TubeComputeLevelSetRHS()             360     0.7728      0.939      1.103   1.09%
+YVelBoundaryConditions()                       1454      1.066      1.082      1.097   1.09%
+ZVelBoundaryConditions()                       1454      1.036      1.043      1.053   1.05%
+FaceDivFree::interp()                         11002     0.6979      0.892      1.016   1.01%
+TagBoxArray::mapPRD                              42     0.3745     0.7845     0.9838   0.98%
+GCI_label_work                                  162     0.7432     0.8434     0.9622   0.96%
+FillPatchAroundBox_Pressure()                    37     0.8964     0.9079     0.9218   0.92%
+incFSI::ComputeVolume()                          25     0.9076     0.9096     0.9115   0.91%
+GCI_intercepts                                   27     0.8991     0.8992     0.8992   0.89%
+PMaskBC()                                       372     0.6533     0.7646     0.8797   0.87%
+FillPatchTwoLevels                              285     0.8081     0.8162     0.8258   0.82%
+incFSI::MakeNewLevelFromScratch()                12     0.8142     0.8161     0.8183   0.81%
+WriteMultiLevelPlotfile()                         1     0.3665     0.5869     0.7843   0.78%
+Interface::ComputeVolume()                      200     0.7366     0.7416     0.7539   0.75%
+incFSI::ComputeBubbleDetails()                   12     0.7057     0.7057     0.7058   0.70%
+CFMask::define()                                608     0.5369     0.6062     0.6757   0.67%
+GCI_label_exchange                              162     0.4495     0.5606      0.664   0.66%
+LinearSolver::getSolution()                      25     0.4975      0.572     0.6499   0.65%
+ComputeIntermediateVelocity()                   192     0.4794     0.5794       0.64   0.64%
+incFSI::RemakeLevel()                             5     0.6339     0.6353     0.6366   0.63%
+REG::R_ComputeDt_IO                              12     0.5589     0.5603     0.5617   0.56%
+FabArrayBase::CPC::define()                   10156     0.3754     0.4523      0.516   0.51%
+incFSI::ComputeMasks()                          183      0.486     0.4885     0.4904   0.49%
+incFSI::ErrorEst()                               42     0.1867     0.2523     0.4768   0.47%
+MI_avgdown_masks                                 24     0.4715     0.4737     0.4751   0.47%
+amrex::Copy()                                  1326     0.3619     0.4117     0.4505   0.45%
+FabArrayBase::getCPC()                        12268     0.3422     0.3979     0.4386   0.44%
+FIVC_cut_exchange                                85     0.3398     0.3908     0.4334   0.43%
+PhysBCFunct::()                                7032    0.05731     0.2302     0.4199   0.42%
+amrex::average_down                             422     0.2165     0.3177       0.41   0.41%
+NFI::CleanUpMessages                             48  0.0001039      0.178     0.4006   0.40%
+MLPoisson::solve()_traverseIndex                 25      0.391     0.3945     0.3989   0.40%
+incFSI::memReport()                              13   0.004293    0.09799     0.3857   0.38%
+incFSI::MakeInterface()                          12     0.2943     0.3407     0.3605   0.36%
+PressureBoundaryConditions()                    597     0.3161     0.3249     0.3428   0.34%
+incFSI::reportOrderDrops()                       50    0.05449     0.1904     0.3418   0.34%
+incFSI::ComputeDt()                              12     0.3241     0.3255     0.3268   0.32%
+incFSI::RK2Avg()                                 12     0.2508     0.2827     0.3116   0.31%
+incFSI::RemakeInterface()                         5     0.3039     0.3046     0.3049   0.30%
+MLPoisson::fbfCells()_build                      12     0.1333     0.2194     0.2665   0.26%
+MLTraverseIndex::getTrIndex()                    42      0.225     0.2437     0.2641   0.26%
+incFSI::CopyNewToOld()                           24     0.2082     0.2331     0.2557   0.25%
+incFSI::ErrorInterface()                         12     0.2347     0.2348     0.2349   0.23%
+ComputeStaggeredVelocityField()                  85     0.1975     0.2151     0.2293   0.23%
+incFSI::measureCutFits()                         12     0.1573     0.1888     0.2195   0.22%
+MLPoisson::solve()_createSolver                  25     0.1968     0.2063     0.2159   0.21%
+HypreIJ::init()                                  25     0.1963     0.2058     0.2155   0.21%
+FillPatchInterp(Fab)                            279    0.08837     0.1736     0.2149   0.21%
+CellConservativeLinear::interp()                524     0.0611     0.1388     0.1789   0.18%
+InterfaceAdvect::TubeAdvectLevelSet()            24     0.1693     0.1731     0.1786   0.18%
+ComputeFinalVelocityField()                     192     0.1143     0.1336     0.1553   0.15%
+FabArray::setDomainBndry()                     4959    0.08212     0.1051     0.1348   0.13%
+Other                                         14331     0.6898     0.8285     0.9968   0.99%
+--------------------------------------------------------------------------------------------
+
+
+
+BEGIN REGION R_ComputeDt_IO
+
+-------------------------------------------------------------------------
+Name                      NCalls  Excl. Min  Excl. Avg  Excl. Max   Max %
+-------------------------------------------------------------------------
+REG::R_ComputeDt_IO           12  7.473e-05  8.569e-05   0.000131   0.00%
+Other                        516     0.4858     0.5603      0.638   0.63%
+-------------------------------------------------------------------------
+
+-------------------------------------------------------------------------
+Name                      NCalls  Incl. Min  Incl. Avg  Incl. Max   Max %
+-------------------------------------------------------------------------
+REG::R_ComputeDt_IO           12     0.5589     0.5603     0.5617   0.56%
+Other                        516      0.846     0.8936     0.9361   0.93%
+-------------------------------------------------------------------------
+
+END REGION R_ComputeDt_IO
+
+
+BEGIN REGION R_MoveInterface
+
+---------------------------------------------------------------------------------------
+Name                                    NCalls  Excl. Min  Excl. Avg  Excl. Max   Max %
+---------------------------------------------------------------------------------------
+FillBoundary_finish()                     2364      1.893      2.226      2.762   2.74%
+incFSI::assignOuterFitPatterns()            24      1.558      1.856      2.002   1.99%
+FillBoundary_nowait()                     2364      1.303      1.385      1.479   1.47%
+Interface::TubeComputeLevelSetRHS()        360     0.7728      0.939      1.103   1.09%
+FillInVelocityComponents()_cutcells         24     0.6189      0.745     0.8705   0.86%
+InterfaceAdvect::TubeIdentification()       36     0.7328     0.7754     0.8227   0.82%
+GCI_label_work                             144      0.631     0.7139     0.8177   0.81%
+GCI_intercepts                              24     0.7486     0.7498     0.7509   0.75%
+FIVC_layer_work                            144     0.5332     0.6379      0.692   0.69%
+Interface::ComputeVolume()                 192     0.6685     0.6726     0.6827   0.68%
+incFSI::reportOrderDrops()                  48    0.04715     0.1816     0.3189   0.32%
+Interface::Reinit()                         24     0.1298     0.1705     0.2211   0.22%
+GhostCellIdentification()                   24     0.1554     0.1667     0.1785   0.18%
+incFSI::ComputeMasks()                     168     0.1028     0.1177     0.1327   0.13%
+InterfaceAdvect::TubeAdvectLevelSet()       24    0.08716     0.1032     0.1179   0.12%
+CFMask::define()                           192    0.09317     0.1021     0.1152   0.11%
+ComputeCollocatedVelocityField()            24    0.07113    0.09576     0.1057   0.10%
+FillInVelocityComponents()                  24    0.03539    0.06658     0.1029   0.10%
+FillInGhostCLS()                            24    0.05994    0.06859    0.07869   0.08%
+MI_levelset                                 24    0.04276    0.04767    0.05394   0.05%
+FabArray::FillBoundary()                  2364   0.005347   0.006008   0.006546   0.01%
+PMaskBC()                                  336   0.002812   0.003681   0.004615   0.00%
+Interface::PhaseFieldBC()                  432   0.003017   0.003238   0.003429   0.00%
+CollocatedVelBoundaryConditions()          192   0.001486   0.001656   0.001968   0.00%
+FillInVelocityComponents()_outerlayers      24   0.001125   0.001475   0.001835   0.00%
+incFSI::ComputeVolume()                     24   0.001389   0.001637   0.001814   0.00%
+FIVC_layer_exchange                        144  0.0009372   0.001118   0.001291   0.00%
+GCI_label_exchange                         144  0.0004146  0.0004571  0.0005088   0.00%
+MI_avgdown_masks                            24  0.0003536  0.0003858  0.0004324   0.00%
+incFSI::ComputeCutFaceVel()                 24  0.0002658  0.0002876  0.0003062   0.00%
+incFSI::MoveInterface()                     24  0.0002275  0.0002508  0.0002719   0.00%
+REG::R_MoveInterface                        24  0.0001129  0.0001239  0.0001355   0.00%
+Other                                     4365      0.347     0.3983      0.447   0.44%
+---------------------------------------------------------------------------------------
+
+---------------------------------------------------------------------------------------
+Name                                    NCalls  Incl. Min  Incl. Avg  Incl. Max   Max %
+---------------------------------------------------------------------------------------
+REG::R_MoveInterface                        24      12.12      12.24       12.4  12.31%
+incFSI::MoveInterface()                     24      12.12      12.24       12.4  12.31%
+incFSI::ComputeCutFaceVel()                 24      5.256      5.259      5.261   5.22%
+FillInVelocityComponents()                  24      4.631      4.641      4.645   4.61%
+FabArray::FillBoundary()                  2364      3.233      3.623      4.188   4.16%
+MI_levelset                                 24       2.92       3.04      3.194   3.17%
+FillBoundary_finish()                     2364      1.893      2.226      2.762   2.74%
+GhostCellIdentification()                   24      2.394      2.395      2.397   2.38%
+incFSI::assignOuterFitPatterns()            24      1.558      1.856      2.002   1.99%
+FillInVelocityComponents()_outerlayers      24      1.561      1.702      1.982   1.97%
+Interface::Reinit()                         24      1.751      1.753      1.755   1.74%
+CollocatedVelBoundaryConditions()          192      1.187      1.357      1.744   1.73%
+FillBoundary_nowait()                     2364      1.309      1.392      1.485   1.47%
+FIVC_layer_exchange                        144     0.8949      1.063      1.447   1.44%
+Interface::PhaseFieldBC()                  432     0.6674     0.9258      1.296   1.29%
+InterfaceAdvect::TubeIdentification()       36     0.8845      1.009      1.163   1.15%
+Interface::TubeComputeLevelSetRHS()        360     0.7728      0.939      1.103   1.09%
+FillInVelocityComponents()_cutcells         24     0.8841     0.8944     0.8992   0.89%
+GCI_label_work                             144     0.6586     0.7461     0.8528   0.85%
+incFSI::ComputeVolume()                     24     0.8304     0.8309     0.8314   0.83%
+GCI_intercepts                              24     0.7611     0.7612     0.7612   0.76%
+PMaskBC()                                  336      0.551     0.6507     0.7506   0.75%
+FIVC_layer_work                            144     0.5332     0.6379      0.692   0.69%
+Interface::ComputeVolume()                 192     0.6685     0.6726     0.6827   0.68%
+GCI_label_exchange                         144     0.3917     0.4914     0.5818   0.58%
+MI_avgdown_masks                            24     0.4715     0.4737     0.4751   0.47%
+ComputeCollocatedVelocityField()            24     0.3567     0.3611     0.3706   0.37%
+incFSI::ComputeMasks()                     168     0.3386     0.3393     0.3398   0.34%
+incFSI::reportOrderDrops()                  48    0.04715     0.1816     0.3189   0.32%
+FillInGhostCLS()                            24     0.2052     0.2141     0.2222   0.22%
+InterfaceAdvect::TubeAdvectLevelSet()       24     0.1693     0.1731     0.1786   0.18%
+CFMask::define()                           192     0.1471     0.1566     0.1607   0.16%
+Other                                     4365     0.8036     0.8853     0.9578   0.95%
+---------------------------------------------------------------------------------------
+
+END REGION R_MoveInterface
+
+
+BEGIN REGION R_RK2stage2
+
+---------------------------------------------------------------------------------------
+Name                                    NCalls  Excl. Min  Excl. Avg  Excl. Max   Max %
+---------------------------------------------------------------------------------------
+FillBoundary_finish()                      540     0.4794     0.5255     0.6165   0.61%
+FillBoundary_nowait()                      540     0.3988     0.4308     0.4592   0.46%
+FIVC_layer_work                             72     0.2738     0.3292     0.3579   0.36%
+incFSI::RK2Avg()                            12     0.2508     0.2827     0.3116   0.31%
+FillInVelocityComponents()                  12     0.0243    0.04842    0.06374   0.06%
+FabArray::FillBoundary()                   540   0.001151   0.001237   0.001345   0.00%
+CollocatedVelBoundaryConditions()           96  0.0007191  0.0008142   0.001011   0.00%
+FillInVelocityComponents()_outerlayers      12  0.0005555  0.0007369  0.0008944   0.00%
+FIVC_layer_exchange                         72  0.0004686  0.0005611  0.0006744   0.00%
+Scheme()_RK2stage2                          12  0.0002571  0.0002967  0.0003421   0.00%
+incFSI::ComputeCutFaceVel()                 12  0.0001385  0.0001577  0.0001797   0.00%
+REG::R_RK2stage2                            12  6.419e-05  6.979e-05  8.334e-05   0.00%
+Other                                     1032     0.1982     0.2333     0.2618   0.26%
+---------------------------------------------------------------------------------------
+
+---------------------------------------------------------------------------------------
+Name                                    NCalls  Incl. Min  Incl. Avg  Incl. Max   Max %
+---------------------------------------------------------------------------------------
+REG::R_RK2stage2                            12      1.853      1.854      1.855   1.84%
+Scheme()_RK2stage2                          12      1.853      1.854      1.855   1.84%
+incFSI::ComputeCutFaceVel()                 12      1.175      1.176      1.179   1.17%
+FabArray::FillBoundary()                   540     0.8952     0.9587      1.043   1.04%
+FillInVelocityComponents()                  12     0.8735     0.8806      0.888   0.88%
+FillInVelocityComponents()_outerlayers      12     0.6958     0.7104      0.724   0.72%
+FillBoundary_finish()                      540     0.4794     0.5255     0.6165   0.61%
+CollocatedVelBoundaryConditions()           96     0.4788     0.5147     0.5672   0.56%
+FillBoundary_nowait()                      540        0.4      0.432     0.4605   0.46%
+FIVC_layer_exchange                         72     0.3605     0.3805     0.4211   0.42%
+FIVC_layer_work                             72     0.2738     0.3292     0.3579   0.36%
+incFSI::RK2Avg()                            12     0.2508     0.2827     0.3116   0.31%
+Other                                     1032     0.7818     0.8531     0.9262   0.92%
+---------------------------------------------------------------------------------------
+
+END REGION R_RK2stage2
+
+
+BEGIN REGION R_correction
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Excl. Min  Excl. Avg  Excl. Max   Max %
+--------------------------------------------------------------------------------------------
+HypreIJ::GMRES_solve                             24      23.98      23.99      23.99  23.82%
+HypreIJ::GMRES_setup                             24      9.795        9.8      9.805   9.73%
+LinearSolver::assembleSystem()                   24      6.132       6.74      7.518   7.46%
+MLPoisson::solve()_assemble                      24      4.947      5.711      6.312   6.27%
+FabArray::ParallelCopy_finish()                2980      1.142      1.244       1.34   1.33%
+MLPoisson::fillBoundaryFine()                    24     0.6746     0.7553     0.8748   0.87%
+FillBoundary_finish()                          1232     0.4242     0.6065     0.7788   0.77%
+FabArray::ParallelCopy_nowait()                2980     0.5229     0.6118     0.6715   0.67%
+LinearSolver::getSolution()                      24     0.4589     0.5285     0.5993   0.60%
+FillBoundary_nowait()                          1232     0.3145     0.3575     0.4011   0.40%
+AMGPressurePoisson()                             24     0.2075     0.2354     0.2558   0.25%
+FaceDivFree::interp()                          2347     0.1457     0.1878     0.2159   0.21%
+HypreIJ::init()                                  24     0.1864     0.1959     0.2051   0.20%
+FabArray::setVal()                             1300     0.1504     0.1674      0.198   0.20%
+MLPoisson::fbfCells()_build                       5    0.08343     0.1371     0.1818   0.18%
+ComputeFinalVelocityField()                     192     0.1143     0.1336     0.1553   0.15%
+LinearSolver::solve()                            24    0.03558    0.06277     0.1247   0.12%
+MLPoisson::solve()_traverseIndex                 24    0.07852    0.09739     0.1181   0.12%
+FillInGhostCLS()                                 24    0.08373    0.09905     0.1106   0.11%
+FillPatchTwoLevels (Array<MF*>)                 168    0.05684    0.06272    0.06996   0.07%
+amrex::average_down                             168     0.0279    0.03059    0.03336   0.03%
+FillPatchTwoLevels                              168    0.01465    0.01663    0.01831   0.02%
+FillPatchAroundBox_vel()                         24    0.01212    0.01418    0.01658   0.02%
+MLPoisson::solve()                               24   0.002561   0.004394    0.01423   0.01%
+FillPatchAroundBox_Pressure()                    24   0.004882   0.005901   0.007093   0.01%
+PressureBoundaryConditions()                    384   0.003223   0.004291   0.005556   0.01%
+FabArray::ParallelCopy()                       2980   0.004086   0.004466    0.00475   0.00%
+FillPatchSingleLevel                           1944   0.002508   0.002775   0.002916   0.00%
+FabArray::FillBoundary()                       1232   0.001928   0.002072   0.002227   0.00%
+XVelBoundaryConditions()                        192  0.0009295   0.001469   0.002066   0.00%
+MLTraverseIndex::getTrIndex()                    28  0.0007738   0.001362   0.001574   0.00%
+MLPoisson::solve()_createSolver                  24  0.0003138  0.0004341   0.001035   0.00%
+Scheme()_correction                              24  0.0001918  0.0002065  0.0002187   0.00%
+FillPatchAroundBox()                             24  0.0001486   0.000164  0.0001818   0.00%
+REG::R_correction                                24  0.0001069  0.0001142  0.0001249   0.00%
+Other                                         11071     0.2171     0.3384      0.434   0.43%
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Incl. Min  Incl. Avg  Incl. Max   Max %
+--------------------------------------------------------------------------------------------
+REG::R_correction                                24      52.14      52.15      52.15  51.78%
+Scheme()_correction                              24      52.14      52.15      52.15  51.78%
+AMGPressurePoisson()                             24      49.46      49.47      49.48  49.13%
+MLPoisson::solve()                               24      47.23      47.31       47.4  47.07%
+LinearSolver::solve()                            24      40.56      41.12      41.82  41.53%
+HypreIJ::GMRES_solve                             24      23.98      23.99      23.99  23.82%
+HypreIJ::GMRES_setup                             24      9.795        9.8      9.805   9.73%
+LinearSolver::assembleSystem()                   24      6.132       6.74      7.518   7.46%
+MLPoisson::solve()_assemble                      24      4.947      5.711      6.312   6.27%
+FillPatchAroundBox()                             24      2.516      2.541      2.563   2.55%
+FabArray::ParallelCopy()                       2980      1.754      1.957      2.091   2.08%
+FillPatchAroundBox_vel()                         24      1.928      1.951      1.976   1.96%
+FillPatchTwoLevels (Array<MF*>)                 168        1.4      1.423      1.442   1.43%
+MLPoisson::fillBoundaryFine()                    24      1.151      1.287       1.43   1.42%
+FabArray::ParallelCopy_finish()                2980      1.142      1.244       1.34   1.33%
+FabArray::FillBoundary()                       1232     0.8308     0.9694      1.098   1.09%
+FillPatchSingleLevel                           1944     0.9381      1.015      1.047   1.04%
+FillBoundary_finish()                          1232     0.4242     0.6065     0.7788   0.77%
+FabArray::ParallelCopy_nowait()                2980     0.6071     0.7086     0.7633   0.76%
+LinearSolver::getSolution()                      24     0.4589     0.5285     0.5993   0.60%
+FillPatchAroundBox_Pressure()                    24     0.5831     0.5899     0.5974   0.59%
+FillInGhostCLS()                                 24     0.2396     0.3811     0.5187   0.52%
+FillPatchTwoLevels                              168     0.4386     0.4415     0.4459   0.44%
+FillBoundary_nowait()                          1232     0.3175     0.3608     0.4045   0.40%
+MLPoisson::solve()_traverseIndex                 24     0.2657     0.2679     0.2702   0.27%
+FaceDivFree::interp()                          2347     0.1457     0.1878     0.2159   0.21%
+PressureBoundaryConditions()                    384     0.1985     0.2046     0.2152   0.21%
+MLPoisson::solve()_createSolver                  24     0.1868     0.1963     0.2055   0.20%
+HypreIJ::init()                                  24     0.1864     0.1959     0.2051   0.20%
+FabArray::setVal()                             1300     0.1504     0.1674      0.198   0.20%
+amrex::average_down                             168    0.07357       0.13     0.1911   0.19%
+MLPoisson::fbfCells()_build                       5    0.08343     0.1371     0.1818   0.18%
+MLTraverseIndex::getTrIndex()                    28     0.1241     0.1439     0.1646   0.16%
+XVelBoundaryConditions()                        192     0.1224     0.1385     0.1559   0.15%
+ComputeFinalVelocityField()                     192     0.1143     0.1336     0.1553   0.15%
+Other                                         11071     0.5793     0.7661     0.8984   0.89%
+--------------------------------------------------------------------------------------------
+
+END REGION R_correction
+
+
+BEGIN REGION R_postcorrection
+
+---------------------------------------------------------------------------------------
+Name                                    NCalls  Excl. Min  Excl. Avg  Excl. Max   Max %
+---------------------------------------------------------------------------------------
+FillBoundary_finish()                      312     0.6237     0.6801     0.7957   0.79%
+FIVC_layer_work                            144     0.5553     0.6599     0.7087   0.70%
+FillBoundary_nowait()                      312     0.6188     0.6502     0.6886   0.68%
+FillInVelocityComponents()                  24    0.03567    0.08978     0.1249   0.12%
+ComputeCollocatedVelocityField()            24    0.06928    0.09184     0.1057   0.10%
+CollocatedVelBoundaryConditions()          192   0.001401   0.001624   0.001971   0.00%
+FillInVelocityComponents()_outerlayers      24   0.001118   0.001478   0.001783   0.00%
+FabArray::FillBoundary()                   312   0.001193   0.001331   0.001501   0.00%
+FIVC_layer_exchange                        144  0.0009197   0.001089   0.001277   0.00%
+incFSI::ComputeCutFaceVel()                 24  0.0002573  0.0002783  0.0003162   0.00%
+REG::R_postcorrection                       24  0.0001664  0.0001846   0.000226   0.00%
+Other                                      504     0.3181     0.3555     0.3926   0.39%
+---------------------------------------------------------------------------------------
+
+---------------------------------------------------------------------------------------
+Name                                    NCalls  Incl. Min  Incl. Avg  Incl. Max   Max %
+---------------------------------------------------------------------------------------
+REG::R_postcorrection                       24       2.53      2.533      2.537   2.52%
+incFSI::ComputeCutFaceVel()                 24       2.34      2.343      2.347   2.33%
+FillInVelocityComponents()                  24      1.738      1.746      1.755   1.74%
+FabArray::FillBoundary()                   312      1.259      1.333      1.447   1.44%
+FillInVelocityComponents()_outerlayers      24       1.39      1.416      1.441   1.43%
+CollocatedVelBoundaryConditions()          192     0.9648      1.033      1.143   1.13%
+FIVC_layer_exchange                        144     0.7136     0.7549     0.8325   0.83%
+FillBoundary_finish()                      312     0.6237     0.6801     0.7957   0.79%
+FIVC_layer_work                            144     0.5553     0.6599     0.7087   0.70%
+FillBoundary_nowait()                      312     0.6198     0.6512     0.6899   0.68%
+ComputeCollocatedVelocityField()            24     0.3359     0.3426     0.3507   0.35%
+Other                                      504     0.7042     0.7639     0.8206   0.81%
+---------------------------------------------------------------------------------------
+
+END REGION R_postcorrection
+
+
+BEGIN REGION R_prediction
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Excl. Min  Excl. Avg  Excl. Max   Max %
+--------------------------------------------------------------------------------------------
+FabArray::ParallelCopy_finish()                4680      1.389      1.552      1.723   1.71%
+FillBoundary_finish()                          1992      1.101      1.204      1.378   1.37%
+FillBoundary_nowait()                          1992     0.9795      1.089      1.181   1.17%
+FabArray::ParallelCopy_nowait()                4680     0.7667      0.888     0.9562   0.95%
+FIVC_layer_work                                 144     0.5499     0.6553     0.7045   0.70%
+ComputeIntermediateVelocity()                   192     0.4794     0.5794       0.64   0.64%
+FaceDivFree::interp()                          4694     0.2922     0.3758     0.4262   0.42%
+FabArray::setVal()                             2184     0.2767     0.3108      0.339   0.34%
+FabArrayBase::CPC::define()                    4095     0.1463     0.1785     0.2051   0.20%
+FillPatchTwoLevels (Array<MF*>)                 336     0.1208     0.1299     0.1447   0.14%
+FillInVelocityComponents()                       24    0.04589    0.09213     0.1238   0.12%
+ComputeCollocatedVelocityField()                 24    0.06924    0.09166     0.1036   0.10%
+FillPatchAroundBox_vel()                         48    0.02276    0.02852    0.03359   0.03%
+incFSI::AvgDownVelocity()                        24   0.006736   0.008663    0.01011   0.01%
+ZVelBoundaryConditions()                        600   0.003886   0.005255   0.006907   0.01%
+YVelBoundaryConditions()                        600   0.002823   0.004753   0.006714   0.01%
+XVelBoundaryConditions()                        600   0.002937   0.004599   0.006534   0.01%
+FabArray::ParallelCopy()                       4680   0.005588   0.005966   0.006339   0.01%
+FillPatchSingleLevel                           3168   0.003899   0.004262   0.004486   0.00%
+FabArray::FillBoundary()                       1992    0.00335   0.003645   0.003909   0.00%
+CollocatedVelBoundaryConditions()               192   0.001522   0.001704   0.002086   0.00%
+FillInVelocityComponents()_outerlayers           24   0.001159   0.001464   0.001785   0.00%
+FIVC_layer_exchange                             144   0.001024   0.001179   0.001397   0.00%
+incFSI::ComputeCutFaceVel()                      24  0.0003034  0.0003464  0.0003897   0.00%
+Scheme()_prediction                              24  0.0002565  0.0002923  0.0003195   0.00%
+REG::R_prediction                                24  0.0001356  0.0001713   0.000201   0.00%
+Other                                         13660     0.3117     0.4467     0.5949   0.59%
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Incl. Min  Incl. Avg  Incl. Max   Max %
+--------------------------------------------------------------------------------------------
+REG::R_prediction                                24      7.644      7.664      7.694   7.64%
+Scheme()_prediction                              24      7.644      7.664      7.694   7.64%
+FillPatchAroundBox_vel()                         48      4.081      4.157      4.257   4.23%
+FillPatchTwoLevels (Array<MF*>)                 336      2.974      3.019      3.054   3.03%
+FabArray::ParallelCopy()                       4680      2.496        2.6       2.72   2.70%
+incFSI::AvgDownVelocity()                        24      2.556      2.561      2.566   2.55%
+FabArray::FillBoundary()                       1992      2.234        2.3       2.44   2.42%
+incFSI::ComputeCutFaceVel()                      24      2.344      2.354      2.362   2.34%
+FillPatchSingleLevel                           3168        1.6      1.779      1.871   1.86%
+FillInVelocityComponents()                       24      1.739      1.751      1.763   1.75%
+FabArray::ParallelCopy_finish()                4680      1.389      1.552      1.723   1.71%
+FillInVelocityComponents()_outerlayers           24      1.387      1.414      1.441   1.43%
+FillBoundary_finish()                          1992      1.101      1.204      1.378   1.37%
+FillBoundary_nowait()                          1992     0.9832      1.093      1.185   1.18%
+CollocatedVelBoundaryConditions()               192       0.97      1.041      1.148   1.14%
+FabArray::ParallelCopy_nowait()                4680     0.8971      1.041      1.104   1.10%
+FIVC_layer_exchange                             144     0.7154     0.7577     0.8353   0.83%
+FIVC_layer_work                                 144     0.5499     0.6553     0.7045   0.70%
+ComputeIntermediateVelocity()                   192     0.4794     0.5794       0.64   0.64%
+XVelBoundaryConditions()                        600     0.4263     0.4601     0.4897   0.49%
+FaceDivFree::interp()                          4694     0.2922     0.3758     0.4262   0.42%
+YVelBoundaryConditions()                        600     0.4093      0.415     0.4201   0.42%
+ZVelBoundaryConditions()                        600     0.3969     0.4002     0.4031   0.40%
+ComputeCollocatedVelocityField()                 24     0.3414     0.3472     0.3558   0.35%
+FabArray::setVal()                             2184     0.2767     0.3108      0.339   0.34%
+FabArrayBase::CPC::define()                    4095     0.1463     0.1785     0.2051   0.20%
+Other                                         13660     0.5267     0.7008     0.8799   0.87%
+--------------------------------------------------------------------------------------------
+
+END REGION R_prediction
+
+
+BEGIN REGION R_regrid
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Excl. Min  Excl. Avg  Excl. Max   Max %
+--------------------------------------------------------------------------------------------
+FabArray::ParallelCopy_finish()                 167     0.2873     0.5312     0.6456   0.64%
+AmrMesh::MakeNewGrids()                           3     0.1718     0.2365     0.3212   0.32%
+incFSI::ErrorEst()                               21    0.04121    0.08887     0.2415   0.24%
+incFSI::RemakeInterface()                         5     0.0217    0.02699    0.03053   0.03%
+FillPatchSingleLevel                             90    0.02526    0.02706      0.029   0.03%
+GhostCellIdentification()                         2    0.01178    0.01272    0.01365   0.01%
+FillPatchTwoLevels (Array<MF*>)                  10   0.005691   0.005944   0.006306   0.01%
+incFSI::RemakeLevel()                             5   0.002418     0.0043   0.005622   0.01%
+TagBoxArray::mapPRD                              21  0.0004081  0.0004578   0.000493   0.00%
+FabArray::ParallelCopy()                        167   0.000389  0.0004188  0.0004671   0.00%
+Scheme()_regrid                                  12  7.181e-05  9.267e-05  0.0001382   0.00%
+REG::R_regrid                                    12  2.657e-05  3.319e-05   4.86e-05   0.00%
+Other                                          2027     0.3675     0.4133     0.4816   0.48%
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Incl. Min  Incl. Avg  Incl. Max   Max %
+--------------------------------------------------------------------------------------------
+REG::R_regrid                                    12      1.344      1.348      1.349   1.34%
+Scheme()_regrid                                  12      1.344      1.348      1.349   1.34%
+FabArray::ParallelCopy()                        167     0.3751     0.6283     0.7438   0.74%
+AmrMesh::MakeNewGrids()                           3     0.7094     0.7124     0.7132   0.71%
+FabArray::ParallelCopy_finish()                 167     0.2873     0.5312     0.6456   0.64%
+incFSI::RemakeLevel()                             5     0.6339     0.6353     0.6366   0.63%
+TagBoxArray::mapPRD                              21     0.1337     0.3833      0.497   0.49%
+incFSI::RemakeInterface()                         5     0.3039     0.3046     0.3049   0.30%
+incFSI::ErrorEst()                               21    0.04121    0.08887     0.2415   0.24%
+FillPatchSingleLevel                             90     0.2079     0.2143      0.219   0.22%
+FillPatchTwoLevels (Array<MF*>)                  10     0.2115     0.2129     0.2146   0.21%
+GhostCellIdentification()                         2     0.2039      0.204     0.2042   0.20%
+Other                                          2027     0.7061     0.7902     0.8956   0.89%
+--------------------------------------------------------------------------------------------
+
+END REGION R_regrid
+
+
+BEGIN REGION R_stageend
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Excl. Min  Excl. Avg  Excl. Max   Max %
+--------------------------------------------------------------------------------------------
+FabArray::ParallelCopy_finish()                2592     0.6417     0.7178     0.7705   0.77%
+FabArray::ParallelCopy_nowait()                2592     0.3945     0.4611     0.5054   0.50%
+FillBoundary_finish()                          1152     0.3315     0.3674     0.4029   0.40%
+FillBoundary_nowait()                          1152     0.2785     0.3269     0.3558   0.35%
+FillPatchTwoLevels (Array<MF*>)                 168    0.05676    0.06226    0.06938   0.07%
+FillPatchAroundBox_vel()                         24    0.01129    0.01373    0.01625   0.02%
+incFSI::AvgDownVelocity()                        24     0.0067   0.008604    0.01014   0.01%
+YVelBoundaryConditions()                        384   0.001748   0.003014   0.004443   0.00%
+XVelBoundaryConditions()                        384   0.001735   0.002845   0.004174   0.00%
+FabArray::ParallelCopy()                       2592   0.003001   0.003235   0.003426   0.00%
+FillPatchSingleLevel                           1584   0.001789   0.001976   0.002079   0.00%
+FabArray::FillBoundary()                       1152   0.001414   0.001548   0.001623   0.00%
+REG::R_stageend                                  24  9.811e-05  0.0001047   0.000114   0.00%
+Other                                         13267     0.3941     0.5056     0.6076   0.60%
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Incl. Min  Incl. Avg  Incl. Max   Max %
+--------------------------------------------------------------------------------------------
+REG::R_stageend                                  24      2.468      2.476      2.484   2.47%
+incFSI::AvgDownVelocity()                        24      2.468      2.476      2.484   2.47%
+FillPatchAroundBox_vel()                         24      1.897      1.906      1.915   1.90%
+FillPatchTwoLevels (Array<MF*>)                 168      1.388      1.413      1.429   1.42%
+FabArray::ParallelCopy()                       2592      1.221      1.257      1.314   1.30%
+FillPatchSingleLevel                           1584     0.7334     0.7775     0.8028   0.80%
+FabArray::ParallelCopy_finish()                2592     0.6417     0.7178     0.7705   0.77%
+FabArray::FillBoundary()                       1152     0.6738     0.6977     0.7183   0.71%
+FabArray::ParallelCopy_nowait()                2592     0.4592     0.5362     0.5764   0.57%
+FillBoundary_finish()                          1152     0.3315     0.3674     0.4029   0.40%
+FillBoundary_nowait()                          1152     0.2803     0.3287     0.3577   0.36%
+XVelBoundaryConditions()                        384     0.2379     0.2536     0.2684   0.27%
+YVelBoundaryConditions()                        384     0.2275     0.2306     0.2336   0.23%
+Other                                         13267     0.6686      0.793     0.9047   0.90%
+--------------------------------------------------------------------------------------------
+
+END REGION R_stageend
+
+
+BEGIN REGION R_stepend
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Excl. Min  Excl. Avg  Excl. Max   Max %
+--------------------------------------------------------------------------------------------
+FabArray::ParallelCopy_finish()                1308     0.3423     0.3915     0.4428   0.44%
+FabArray::ParallelCopy_nowait()                1308     0.2285     0.2633     0.2829   0.28%
+FillPatchTwoLevels (Array<MF*>)                  84    0.02848     0.0317    0.03569   0.04%
+FillPatchTwoLevels                               84   0.007739   0.008515   0.009363   0.01%
+FillPatchAroundBox_vel()                         12   0.005504   0.006671   0.008056   0.01%
+FillPatchAroundBox_Pressure()                    12   0.002289   0.002779   0.003288   0.00%
+FabArray::ParallelCopy()                       1308   0.001497    0.00163   0.001746   0.00%
+FillPatchSingleLevel                            972   0.001145   0.001283   0.001374   0.00%
+FabArray::FillBoundary()                        384  0.0005525  0.0005922  0.0006357   0.00%
+REG::R_stepend                                   12   4.87e-05    5.5e-05  6.261e-05   0.00%
+FillPatchAroundBox()                             12  4.622e-05  5.102e-05  5.805e-05   0.00%
+Other                                          7830     0.4111     0.5284     0.6236   0.62%
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+Name                                         NCalls  Incl. Min  Incl. Avg  Incl. Max   Max %
+--------------------------------------------------------------------------------------------
+REG::R_stepend                                   12      1.235      1.236       1.24   1.23%
+FillPatchAroundBox()                             12      1.235      1.236      1.239   1.23%
+FillPatchAroundBox_vel()                         12     0.9464     0.9492     0.9514   0.94%
+FabArray::ParallelCopy()                       1308     0.6671     0.7029     0.7575   0.75%
+FillPatchTwoLevels (Array<MF*>)                  84     0.6912     0.7022     0.7123   0.71%
+FillPatchSingleLevel                            972     0.4574     0.4866     0.4976   0.49%
+FabArray::ParallelCopy_finish()                1308     0.3423     0.3915     0.4428   0.44%
+FabArray::ParallelCopy_nowait()                1308      0.269     0.3098     0.3314   0.33%
+FillPatchAroundBox_Pressure()                    12     0.2835     0.2871     0.2927   0.29%
+FabArray::FillBoundary()                        384     0.2159     0.2265     0.2354   0.23%
+FillPatchTwoLevels                               84     0.2125     0.2145      0.216   0.21%
+Other                                          7830     0.6819     0.8401     0.9641   0.96%
+--------------------------------------------------------------------------------------------
+
+END REGION R_stepend
+Pinned Memory Usage:
+---------------------------------------------------------------------------------------------------------------------
+Name                            Nalloc  Nfree  AvgMem min  AvgMem avg  AvgMem max  MaxMem min  MaxMem avg  MaxMem max
+---------------------------------------------------------------------------------------------------------------------
+The_Pinned_Arena::Initialize()       8      8     146   B     150   B     157   B    8192 KiB    8192 KiB    8192 KiB
+---------------------------------------------------------------------------------------------------------------------
+
+Cpu Memory Usage:
+---------------------------------------------------------------------------------------------------------------------------------
+Name                                     Nalloc     Nfree  AvgMem min  AvgMem avg  AvgMem max  MaxMem min  MaxMem avg  MaxMem max
+---------------------------------------------------------------------------------------------------------------------------------
+incFSI::MakeNewLevelFromScratch()         12500     12500     320 MiB     340 MiB     363 MiB    1125 MiB    1202 MiB    1296 MiB
+incFSI::RemakeLevel()                      6630      6630     295 MiB     329 MiB     375 MiB     825 MiB     905 MiB    1018 MiB
+incFSI::RemakeInterface()                  3120      3120      95 MiB     107 MiB     123 MiB     231 MiB     258 MiB     293 MiB
+FillPatchAroundBox_vel()                  85317     85317      97 MiB     108 MiB     121 MiB     244 MiB     260 MiB     283 MiB
+incFSI::WriteFile()                         610       610    1574 KiB    1961 KiB    2610 KiB     241 MiB     254 MiB     268 MiB
+incFSI::MakeInterface()                    1446      1446      39 MiB      41 MiB      44 MiB     135 MiB     149 MiB     159 MiB
+MLTraverseIndex::getTrIndex()              1003      1003      73 MiB      84 MiB      94 MiB      99 MiB     110 MiB     128 MiB
+MLTraverseIndex::define(mask)              1628      1628      39 MiB      44 MiB      49 MiB     100 MiB     104 MiB     114 MiB
+FabArray::ParallelCopy_nowait()          166655    166655     280 KiB     372 KiB     434 KiB      38 MiB      81 MiB     111 MiB
+FillPatchAroundBox_Pressure()              9683      9683      27 MiB      30 MiB      33 MiB      80 MiB      85 MiB      92 MiB
+CFMask::define()                          19863     19863      12 MiB      12 MiB      14 MiB      30 MiB      32 MiB      34 MiB
+FillBoundary_nowait()                    139328    139328     550 KiB     921 KiB    1195 KiB      17 MiB      28 MiB      33 MiB
+incFSI::gridCover()_build                   577       577      13 MiB      14 MiB      15 MiB      28 MiB      30 MiB      33 MiB
+incFSI::WriteDataFile()                    3126      3126     148 KiB     157 KiB     172 KiB      27 MiB      28 MiB      30 MiB
+FillPatchTwoLevels (Array<MF*>)          792144    792144     449 KiB     475 KiB     492 KiB      20 MiB      21 MiB      22 MiB
+FillPatchSingleLevel                       5940      5940      19 KiB      20 KiB      21 KiB      19 MiB      20 MiB      21 MiB
+MLPoisson::solve()_assemble            10831404  10831404    9562 KiB      11 MiB      13 MiB      12 MiB      14 MiB      19 MiB
+incFSI::ErrorEst()                         6288      6288    8834   B      18 KiB      44 KiB      12 MiB      12 MiB      12 MiB
+MLPoisson::fillBoundaryFine()              6357      6357      39 KiB      52 KiB      62 KiB    6739 KiB    7375 KiB    8294 KiB
+FillPatchTwoLevels                        65330     65330      10 KiB      11 KiB      12 KiB    5750 KiB    5800 KiB    5856 KiB
+incFSI::AvgDownVelocity()                 36360     36360    5484   B    6238   B    6837   B    2565 KiB    2633 KiB    2798 KiB
+amrex::average_down                       13861     13861    2339   B    5044   B    7130   B    2464 KiB    2519 KiB    2672 KiB
+MLPoisson::fbfCells()_build             1181184   1181184     338 KiB     870 KiB    1356 KiB     756 KiB    1651 KiB    2538 KiB
+InterfaceAdvect::TubeIdentification()     13356     13356    6867   B    8191   B    9708   B    2212 KiB    2212 KiB    2212 KiB
+AmrMesh::MakeNewGrids()                     900       900    6678   B    7999   B    9366   B     793 KiB    1149 KiB    1468 KiB
+CellConservativeLinear::interp()          32665     32665     271   B     560   B     758   B     844 KiB    1098 KiB    1264 KiB
+OwnerMask()                                 450       450       0   B       0   B       0   B    8000   B      11 KiB      14 KiB
+TagBoxArray::mapPRD                         450       450       4   B       6   B      10   B    2000   B    2942   B    3800   B
+---------------------------------------------------------------------------------------------------------------------------------
+

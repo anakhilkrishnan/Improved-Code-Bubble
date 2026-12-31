@@ -1,0 +1,88 @@
+== Drop-medium: np96-oh5 against np96-ref5, expected: identical
+IDENTICAL
+InputR  IDENTICAL, all 259096320 values, ghost cells included
+Data.dat IDENTICAL
+Output/modes/bubble.dat IDENTICAL
+Output/modes/drop.dat IDENTICAL
+
+== Drop-medium: np24-t4-omp5 against np24-omp5, expected: identical
+IDENTICAL
+InputR  IDENTICAL, all 259096320 values, ghost cells included
+Data.dat IDENTICAL
+Output/modes/bubble.dat IDENTICAL
+Output/modes/drop.dat IDENTICAL
+
+== Drop-medium: np24-t4-omp5 against np96-ref5, expected: roundoff
+differs, relative to the field's largest value at most 1.0e-10 (w on level 1)
+InputR  DIFFERENT, relative to the field's largest value at most 1.0e-10 (w on level 1)
+    level 0  P                    766498 of      2097152 differ, at most 6.81e-11 in values up to 1.17e+00 (5.8e-11); ghost cells: 963425
+    level 0  bubble_Psi             6152 of      2097152 differ, at most 3.53e-13 in values up to 1.60e+01 (2.2e-14); ghost cells: 16975
+    level 0  drop_Psi             280611 of      2097152 differ, at most 6.75e-14 in values up to 1.60e+01 (4.2e-15); ghost cells: 287554
+    level 0  u                    897976 of      2162688 differ, at most 4.04e-12 in values up to 5.60e-02 (7.2e-11); ghost cells: 1079688
+    level 0  v                    897976 of      2162688 differ, at most 4.16e-12 in values up to 5.60e-02 (7.4e-11); ghost cells: 1079688
+    level 0  w                    897976 of      2162688 differ, at most 5.73e-12 in values up to 5.60e-02 (1.0e-10); ghost cells: 1079688
+    level 1  P                   6005826 of     16777216 differ, at most 6.82e-11 in values up to 1.27e+00 (5.4e-11); ghost cells: 7627623
+    level 1  bubble_Psi            43741 of     16777216 differ, at most 4.56e-13 in values up to 1.60e+01 (2.9e-14); ghost cells: 46722
+    level 1  drop_Psi            2050441 of     16777216 differ, at most 9.88e-14 in values up to 1.60e+01 (6.2e-15); ghost cells: 2570993
+    level 1  u                   7096719 of     17301504 differ, at most 4.41e-12 in values up to 5.74e-02 (7.7e-11); ghost cells: 8848951
+    level 1  v                   7096719 of     17301504 differ, at most 4.53e-12 in values up to 5.74e-02 (7.9e-11); ghost cells: 8848952
+    level 1  w                   7096718 of     17301504 differ, at most 5.90e-12 in values up to 5.74e-02 (1.0e-10); ghost cells: 8848946
+Data.dat DIFFERENT
+Output/modes/bubble.dat DIFFERENT
+Output/modes/drop.dat DIFFERENT
+
+== wall-medium: np96-oh5 against np96-ref5, expected: identical
+IDENTICAL
+InputR  IDENTICAL, all 276468280 values, ghost cells included
+Data.dat IDENTICAL
+
+== wall-medium: np24-t4-omp5 against np24-omp5, expected: identical
+IDENTICAL
+InputR  IDENTICAL, all 268172804 values, ghost cells included
+Data.dat IDENTICAL
+
+== wall-medium: np24-t4-omp5 against np96-ref5, expected: roundoff
+differs, relative to the field's largest value at most 5.4e-08 (v on level 7)
+InputR  DIFFERENT, relative to the field's largest value at most 5.4e-08 (v on level 7)
+    level 0  P                    196608 of       196608 differ, at most 1.91e-07 in values up to 8.87e+01 (2.1e-09)
+    level 0  bubble1_Psi              17 of       196608 differ, at most 5.49e-13 in values up to 6.27e+01 (8.8e-15)
+    level 0  u                    215040 of       215040 differ, at most 3.30e-10 in values up to 1.13e-01 (2.9e-09)
+    level 0  v                    227328 of       227328 differ, at most 1.38e-10 in values up to 1.13e-01 (1.2e-09)
+    level 0  w                    221184 of       225280 differ, at most 2.19e-10 in values up to 1.19e-01 (1.8e-09)
+    level 1  P                    131072 of       131072 differ, at most 2.18e-07 in values up to 9.99e+01 (2.2e-09); ghost cells: 382464
+    level 1  bubble1_Psi              72 of       131072 differ, at most 2.00e-12 in values up to 4.23e+01 (4.7e-14); ghost cells: 216
+    level 1  u                    139248 of       139264 differ, at most 4.92e-10 in values up to 1.73e-01 (2.9e-09); ghost cells: 399840
+    level 1  v                    139248 of       139264 differ, at most 2.26e-10 in values up to 1.73e-01 (1.3e-09); ghost cells: 399840
+    level 1  w                    135156 of       139264 differ, at most 3.00e-10 in values up to 1.83e-01 (1.6e-09); ghost cells: 394780
+    level 2  P                    131072 of       131072 differ, at most 2.48e-07 in values up to 9.99e+01 (2.5e-09); ghost cells: 382464
+    level 2  bubble1_Psi             301 of       131072 differ, at most 6.99e-12 in values up to 6.40e+01 (1.1e-13); ghost cells: 1051
+    level 2  u                    139064 of       139264 differ, at most 5.59e-10 in values up to 2.00e-01 (2.8e-09); ghost cells: 399400
+    level 2  v                    139064 of       139264 differ, at most 4.71e-10 in values up to 2.00e-01 (2.4e-09); ghost cells: 399400
+    level 2  w                    134999 of       139264 differ, at most 4.61e-10 in values up to 2.14e-01 (2.2e-09); ghost cells: 394264
+    level 3  P                    196608 of       196608 differ, at most 2.61e-07 in values up to 9.99e+01 (2.6e-09)
+    level 3  bubble1_Psi            1663 of       196608 differ, at most 1.75e-11 in values up to 6.40e+01 (2.7e-13)
+    level 3  u                    213040 of       215040 differ, at most 5.71e-10 in values up to 2.08e-01 (2.8e-09)
+    level 3  v                    225328 of       227328 differ, at most 6.42e-10 in values up to 2.08e-01 (3.1e-09)
+    level 3  w                    219184 of       225280 differ, at most 6.12e-10 in values up to 2.24e-01 (2.7e-09)
+    level 4  P                    262144 of       262144 differ, at most 2.63e-07 in values up to 9.99e+01 (2.6e-09)
+    level 4  bubble1_Psi            8973 of       262144 differ, at most 4.25e-11 in values up to 6.40e+01 (6.6e-13)
+    level 4  u                    271112 of       286720 differ, at most 6.86e-10 in values up to 2.24e-01 (3.1e-09)
+    level 4  v                    287496 of       303104 differ, at most 7.94e-10 in values up to 2.24e-01 (3.5e-09)
+    level 4  w                    283392 of       303104 differ, at most 7.49e-10 in values up to 2.38e-01 (3.1e-09)
+    level 5  P                    882632 of       884736 differ, at most 2.64e-07 in values up to 9.99e+01 (2.6e-09)
+    level 5  bubble1_Psi           55330 of       884736 differ, at most 1.21e-10 in values up to 6.40e+01 (1.9e-12)
+    level 5  u                    822676 of       949248 differ, at most 1.46e-09 in values up to 2.30e-01 (6.3e-09)
+    level 5  v                    847496 of       976896 differ, at most 1.95e-09 in values up to 2.30e-01 (8.5e-09)
+    level 5  w                    847488 of       976896 differ, at most 1.33e-09 in values up to 2.46e-01 (5.4e-09)
+    level 6  P                   4010655 of      4096000 differ, at most 2.65e-07 in values up to 1.02e+02 (2.6e-09); ghost cells: 5064439
+    level 6  bubble1_Psi          371687 of      4096000 differ, at most 2.46e-10 in values up to 6.40e+01 (3.8e-12); ghost cells: 452141
+    level 6  u                   3256684 of      4224000 differ, at most 2.09e-09 in values up to 2.31e-01 (9.1e-09); ghost cells: 4006552
+    level 6  v                   3256684 of      4224000 differ, at most 2.55e-09 in values up to 2.31e-01 (1.1e-08); ghost cells: 4006552
+    level 6  w                   3256700 of      4224000 differ, at most 2.38e-09 in values up to 2.51e-01 (9.5e-09); ghost cells: 4006524
+    level 7  P                  14193623 of     15171584 differ, at most 2.08e-07 in values up to 1.01e+02 (2.1e-09); ghost cells: 21540383
+    level 7  bubble1_Psi         2674753 of     15171584 differ, at most 5.12e-10 in values up to 6.40e+01 (8.0e-12); ghost cells: 3955147
+    level 7  u                  11061475 of     15693056 differ, at most 5.96e-09 in values up to 2.33e-01 (2.6e-08); ghost cells: 16593349
+    level 7  v                  11085092 of     15722496 differ, at most 1.26e-08 in values up to 2.33e-01 (5.4e-08); ghost cells: 16601548
+    level 7  w                  11097312 of     15738368 differ, at most 6.54e-09 in values up to 2.51e-01 (2.6e-08); ghost cells: 16605595
+Data.dat DIFFERENT
+

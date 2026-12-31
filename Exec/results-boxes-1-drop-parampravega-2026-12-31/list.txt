@@ -1,0 +1,21 @@
+# Box sizes, the drop (128^3 cells, and 256^3 on the fine level).  12 runs, about 15 minutes on 2 nodes.
+# Needs:  Tools/build.sh prof ; Tools/build.sh omp-hypre prof
+# AMReX cuts boxes smaller when a level has fewer of them than ranks. Left out: sizes that give the same boxes
+# as a smaller one (96 x 1 and 48 x 2 above 64; 24, 16 and 8 ranks above 128; everything above 256).
+nodes 2
+
+case Bubble-Drop tests/inputs.drop-medium PlotInt=-100000 ChkInt=-100000
+run        omp-hypre-prof   24 x 4   m32    amr.max_grid_size=32
+run        mpi-prof         96 x 1   m64    amr.max_grid_size=64
+run        omp-hypre-prof   48 x 2   m64    amr.max_grid_size=64
+run        omp-hypre-prof   24 x 4   m64    amr.max_grid_size=64
+run        omp-hypre-prof   16 x 6   m64    amr.max_grid_size=64
+run        omp-hypre-prof    8 x 12  m64    amr.max_grid_size=64
+run        omp-hypre-prof    4 x 24  m64    amr.max_grid_size=64
+run        omp-hypre-prof   24 x 4   m128   amr.max_grid_size=128
+run        omp-hypre-prof   16 x 6   m128   amr.max_grid_size=128
+run        omp-hypre-prof    8 x 12  m128   amr.max_grid_size=128
+run        omp-hypre-prof    4 x 24  m128   amr.max_grid_size=128
+run        omp-hypre-prof    4 x 24  m256   amr.max_grid_size=256
+roundoff   np4-t24-m256  np24-t4-m32
+delete-fields

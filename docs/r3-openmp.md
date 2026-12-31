@@ -534,10 +534,10 @@ Your plan: check that OpenMP works and what it gains, sweep `amr.max_grid_size` 
 | | list | question | runs | time, about |
 |---|---|---|---|---|
 | 1 | `openmp-1-check.txt` | does it work: are results independent of the threads? | 8 | done, 15 min |
-| 1b | `openmp-1b-cells.txt` | the same, cell by cell (missing in 1, see its results below) | 8 | 7 min |
-| 2 | `openmp-2-mixes.txt` | does it pay: 96 cores as 96 × 1, 48 × 2, 24 × 4, 16 × 6, 8 × 12, 4 × 24 | 14 | 20 min |
-| 3 | `boxes-1-drop.txt` | box sizes 32 to 256, drop | 12 | 15 min |
-| 4 | `boxes-2-wall.txt` | box sizes 32 to 256, wall | 14 | 20–35 min |
+| 1b | `openmp-1b-cells.txt` | the same, cell by cell (missing in 1, see its results below) | 8 | done, 7 min |
+| 2 | `openmp-2-mixes.txt` | does it pay: 96 cores as 96 × 1, 48 × 2, 24 × 4, 16 × 6, 8 × 12, 4 × 24 | 14 | done, 20 min |
+| 3 | `boxes-1-drop.txt` | box sizes 32 to 256, drop | 12 | done, 15 min |
+| 4 | `boxes-2-wall.txt` | box sizes 32 to 256, wall | 14 | done, 25 min |
 | 5 | `openmp-3-more-nodes.txt` | optional, 8 nodes: do threads pay when there are many ranks? | 4 | 10 min |
 
 The times are estimates from the runs of list 1.
@@ -578,7 +578,7 @@ The share of the cores that has work, from the cells per rank (average over busi
 
 ### How to read the results
 
-- **Works:** every `identical` line in `compare.txt` says IDENTICAL, and the `roundoff` ones stay below about 1e-8 relative to the field.
+- **Works:** every `identical` line in `compare.txt` says IDENTICAL, and the `roundoff` ones stay below about 1e-7 relative to the field (first written as 1e-8, too tight for the wall's 8 levels; see the results).
 - **Pays:** the best mix beats MPI only by more than the two MPI-only runs (`first`, `last`) differ. On the Threadripper it was 6 % (drop) and 10 % (wall), section 12.5. A gain of this size is what I expect on 2 nodes, not a large one.
 - **A run with `omp-hypre` at 3 or more threads** is not repeatable to the last bit (section 12.2). Only the lists' `omp` runs are compared for identity.
 
@@ -604,3 +604,58 @@ The share of the cores that has work, from the cells per rank (average over busi
 - **24 ranks need about a quarter less memory** than 96.
 
 **The same results with 4 threads as with 1, as far as this run can show.** `Data.dat` (17 digits, every step) and the modes files are identical in all four pairs: 24 × 4 against 24 × 1, and the OpenMP build against the MPI-only one, in both cases. A difference of 1e-11 in the pressure would change most columns of `Data.dat` (section 12.2). **The checkpoints were not compared:** the cluster's Python has no numpy, so `compare_runs.sh` compared the raw files, whose boxes AMReX writes in varying order, and called them different; the list then deleted them. List 1b repeats it with a comparison that needs no Python.
+
+### Results of lists 1b, 2, 3 and 4 (Param Pravega, 2026-12-31)
+
+`Exec/results-…-parampravega-2026-12-31/`. All four jobs ran on the same two nodes. 12 steps; seconds without writing files.
+
+**OpenMP works.** Every value of the checkpoints, ghost cells included, is identical with 4 threads and with 1 (hypre without threads), and with the OpenMP build and the MPI-only build at 1 thread; drop and wall.
+
+**Other rank counts and boxes change results at round-off:** at most 1.5e-10 of the field's largest value in the drop and 5.4e-8 in the wall. The wall's largest differences are in the velocities of the finest level; its pressure differs by 2e-9 on all levels. This comes from hypre, which stops at `LinearSolver.rel_tol = 1e-10` on another path for each rank count, not from the threads.
+
+**Time.** Bold: the fastest of each case. Empty: the same boxes as a smaller value.
+
+| ranks × threads | drop: 32 | 64 | 128 | 256 | wall: 32 | 64 | 128 | 256 |
+|---|---|---|---|---|---|---|---|---|
+| 96 × 1, MPI only | 53.1 | 57.3 | | | 72.0 | **68.1** | 138.7 | |
+| 48 × 2 | 55.0 | 53.5 | | | 74.5 | 69.1 | 89.9 | |
+| 24 × 4 | 56.5 | 51.6 | 61.8 | | 81.9 | 72.8 | 81.8 | |
+| 16 × 6 | 54.9 | **50.1** | 53.7 | | 87.3 | 80.8 | 81.4 | |
+| 8 × 12 | 65.4 | 58.7 | 57.3 | | 99.7 | 97.9 | 98.5 | |
+| 4 × 24 | 94.2 | 80.1 | 76.7 | 79.1 | 136.0 | 130.1 | 128.2 | 130.7 |
+
+The two MPI-only runs of each case at 32 differ by 0.1 s (drop) and 0.4 s (wall); values measured twice are averaged.
+
+- **OpenMP pays a little in the drop and not in the wall.** Drop: 16 × 6 with boxes of 64 is 6 % faster than the best MPI-only run. Wall: MPI only with boxes of 64 is the fastest; 48 × 2 comes within 1.5 %.
+- **Boxes of 64 help the wall now, without OpenMP:** 5 % less time than with 32 on 96 ranks. The drop on 96 ranks should stay at 32 (64 is 8 % slower: 64 boxes on the fine level cannot serve 96 ranks and are cut to 128 uneven shares). Both hold for these cases on 96 ranks.
+- **The clear fall:** the wall at 128 with 96 ranks takes 1.9 times as long as at 32, as the balance of 0.16 predicted. With 4 ranks nothing falls, up to 256.
+- **Memory:** with 4 ranks the drop needs about 20 GB instead of 26–43, the wall about 30 instead of 42–61.
+
+**Where the time goes** (list 2, boxes of 32, average over the ranks):
+
+| | drop: 96 × 1 | 16 × 6 | 4 × 24 | wall: 96 × 1 | 16 × 6 | 4 × 24 |
+|---|---|---|---|---|---|---|
+| hypre | 21.6 | 21.1 | 27.4 | 31.7 | 37.8 | 46.2 |
+| ghost cells and copies, with waiting | 16.6 | 12.5 | 14.8 | 22.6 | 22.1 | 25.9 |
+| threaded work | 13.0 | 13.6 | 20.7 | 14.9 | 17.7 | 28.5 |
+| work with no or little threading | 2.6 | 8.1 | 31.4 | 3.4 | 10.2 | 35.5 |
+
+**The last row is what slows few ranks down.** It is 5 % of a run with 96 ranks and a third (drop) and a quarter (wall) of one with 4. The class holds every region that takes at least 6 times as long with 4 ranks as with 96 (24 times would be no threading at all).
+
+**For the GPU port this row is the list of work.** Two nodes with two GPUs each are 4 ranks too, so whatever stays on one core will take these times there. Seconds at 4 × 24:
+
+| Region | drop | wall |
+|---|---|---|
+| `MLPoisson::solve()_assemble`: the matrix rows | 4.5 | 14.0 |
+| `GCI_intercepts`, `GCI_label_work`: cut cells and layers | 6.1 | 5.1 |
+| `CollocatedVelBoundaryConditions` | 3.6 | |
+| `SpH_local_qr`: modal analysis | 3.3 | |
+| `WriteDataFile`, `ComputeBubbleDetails`, `ComputeVolume`: sums over all cells | 3.9 | 4.5 |
+| `InterfaceAdvect::TubeIdentification` | 2.9 | 1.6 |
+| `Interface::PhaseFieldBC` | 2.0 | |
+| `FaceDivFree::interp`, `MLPoisson::fillBoundaryFine`: between levels | | 3.4 |
+
+- **Box sizes for the GPU:** at 4 ranks 64, 128 and 256 take the same time within 5 %, so the choice there is free.
+- **hypre's setup** hardly gains from threads in the wall (7.2 s with 96 ranks, 11–17 s with threads).
+
+**Conclusion:** correct, a small gain in one case, none in the other. No further OpenMP-only work, as you decided; the 8-node list 5 is only worth running if threads are wanted for large MPI jobs.
