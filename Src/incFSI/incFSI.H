@@ -29,6 +29,7 @@ Date: Mon Dec 21 16:40:52 2020
 
 #include <PhysicalBCFill.H>
 #include <BoundaryTable.H>
+#include <FitStore.H>
 
 #include <AMReX_AmrCore.H>
 
@@ -253,6 +254,14 @@ public:
 
 	/************************************************************************/
 
+	//! functions with kernels in them, which the CUDA compiler wants public
+	//! the level's grids as a mask, 1 where they cover a cell (data: grid_cover_). always: also with ghost.grid_cover = 0
+	const amrex::iMultiFab *gridCover(int lev, bool always = false);
+	//! R1-1: give every outer-layer cell of the new geometry its pattern's fit, computing the fits of new patterns
+	void assignOuterFitPatterns(int lev);
+	//! ghost.cut_fit_cache = 3: the cut cells of an interface with their fits, made at the first call for a geometry
+	CutFits &cutFits(int lev, int isolid, bool want_p);
+
 private:
 	/****************************   data    *********************************/
 
@@ -378,9 +387,9 @@ private:
 	//! ghost.outer_fit_pattern_keep assignments is dropped (recomputed, identically, if its pattern returns)
 	struct OuterFitPattern
 	{
-		std::vector<std::uint16_t> cells; //! R1-1b: stencil cells as indices t of the (2r+1)^3 block around the cell
-		                                  //! (x fastest), in collection order (ghostVelocity::applyCachedFitPattern)
-		std::vector<double> w9;           //! R1-1b: the 9N weights point by point, w9[9 i + 3 a + comp]
+		Shared<std::uint16_t> cells;      //! R1-1b: stencil cells as indices t of the (2r+1)^3 block around the cell
+		                                  //! (x fastest), in collection order (applyLayerFit in FitStore.H)
+		Shared<double> w9;                //! R1-1b: the 9N weights point by point, w9[9 i + 3 a + comp]
 		long used = 0;                    //! R1-1c: the latest assignment (outer_fit_patterns_gen_) that used it
 		bool deficient = false;           //! its cells do not determine a quadratic (ghostVelocity::outerFitDeficient)
 	};
@@ -396,11 +405,15 @@ private:
 	long outer_fit_patterns_new_ = 0;  //! R1-1: patterns added in the latest geometry (summed over ranks)
 	long outer_fit_patterns_gen_ = 0;  //! R1-1c: number of assignOuterFitPatterns calls so far
 	long outer_fit_patterns_evicted_ = 0; //! R1-1c: patterns dropped after the latest assignment
-	//! R1-1: give every outer-layer cell of the new geometry its pattern's fit, computing the fits of new patterns
-	void assignOuterFitPatterns(int lev);
 	//! R1-1: true if every stencil offset on level lev is an exact integer (dx a power of two, prob_lo a multiple of dx/2)
 	bool outerFitOffsetsExact(int lev) const;
 	std::vector<std::vector<std::vector<OuterFitEntry>>> outer_fit_cache_; //! [local box][layer][cell]
+	//! Round 3, GPU step 4 (FitStore.H; docs/r3-gpu-port.md, section 7): the same cells with their patterns as one flat list,
+	//! for the geometry of outer_fit_cache_; and the cut cells' fits in reduced form, per level and interface
+	LayerFits layer_fits_;
+	std::vector<std::vector<CutFits>> cut_fits_;
+	std::vector<BlockOffsets> offsets_U_, offsets_P_;   //! per level
+	Shared<double> fit_basis_;                          //! cutfit::Tables::f where kernels can read it
 	amrex::Vector<long> geom_epoch_;   //! incremented by GhostCellIdentification(lev)
 	long outer_fit_cache_epoch_ = -1;
 	int outer_fit_cache_lev_ = -1;
@@ -440,7 +453,6 @@ private:
 	//! 1 where grids[lev] covers the cell, on PMask[lev]'s layout including its ghost cells; rebuilt when the grids or the
 	//! layout change. Replaces BoxArray::contains in the cut-cell stencil search (ghost.grid_cover, default 1; bit-identical).
 	//! Returns nullptr when switched off.
-	const amrex::iMultiFab *gridCover(int lev);
 	amrex::Vector<std::unique_ptr<amrex::iMultiFab>> grid_cover_;
 	amrex::Vector<amrex::BoxArray> grid_cover_ba_;
 	//amrex::LayoutData< std::array<std::vector<amrex::IntVect>, 12> > Index_Additional_Layers_LD;

@@ -129,10 +129,11 @@ void MLPoisson::addGhostContro
 {
     amrex::Box bx(gcell, gcell);
     bx.grow(stencil_);
+    const amrex::Real *const wts = icpt.interpolationWeights();
     //! set the rhs contro from interpolation wts corresponding to cut pts
     for (int i = 0; i < icpt.n_intercepts; i++)
     {
-        source += -icpt.Interpolation_weights[i] * icpt.P[i] * fact;
+        source += -wts[i] * icpt.P[i] * fact;
     }
 
     int i = icpt.n_intercepts;
@@ -143,7 +144,7 @@ void MLPoisson::addGhostContro
         //! the coverage array gives the same answer as ba.contains for every cell (iv is within stencil_ + 1 of vbx)
         if (mask(iv) == 1 && (cover ? (*cover)(iv) != 0 : (vbx.contains(iv) || ba.contains(iv))))
         {
-            row.add(cellid(iv), icpt.Interpolation_weights[i] * fact);
+            row.add(cellid(iv), wts[i] * fact);
             i++;
         }
     }

@@ -64,6 +64,7 @@ public:
 	int stencilSize() const { return stencilSize_; }
 	//! The stencil rule of the outer-layer fits: a cell of layer `layer` uses a neighbour whose pmask value is pm
 	//! if this returns true (used by setOuterLayerData and by incFSI::OuterFitPatternStats)
+	AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 	static bool inOuterLayerStencil(int layer, int pm)
 	{
 		return (layer == 0) ? (pm >= 1 && pm <= 20) : (pm >= 1 && pm <= 99 + layer);
@@ -100,15 +101,9 @@ public:
 	//! apply cached weights: U(cell, a) = sum_i sum_comp wts[(a*3+comp)*N+i] * U(pts[i], comp)
 	static void applyCachedFit(const amrex::IntVect &cell, amrex::Array4<amrex::Real> const &U,
 	                           const std::vector<amrex::IntVect> &pts, const std::vector<double> &wts);
-	//! R1-1b: the weighted sums of a stencil pattern (docs/r1-1-outer-fit-pattern-reuse.md, section 9).
-	//! u points to U(cell, 0) and ns is U's component stride. The pattern's N stencil cells are given by their
-	//! indices t in the (2r+1)^3 block around the cell (t = (i+r) + (j+r)(2r+1) + (k+r)(2r+1)^2, ascending, the
-	//! collection order), and tab[t] is that block cell's offset in U (outerFitOffsetTable). w9 holds the weights
-	//! point by point, w9[9 i + 3 a + comp] = wts[(3 a + comp) N + i] in applyCachedFit's layout. Every output gets
-	//! the same products, summed in the same order, as applyCachedFit; the three outputs share one pass.
-	static void applyCachedFitPattern(amrex::Real *u, amrex::Long ns, const amrex::Long *tab,
-	                                  const std::uint16_t *cells, const double *w9, int N);
-	//! R1-1b: tab[t] = offset in U of the cell (i, j, k) of the (2r+1)^3 block (index t as above), for U's strides.
+	//! R1-1b: the weighted sums of a stencil pattern (docs/r1-1-outer-fit-pattern-reuse.md, section 9) are in
+	//! FitStore.H (applyLayerFit)
+	//! R1-1b: tab[t] = offset in U of the cell (i, j, k) of the (2r+1)^3 block (t = (i+r) + (j+r)(2r+1) + (k+r)(2r+1)^2), for U's strides.
 	//! c is any cell of U whose neighbours at +1 in y and in z are also in U (the strides are read there)
 	static void outerFitOffsetTable(int r, amrex::Array4<amrex::Real const> const &U, const amrex::IntVect &c,
 	                                std::vector<amrex::Long> &tab);

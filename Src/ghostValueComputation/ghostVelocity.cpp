@@ -2002,32 +2002,6 @@ void ghostVelocity::outerFitOffsetTable(int r, amrex::Array4<amrex::Real const> 
             for (int i = -r; i <= r; i++, t++) tab[t] = i + j * js + k * ks;
 }
 
-void ghostVelocity::applyCachedFitPattern
-(
-    amrex::Real *u,
-    amrex::Long ns,
-    const amrex::Long *tab,
-    const std::uint16_t *cells,
-    const double *w9,
-    int N
-)
-{
-    //! the products and the order of the sums of applyCachedFit, output by output: s_a = s_a + ((w_au u + w_av v) + w_aw w)
-    //! for i = 0, 1, ..., N-1. The cell is not in its own stencil, so writing the outputs at the end changes nothing.
-    double s0 = 0.0, s1 = 0.0, s2 = 0.0;
-    for (int i = 0; i < N; i++, w9 += 9)
-    {
-        const amrex::Real *q = u + tab[cells[i]];
-        const double a = q[0], b = q[ns], c = q[2 * ns];
-        s0 += w9[0] * a + w9[1] * b + w9[2] * c;
-        s1 += w9[3] * a + w9[4] * b + w9[5] * c;
-        s2 += w9[6] * a + w9[7] * b + w9[8] * c;
-    }
-    u[0] = s0;
-    u[ns] = s1;
-    u[2 * ns] = s2;
-}
-
 void ghostVelocity::outerLayerPatternWeights
 (
     const amrex::IntVect &cell,

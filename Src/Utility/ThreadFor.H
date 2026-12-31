@@ -21,7 +21,9 @@
 	GPU builds run amrex::ParallelFor(n, f): f must then be a GPU kernel
 	([=] AMREX_GPU_DEVICE, no CPU pointers, no members). Loops that are not
 	kernels use cpuFor and cpuBoxFor, which run on the CPU in every build,
-	with threads if the build has OpenMP.
+	with threads if the build has OpenMP. threadForDynamic and cpuForDynamic
+	do the same for items of uneven cost: each thread takes a few items at a
+	time instead of one fixed share.
 
 	threadForMax(n, f) does the same with f returning a value, and returns
 	the largest value, or 0 if there is none (all values must be >= 0). A
@@ -145,6 +147,35 @@ void threadFor(int n, F const &f)
 	amrex::ParallelFor(n, f);
 #else
 	cpuFor(n, f);
+#endif
+}
+
+//! f(m) for m = 0 .. n-1 on the CPU in every build; threads take the next `chunk` items as they get free: for items of
+//! uneven or large cost (a fit per item, say)
+template <typename F>
+void cpuForDynamic(int n, int chunk, F const &f)
+{
+#if defined(AMREX_USE_OMP)
+	if (n > chunk && amrex::OpenMP::get_max_threads() > 1 && !amrex::OpenMP::in_parallel())
+	{
+#pragma omp parallel for schedule(dynamic, chunk)
+		for (int m = 0; m < n; m++) { f(m); }
+		return;
+	}
+#endif
+	amrex::ignore_unused(chunk);
+	for (int m = 0; m < n; m++) { f(m); }
+}
+
+//! a GPU kernel over the items of a list in a GPU build, cpuForDynamic in a CPU build
+template <typename F>
+void threadForDynamic(int n, int chunk, F const &f)
+{
+#if defined(AMREX_USE_GPU)
+	amrex::ignore_unused(chunk);
+	amrex::ParallelFor(n, f);
+#else
+	cpuForDynamic(n, chunk, f);
 #endif
 }
 

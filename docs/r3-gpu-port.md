@@ -8,12 +8,12 @@ This note goes with entries 0058 and later of `CHANGES.md`. The plan behind it i
 |---|---|---|
 | 1 | the loops that were "pretty much ready" (section 5) | done |
 | 2 | boundary conditions, coarse/fine ghost cells, solution, cell numbers (section 4) | done |
-| 3 | `gpu` flavour in the toolkit, hypre on the GPU, first runs (section 6) | written; waits for the first run on a real GPU |
-| 4 | the cut-cell record as flat arrays, then the fits | see section 7 |
+| 3 | `gpu` flavours in the toolkit, hypre on the GPU, first runs (section 6) | built and linked here; waits for the first run on a real GPU |
+| 4 | the fits near the interface as flat arrays; their passes as kernels (section 7) | the passes are done; finding the cut cells and computing the fits stay on the CPU for now |
 
 **On the CPU nothing changes in the results:** bit for bit the same as before, with and without threads (section 9).
 
-**On a GPU the results agree with the CPU's to round-off.** I have no GPU here. I ran the GPU version of the code on a CPU instead, through another of AMReX's GPU backends (section 9.2). That tests the logic of every kernel. It does not test NVIDIA's compiler at run time, the memory of a real GPU, or speed.
+**On a GPU the results should agree with the CPU's to round-off.** I have no GPU here, so this is for your first runs to confirm. I ran the GPU version of the code on a CPU instead, through another of AMReX's GPU backends (section 9.2). That tests the logic of every kernel. It does not test NVIDIA's compiler at run time, the memory of a real GPU, or speed.
 
 ## 2. One source for CPU, threads and GPU
 
@@ -140,7 +140,14 @@ Tools/build.sh gpu-omp prof             the same, with OpenMP for the loops that
 
 cd Exec/Bubble-Drop
 ../../Tools/submit_test.sh --runs 1 tests/inputs.drop-small gpu1          one job on the GPU nodes, one rank per GPU
-Tools/submit_list.sh Tools/lists/gpu-1-first.txt                          the first tests as one job
+```
+
+Or all first tests as two jobs, from the top folder:
+
+```
+Tools/build.sh prof                                      if there is no recent CPU program
+Tools/submit_list.sh Tools/lists/gpu-0-reference.txt     4 CPU runs on 2 nodes, their checkpoints are kept
+Tools/submit_list.sh Tools/lists/gpu-1-first.txt         8 runs on one GPU node, compared with them
 ```
 
 The first build takes long: nvcc needs several times as long as g++, and AMReX and hypre are built once per compiler and CUDA version.
@@ -153,6 +160,8 @@ The first build takes long: nvcc needs several times as long as g++, and AMReX a
 - **AMReX** is built with `USE_GPU_RDC = FALSE`: the GPU code of each file is complete by itself, so the program links with the ordinary linker.
 - **hypre** is built with `--with-cuda --enable-mixedint` (64-bit row numbers).
 - **`Tools/nvcc_as_cxx.sh`** stands in for the compiler. Our `GNUmakefile` has one variable for the compiler; CUDA needs nvcc to compile and mpicxx to link. The script does the one or the other, so the `GNUmakefile` stays as it is.
+- **hypre asks for a memory library, Umpire, from version 3.0 on.** It keeps GPU memory for reuse, because asking the driver for each array is slow. Our code gives hypre such a pool from AMReX (`HypreIJ.cpp`), so hypre is built `--without-umpire` and there is one library less to install. The pool is separate from AMReX's own, because both sides run their kernels independently of each other.
+- **NVIDIA's HPC SDK keeps its libraries in two places,** and hypre's `configure` looks in one. `build.sh` makes a folder of links for it, `bubble-deps/cuda-<version>-links`.
 - **Only our own GPU builds of the libraries are used,** those in `bubble-deps/`. An install does not show all of its GPU options.
 
 ### 6.3 Settings that every GPU run gets
@@ -174,11 +183,60 @@ The job scripts add them to the run's copy of the inputs file (`gpu_settings` in
 
 ### 6.5 What still runs on the CPU in a GPU build
 
-Everything of category 3 in `docs/r3-gpu-scan.md`: finding cut cells and filling their record, the fits, the outer layers, the matrix rows, the modal analysis, `Algoim`; and section 4.5. These loops read fields that the GPU has just written. The memory pages travel to the CPU and back each time, which is slow. **So the first GPU runs will be correct, not fast.** `gpu-omp` gives these loops threads.
+Of category 3 in `docs/r3-gpu-scan.md`: finding cut cells and filling their record, computing the fits (not applying them, section 7), the matrix rows, the forces, the modal analysis, `Algoim`; and section 4.5. Most of these loops read fields that the GPU has just written. The memory pages travel to the CPU and back each time, which is slow. **So the first GPU runs will be correct, not fast.** `gpu-omp` gives these loops threads.
 
-## 7. Step 4: the cut cells
+## 7. Step 4: the fits near the interface
 
-*(written with the entry that does it)*
+### 7.1 The idea
+
+After the interface has moved, each cut cell and each cell of the 15 outer layers gets a least-squares fit. That is done once per geometry. Then come several **passes** over the velocity and the pressure, and in each pass a cell's new value is a sum: *stencil values times stored numbers*.
+
+The passes read and write the fields. The making of the fits mostly works on small matrices. So the passes belong on the GPU first: otherwise the fields near the interface travel to the CPU and back in every pass.
+
+What stood in the way was the storage. The stored numbers sat in small arrays, several for each cell, inside the cell's record (`InterceptData`). A GPU cannot follow those.
+
+### 7.2 The flat arrays (`Src/ghostValueComputation/FitStore.H`)
+
+One array per quantity for all cells; each cell knows where its part begins.
+
+**`CutFits`: the cut cells of one interface on one level** (for `ghost.cut_fit_cache = 3`, your setting):
+
+| array | per cell | written by | read by |
+|---|---|---|---|
+| `cell` | index, box, number of crossings `m`, stencil size `N`, where its parts begin | CPU, once per geometry | kernels |
+| `stencil` | `N` block numbers of 2 bytes | CPU | kernels |
+| `X` | 30 × (3 + `m`) numbers: velocity | CPU | velocity pass |
+| `w` | `m + N` numbers: pressure | CPU | pressure pass, matrix |
+| `P` | 6 places: interface pressure | CPU, each pass | pressure pass |
+| `stress` | 6 places: normal stress at the crossings | velocity pass | CPU, each pass |
+| `moments` | 46 numbers for the measured `Max_P_Comp`, `Max_Vel_Comp` | both passes | CPU, once per step |
+
+**`LayerFits`: the cells of the outer layers.** A cell's fit depends only on the pattern of its stencil, and the patterns were already kept in a dictionary. Now a flat list has, for each cell, where its pattern's stencil and weights are. The list is made once per geometry; before, it was put together again for each of the 15 layers in each pass.
+
+**Where this lies:** on a GPU in *managed* memory, which moves to whoever reads it. The weights are written once by the CPU and then stay on the GPU. What goes back and forth in each pass is small: at most 12 numbers per cut cell.
+
+### 7.3 What runs where now
+
+| part | before | now, in a GPU build |
+|---|---|---|
+| reading the stencils off the masks (cut cells, outer layers) | CPU | **GPU**, one bit per block cell |
+| computing the fits and new patterns | CPU | CPU, from these bits, with threads |
+| velocity and pressure passes at the cut cells | CPU | **GPU** |
+| the 15 outer layers of each velocity pass | CPU | **GPU**, one kernel per layer |
+| interface pressure (`SetInterfacePressureVel`) | CPU | CPU: it uses the records only, no field |
+| cells with too few stencil cells (`recursive_order_drop.dat`) | CPU | CPU, the direct fit as before |
+| finding the cut cells and their crossings | CPU | CPU |
+| matrix rows, forces, modal analysis | CPU | CPU |
+
+The arithmetic of the passes is the old one, operation by operation, so the CPU's results are the same bit for bit.
+
+**Other settings.** `ghost.cut_fit_cache` 0, 1 and 2, `ghost.outer_fit_patterns = 0` and the `..._verify` settings work as before, on the CPU, in a GPU build too. For a GPU run keep `cut_fit_cache = 3` and `outer_fit_patterns = 1`, as in the inputs files.
+
+### 7.4 What is left of step 4
+
+- **Finding the cut cells** (`GhostCellIdentification`) reads the level set and writes the mask, once per stage. It is in the form "mark, count, fill" already (0057); its record is still filled on the CPU.
+- **Computing the fits on the GPU.** The functions for it (`cutFitPoly.H`) are written so that they can run there. They need about 8 KB of scratch space per cell.
+- **The matrix rows** next to the interface are step 5.
 
 ## 8. Noticed on the way, left as it is
 
@@ -191,6 +249,8 @@ None of these was changed, because each would change results or is not ours to d
 
 ## 9. How it was checked
 
+All of this was done after steps 1 and 2 (0058) and again after step 4 (0059).
+
 ### 9.1 On the CPU
 
 Compared with `fae452a`, the commit before entry 0057, byte by byte: checkpoints with ghost cells, plot files, `Data.dat`, modal amplitudes.
@@ -200,6 +260,7 @@ Compared with `fae452a`, the commit before entry 0057, byte by byte: checkpoints
 | `drop-film` (all steps) | identical | identical |
 | `drop-small`, 3 steps, with plot files | identical | identical |
 | `wall-small`, 3 steps, with plot files | identical | identical |
+| `drop-film` with other settings of the fits: `ghost.cut_fit_cache` 0, 1, 2; `grid_cover = 0`; `outer_fit_patterns = 0`; `outer_fit_cache = 0`; `outer_fit_cache_verify = 1` | identical | identical |
 
 ### 9.2 The GPU version, run on a CPU
 
@@ -220,7 +281,11 @@ So the GPU version differs from the CPU version no more, and mostly far less, th
 
 ### 9.3 With NVIDIA's compiler
 
-nvcc 12.9 for the A100 compiles all source files with the strict checks of section 3. What the kernels take along was also listed automatically, by type, for all 84 kernels: numbers, boxes, small arrays, array descriptors, and pointers of 15 names, which all point to GPU memory. No kernel takes a pointer to the grid's geometry, a `std::vector`, or `this`. (The few kernels that exist only in GPU builds are not in this list; those I checked by eye.)
+nvcc 12.9 for the A100 compiles all source files with the strict checks of section 3. With the toolkit's `gpu prof` flavour the program also links, with AMReX 26.12 and hypre 3.1.0, both built with CUDA. Started here, it finds all its libraries and stops with AMReX's message that there is no CUDA driver.
+
+(One exception, corrected in 0059: commit `9d647b8`, entry 0058, does not compile for CUDA. `gridCover` had become a kernel after my last check, in a private function.)
+
+What the kernels take along was also listed automatically, by type, for all 89 kernels: numbers, boxes, small arrays, array descriptors, and pointers. I followed each pointer to where it is set: all of them lead to GPU or managed memory. No kernel takes a pointer to the grid's geometry, a `std::vector`, or `this`. (The few kernels that exist only in GPU builds are not in this list; those I checked by eye.)
 
 ### 9.4 Time on the CPU
 
@@ -234,4 +299,4 @@ One core, MPI-only build, 4 steps, the smaller time of two runs. "Before" is 005
 | `CollocatedVelBoundaryConditions` | 1.08 | 0.77 | – | – |
 | `fillBoundaryFine` | – | – | 0.30 | 0.05 |
 
-No region is slower beyond the noise. With one core this was not the aim: the gain is in the runs with many threads per rank, where the boundary conditions, the masks and the reductions had none. The list `Tools/lists/openmp-4-after-0057.txt` measures the state before this change; the same list with a new program will show the difference.
+No region is slower beyond the noise. Step 4 (0059), measured the same way: the cut-cell fits 5.6 → 4.8 s (drop) and 1.9 → 1.6 s (wall), the outer layers unchanged. With one core this was not the aim: the gain is in the runs with many threads per rank, where the boundary conditions, the masks and the reductions had none. The list `Tools/lists/openmp-4-after-0057.txt` measures the state before this change; the same list with a new program will show the difference.

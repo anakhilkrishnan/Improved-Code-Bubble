@@ -77,17 +77,13 @@ struct InterceptData
 	/// rank that evaluates the fit (the owner, or with the distribution the helper's CutRemoteEntry)
 	std::shared_ptr<CutFitFactors> vel_fac, p_fac;
 	/// ghost.cut_fit_cache = 3 (ghostValueComputation/cutFitPoly.H, docs/r3-cut-cell-poly.md): the fits of this geometry in
-	/// reduced form. poly: 0 not built yet, 1 built, -1 this cell keeps the direct fits (too few or badly placed fluid cells).
-	/// poly_cells: the stencil cells, as indices in the (2 stencil + 1)^3 block; vel_poly: 30 x (3 + n_intercepts) numbers.
-	/// The pressure fit needs nothing more: its value at the cell is Interpolation_weights times the pressures
+	/// reduced form. poly: 0 not built yet, 1 built, -1 this cell keeps the direct fits (too few or badly placed fluid
+	/// cells). The numbers are in flat arrays for all cut cells (ghostValueComputation/FitStore.H); poly_w: this cell's
+	/// pressure weights there, for the matrix
 	int poly = 0;
-	std::vector<std::uint16_t> poly_cells;
-	std::vector<double> vel_poly;
-	/// What the fits were given in their latest passes, for the measured values P_comp, U_comp, V_comp and W_comp
-	/// (incFSI::measureCutFits): the 30 moments of u, v, w (poly_seen bit 1); the 10 moments of P and the interface
-	/// pressures (bit 2). A bit is cleared once its values are measured
-	std::vector<double> poly_rhs;
-	int poly_seen = 0;
+	const double *poly_w = nullptr;
+	/// the weights of the ghost pressure: of the interface pressures at the crossings, then of the stencil cells
+	const amrex::Real *interpolationWeights() const { return poly_w ? poly_w : Interpolation_weights.data(); }
 	/// ghost.singular_check = 1: the fits this cell got
 	CutFitChoice vel_choice, p_choice;
 
@@ -97,15 +93,14 @@ struct InterceptData
 	void renew()
 	{
 		auto reals = std::make_tuple(std::move(Interpolation_weights), std::move(vel_fit_w), std::move(p_fit_w), std::move(vel_sol),
-		                             std::move(p_sol), std::move(vel_poly), std::move(poly_rhs));
-		auto cells = std::make_tuple(std::move(vel_pts), std::move(p_pts), std::move(poly_cells));
+		                             std::move(p_sol));
+		auto cells = std::make_tuple(std::move(vel_pts), std::move(p_pts));
 		*this = InterceptData();
-		std::tie(Interpolation_weights, vel_fit_w, p_fit_w, vel_sol, p_sol, vel_poly, poly_rhs) = std::move(reals);
-		std::tie(vel_pts, p_pts, poly_cells) = std::move(cells);
-		for (auto *v : {&Interpolation_weights, &vel_fit_w, &p_fit_w, &vel_sol, &p_sol, &vel_poly, &poly_rhs}) v->clear();
+		std::tie(Interpolation_weights, vel_fit_w, p_fit_w, vel_sol, p_sol) = std::move(reals);
+		std::tie(vel_pts, p_pts) = std::move(cells);
+		for (auto *v : {&Interpolation_weights, &vel_fit_w, &p_fit_w, &vel_sol, &p_sol}) v->clear();
 		vel_pts.clear();
 		p_pts.clear();
-		poly_cells.clear();
 	}
 
 	/// ghost.singular_check = 1: zero in everything a fit or SetInterfacePressureVel writes later. A new cut cell

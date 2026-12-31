@@ -1001,3 +1001,24 @@ Each entry gives:
   - Time with one core, MPI only: no region slower than before.
 - **Not tested:** a real GPU; more than 2 cores.
 - **Noticed, left as it is** (note, section 8): the z faces' mask in `ComputeMasks` looks at the cell below in y; the cell volume in the kinetic energy; `queryMinMax`; the second ghost layer in `PhysicalBCFill`.
+
+## 0059: GPU port, step 4, first part: the passes of the fits near the interface as kernels over flat arrays (2027-01-01)
+
+- **Commit:** "GPU port, step 4, first part: the fits near the interface as flat arrays, their passes as kernels", on `main`
+- **Item:** your request of 2026-12-31, step 4 of `docs/r3-gpu-scan.md`, section 8; R3-14.
+- **Read first:** `docs/r3-gpu-port.md`, section 7.
+- **Files:** `Src/ghostValueComputation/FitStore.H` (new), `Src/ghostValueComputation/ghostVelocity.H`, `ghostVelocity.cpp`, `Src/incFSI/incFSI.H`, `Src/incFSI/incFSI_interface.cpp`, `Src/Interface/InterceptData.H`, `Src/MLPoisson/MLPoisson_solve.cpp`, `Src/Utility/ThreadFor.H`; `docs/r3-gpu-port.md`; `PROGRESS.md`; `CHANGES.md`.
+- **Why:** each step makes several passes over velocity and pressure in which every cut cell and every cell of the 15 outer layers gets a weighted sum of its neighbours. These loops read and write the fields. On the CPU they would pull the fields near the interface off the GPU in every pass.
+- **What:**
+  - **Flat arrays:** the numbers of the fits lie in one array per quantity for all cells (`CutFits`, `LayerFits`), no longer in small arrays inside each cell's record. The record keeps a pointer to its pressure weights, for the matrix.
+  - **Kernels:** the velocity pass, the pressure pass, the outer layers, and reading the stencils off the masks (as bits). Computing the fits from these bits stays on the CPU, with threads.
+  - `threadForDynamic`, `cpuForDynamic` in `ThreadFor.H`: loops whose items cost unevenly; threads take a few items at a time, as these loops did before.
+- **Corrects 0058:** `gridCover` became a kernel in 0058 after my last check with the CUDA compiler, inside a private function. That does not compile for CUDA (the CPU builds are not affected). Such functions are public now.
+- **Effect on results:** none, bit for bit, for every setting of `ghost.cut_fit_cache` and of the outer-layer fits. In a GPU build round-off.
+- **Checked by Claude:**
+  - CPU, against `fae452a`, byte by byte: `drop-film`, `drop-small`, `wall-small`, MPI only (2 ranks) and OpenMP (2 ranks × 2 threads). `drop-film` also with `ghost.cut_fit_cache` 0, 1 and 2, `ghost.grid_cover = 0`, `ghost.outer_fit_patterns = 0`, `ghost.outer_fit_cache = 0` and `ghost.outer_fit_cache_verify = 1`.
+  - The GPU version, run on a CPU as in 0058: the same three cases, 1 rank. Largest difference from the CPU version 1.9 × 10⁻⁹ (film), 1.6 × 10⁻¹² (drop), 1.8 × 10⁻¹² (wall), as before this change.
+  - nvcc 12.9 for the A100: all files compile, and now also link into a program (0060).
+  - GCC 8.5 with AMReX 24.11 accepts all changed files.
+- **Time, one core, MPI only:** cut-cell fits 5.6 → 4.8 s in the drop's 4 steps and 1.9 → 1.6 s in the wall's; outer layers and their patterns unchanged.
+- **Not tested:** a real GPU; more than 2 cores.

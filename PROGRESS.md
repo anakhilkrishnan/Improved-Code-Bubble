@@ -181,8 +181,9 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~Step 1: the mechanical edits of the kernels that are pretty much ready~~ (0058, `docs/r3-gpu-port.md`, section 5): identical on the CPU, with threads too
     - [x] ~~Step 2: boundary conditions, `fillBoundaryFine`, `getSolution` and the cell numbers in the new loop form~~ (0058, `docs/r3-gpu-port.md`, section 4): identical on the CPU. The GPU version of the code agrees to round-off, run on a CPU through AMReX's backend for Intel GPUs
     - [ ] Later: the ghost cells outside the domain while a fine level is filled (`PhysicalBCFill`) still run on the CPU in a GPU build (note, section 4.5)
-    - [ ] Step 3: the toolkit's flavour `gpu`; first runs on GPUs. **Needed from you:** the machine, its CUDA, compiler and MPI modules
-    - [ ] Step 4: the cut-cell record as flat arrays, then the fits, the interface pressure and the outer layers
+    - [ ] Step 3: the toolkit's flavour `gpu`; first runs on GPUs
+    - [x] ~~Step 4, first part: the passes of the cut-cell fits and of the outer layers, and their stencils~~ (0059, `docs/r3-gpu-port.md`, section 7): flat arrays and kernels; identical on the CPU
+    - [ ] Step 4, second part: finding the cut cells and computing the fits on the GPU
     - [ ] Step 5: the matrix on the GPU. Step 6: modal analysis, `Data.dat` sums, box sizes, memory, GPU-aware MPI
   - [x] ~~**A question for the original authors** (2026-12-25; note, section 9.1): the cut-cell fits test a flag `Sing_` to step down to a lower order when a fit is singular, but nothing ever sets it~~ (your decisions, 2026-12-29; 0050, `docs/singular-fits.md`): `ghost.singular_check = 1` steps down and lists every such cell in `recursive_order_drop.dat`; on in the inputs files, off in the code
     - [x] ~~**Your runs of 0050 on the Threadripper**~~ (2026-12-30): `inputs.drop-film` at 8 ranks runs with the check at 1 (336 of 6,720 cells drop, as here) and stops at 0; the usual test script is clean
