@@ -33,4 +33,9 @@ for r in $(seq "$runs"); do
     cp "${exe%.exe}.build.txt" "runs/$name-$x/" 2>/dev/null
 done
 [ $failed = 0 ] || die "a run failed; no comparison"
-[ "$runs" -lt 2 ] || tests/compare_runs.sh "runs/$name-a" "runs/$name-b" | tee "runs/$name-compare.txt"
+[ "$runs" -ge 2 ] || exit 0
+if [ "$threads" -gt 2 ] && [[ $(basename "$exe") == run-omp-hypre* ]]; then
+    echo "note: this program's hypre has threads. From 3 threads on two runs differ in the last digits"
+    echo "      (docs/r3-openmp.md, section 12.2); to test a change of the code use a program made with 'omp'."
+fi | tee "runs/$name-compare.txt"
+tests/compare_runs.sh "runs/$name-a" "runs/$name-b" | tee -a "runs/$name-compare.txt"

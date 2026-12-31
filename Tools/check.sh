@@ -2,7 +2,7 @@
 # Show what build.sh would use on this machine, and why. Changes nothing and runs no program of ours.
 #
 #   Tools/check.sh              for the MPI-only build
-#   Tools/check.sh omp prof     for another flavour (words: mpi, prof, omp)
+#   Tools/check.sh omp prof     for another flavour (words: mpi, omp, omp-hypre, prof)
 #
 # MACHINE=<name> reads Tools/machines/<name>.sh instead of finding the machine by itself.
 

@@ -16,31 +16,36 @@ HYPRE_RELEASES="
 3.1.0   9dc9e18aed6a945a95f966e57daacfb1c269f6ec
 "
 
-# hypre: always with 64-bit cell numbers (--enable-mixedint), MPI, no OpenMP, no GPU, as libHYPRE.a.
-#   Also in the OpenMP flavour: there the threads work in our code and in AMReX.
-# AMReX: always 3D, double precision, MPI, no debug, no GPU, as libamrex.a. The flavour decides the rest:
+# hypre: always with 64-bit cell numbers (--enable-mixedint), MPI, no GPU, as libHYPRE.a.
+# AMReX: always 3D, double precision, MPI, no debug, no GPU, as libamrex.a.
+# The flavour decides the rest:
 #
-#   words given to build.sh    OpenMP   time and memory profilers
-#   mpi  (default)             no       no
-#   prof                       no       yes
-#   omp                        yes      no
-#   omp prof                   yes      yes
+#   words given to build.sh    threads in our code and AMReX    threads in hypre
+#   mpi  (default)             no                               no
+#   omp                        yes                              no
+#   omp-hypre                  yes                              yes
+#   prof, added to any of these: AMReX with its time and memory profilers
 #
-set_flavour() {     # words -> want_omp, want_prof (yes or no), flavour (its name)
-    want_omp=no want_prof=no
+# With 'omp' results do not depend on the number of threads. With 'omp-hypre' they change at round-off,
+# as with another number of ranks, and from 3 threads on also from run to run (docs/r3-openmp.md, 12.2).
+#
+set_flavour() {     # words -> want_omp, want_hypre_omp, want_prof (yes or no), flavour and amrex_flavour (names)
+    want_omp=no want_hypre_omp=no want_prof=no
     local w
     for w in "$@"; do
         case $w in
             mpi)  ;;
             omp)  want_omp=yes ;;
+            omp-hypre) want_omp=yes want_hypre_omp=yes ;;
             prof) want_prof=yes ;;
             gpu)  die "the gpu flavour comes with the GPU port" ;;
-            *)    die "unknown word '$w' (flavours: mpi, prof, omp)" ;;
+            *)    die "unknown word '$w' (flavours: mpi, omp, omp-hypre, and prof)" ;;
         esac
     done
-    flavour=mpi
-    [ $want_omp = yes ]  && flavour=omp
-    [ $want_prof = yes ] && flavour=$flavour-prof
+    flavour=mpi amrex_flavour=mpi
+    [ $want_omp = yes ]       && flavour=omp amrex_flavour=omp
+    [ $want_hypre_omp = yes ] && flavour="omp-hypre"
+    [ $want_prof = yes ]      && flavour=$flavour-prof amrex_flavour=$amrex_flavour-prof
     return 0
 }
 
@@ -49,9 +54,13 @@ release_commit() { echo "$1" | awk -v v="$2" '$1 == v {print $2}'; }
 
 # ---- how we build them ----
 hypre_configure() {     # $1: where to install
-    # gnu17: hypre's C code is not valid in C23, the default of GCC 15 and later
-    ./configure --prefix="$1" CC=mpicc CXX=mpicxx --with-MPI --enable-mixedint --enable-shared=no \
-                CFLAGS="-O3 -fPIC -std=gnu17" CXXFLAGS="-O3 -fPIC"
+    # -fopenmp: --with-openmp alone does not add it when CFLAGS is given; hypre then builds without a
+    # single threaded loop and without a warning. gnu17: hypre's C code is not valid in C23, the default
+    # of GCC 15 and later.
+    local omp="" flag=""
+    [ $want_hypre_omp = yes ] && omp=--with-openmp flag=" -fopenmp"
+    ./configure --prefix="$1" CC=mpicc CXX=mpicxx --with-MPI --enable-mixedint --enable-shared=no $omp \
+                CFLAGS="-O3 -fPIC -std=gnu17$flag" CXXFLAGS="-O3 -fPIC$flag"
 }
 amrex_configure() {     # $1: where to install
     ./configure --dim 3 --prefix "$1" --with-mpi yes --with-omp $want_omp --enable-tiny-profile $want_prof \

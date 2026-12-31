@@ -3,8 +3,9 @@
 #
 #   Tools/build.sh                 MPI only
 #   Tools/build.sh prof            with AMReX's time and memory profilers
-#   Tools/build.sh omp             with OpenMP
-#   Tools/build.sh omp prof        both
+#   Tools/build.sh omp             with OpenMP in our code and AMReX; hypre without
+#   Tools/build.sh omp-hypre       with OpenMP in hypre too
+#   Tools/build.sh omp-hypre prof  'prof' goes with each of them
 #
 # Options:
 #   --case Bubble-Drop     build only this folder of Exec/ (default: all)

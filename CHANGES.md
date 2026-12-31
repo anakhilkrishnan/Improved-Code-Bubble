@@ -896,3 +896,19 @@ Each entry gives:
   - A changed library file, header or compiler flag recompiles; an interrupted build leaves no lock.
   - The job route with a stand-in for `sbatch`.
 - **Not tested:** the real clusters and the Threadripper: their modules, the search in their folders, GCC 8.3, 11.5 and 15.2, bash 4.2 and git 1.8.3, real Slurm jobs.
+
+## 0053: Build toolkit: a flavour with threads in hypre too, `omp-hypre` (2026-12-31)
+
+- **Commit:** "Build toolkit: flavour omp-hypre", on `main`
+- **Item:** your decision of 2026-12-31.
+- **Files:** `Tools/` (`needs.sh`, `common.sh`, `build.sh`, `check.sh`, `job_test.sh`, `README.md`); `docs/r3-openmp.md` (section 12.6); `PROGRESS.md`; `CHANGES.md`.
+- **`Tools/build.sh omp-hypre`** (with or without `prof`): OpenMP in our code, AMReX and hypre. **hypre keeps its 64-bit cell numbers.** The program is `run-omp-hypre-….exe`, the library folder ends in `_64bit_omp`. The other flavours are unchanged.
+- **The check looks into the library:** a hypre configured with OpenMP but compiled without `-fopenmp` has no threaded loop and gives no warning (`docs/r3-openmp.md`, 12.1). It is refused now.
+- **`Tools/submit_test.sh`** says so when it compares two runs of such a program at more than 2 threads: they differ in the last digits.
+- **Effect on results:** none for the other flavours. With this one, results change at round-off with the number of threads, and from 3 threads on from run to run, as noted in `docs/r3-openmp.md`, 12.2.
+- **Checked by Claude** (local, 2 cores, 1 rank):
+  - All three version pairs build: 24.11 / 2.32.0, 26.04 / 2.30.0, 26.09 / 3.1.0.
+  - `drop-small` at 1 thread: identical to a build with hypre without OpenMP, all three pairs.
+  - `drop-small`, 2 threads against 1 (26.04 and 26.09): at most 4e-11 in the pressure. `wall-small` (26.04), both hypres at 2 threads: at most 4e-7 in pressures of about 100.
+  - 64-bit numbers with threads (26.04): rows from 3,000,000,000 (`hypre.first_row`) and from 0 identical at 2 threads.
+- **Not tested:** the clusters and the Threadripper; more than 1 rank with this hypre; speed (no change expected against the OpenMP hypre you built by hand).

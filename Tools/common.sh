@@ -33,7 +33,7 @@ load_machine() {        # finds the machine file and reads it; MACHINE=<name> ov
 load_compiler() {       # the machine's modules, then what the compiler and MPI say about themselves
     load_env || die "the environment of $machine could not be loaded (load_env in Tools/machines/$machine.sh)"
     local c
-    for c in mpicc mpicxx make git strings readelf; do
+    for c in mpicc mpicxx make git strings nm readelf; do
         command -v $c > /dev/null || die "$c not found. Load a compiler and MPI first, or do it in load_env of Tools/machines/$machine.sh"
     done
     gcc_version=$(mpicxx -dumpfullversion -dumpversion 2>/dev/null)
@@ -77,6 +77,8 @@ read_hypre() {          # $1: folder with include/ and lib/
     l_version=$(value "$h" HYPRE_RELEASE_VERSION)
     l_64=$(yesno defined "$h" HYPRE_MIXEDINT)
     l_omp=$(yesno defined "$h" HYPRE_USING_OPENMP)
+    # the header only says what configure was asked for; the library shows whether it has threaded loops
+    l_loops=$(yesno grep -qE ' (GOMP_parallel|__kmpc_fork_call)$' < <(nm "$l_lib/libHYPRE.a" 2>/dev/null))
     l_gpu=$(yesno grep -qE '^#define +HYPRE_USING_(GPU|CUDA|HIP|SYCL|DEVICE_OPENMP)( |$)' "$h")
     l_static=$(yesno test -f "$l_lib/libHYPRE.a")
     l_gcc=$(gcc_of "$l_lib/libHYPRE.a")
@@ -101,9 +103,10 @@ judge_hypre() {
     read_hypre "$1"; why=""
     [ "$l_version" = "$HYPRE_VERSION" ] || no "version ${l_version:-?}, not $HYPRE_VERSION"
     [ $l_64 = yes ]     || no "32-bit cell numbers"
-    [ $l_omp = no ]     || no "built with OpenMP"
+    [ $l_omp = $want_hypre_omp ] || no "$([ $l_omp = yes ] && echo with || echo without) OpenMP"
     [ $l_gpu = no ]     || no "built for GPUs"
     [ $l_static = yes ] || { no "no libHYPRE.a"; return; }
+    [ $l_loops = $l_omp ] || no "$([ $l_omp = yes ] && echo "configured with OpenMP but compiled without -fopenmp" || echo "compiled with -fopenmp but not configured for it")"
     [ $l_stale = no ]   || no "configured again after it was built"
     judge_common "$1"
 }
@@ -181,8 +184,8 @@ deps_folder() {         # where our own builds go: the first folder in which we 
 }
 own_name() {            # the name of our own build says how it was made
     case $1 in
-        hypre) echo "hypre-${HYPRE_VERSION}_gcc${gcc_version}_${mpi_name}_64bit" ;;
-        amrex) echo "amrex-${AMREX_VERSION}_gcc${gcc_version}_${mpi_name}_$flavour" ;;
+        hypre) echo "hypre-${HYPRE_VERSION}_gcc${gcc_version}_${mpi_name}_64bit$([ $want_hypre_omp = yes ] && echo _omp)" ;;
+        amrex) echo "amrex-${AMREX_VERSION}_gcc${gcc_version}_${mpi_name}_$amrex_flavour" ;;
     esac
 }
 

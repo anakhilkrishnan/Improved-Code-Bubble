@@ -13,14 +13,17 @@ Plain `make` in `Exec/<case>` works as before. `build.sh` calls the same `GNUmak
 
 ## Flavours
 
-| Command | OpenMP | Time and memory profilers |
+| Command | Threads in our code and AMReX | Threads in hypre |
 |---|---|---|
 | `Tools/build.sh` | no | no |
-| `Tools/build.sh prof` | no | yes |
 | `Tools/build.sh omp` | yes | no |
-| `Tools/build.sh omp prof` | yes | yes |
+| `Tools/build.sh omp-hypre` | yes | yes |
 
-`profile.txt` and `memlog` need `prof`. `Tools/build.sh --help` lists the options.
+- **`omp` to test a change of the code:** results do not depend on the number of threads.
+- **`omp-hypre` for timings, and for production where it pays:** results change at round-off with the number of threads, as with the number of ranks. From 3 threads on, two runs of the same program also differ in the last digits.
+- **`prof`** can be added to each, for example `Tools/build.sh omp-hypre prof`. `profile.txt` and `memlog` need it.
+
+`Tools/build.sh --help` lists the options.
 
 ## Test jobs
 
@@ -46,7 +49,7 @@ The same command works on every machine: it submits a job where there is Slurm, 
 | Threadripper | 26.04 | 2.30.0 | `/data/mahesh/softwares`, `$HOME/softwares` | the same |
 | any other | 24.11 | 2.32.0 | `$HOME/softwares` | the same |
 
-hypre is always the build with 64-bit cell numbers.
+hypre always has 64-bit cell numbers, with and without threads.
 
 **A new machine:** copy `machines/generic.sh` to `machines/<name>.sh` and change what differs.
 
