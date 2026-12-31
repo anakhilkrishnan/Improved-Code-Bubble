@@ -151,7 +151,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - **Reproducibility bar for the ports:** where threads or GPUs change the order of operations or fuse multiply-adds, results must agree with the CPU code to round-off; bitwise identity is not required there. The single-thread CPU path stays bitwise identical in every patch.
 - **CPU nodes:** 2 sockets × 24 cores, 96 hardware threads with hyperthreading, all of which have been used to good effect. Target: MPI + OpenMP.
 - **GPU nodes:** 2 A100 80 GB per node (double precision at full rate), 2 MPI ranks per node. Target: CUDA.
-- **With this bar, hypre may be rebuilt with OpenMP or CUDA:** the cluster's current hypre has neither, and at a fixed core count fewer MPI ranks would otherwise leave hypre on fewer cores. The smoother choice on GPU (the current hybrid Gauss-Seidel does not run there) remains a numerical decision for you (R3-15).
+- **With this bar, hypre may be rebuilt with OpenMP or CUDA:** the cluster's current hypre has neither, and at a fixed core count fewer MPI ranks would otherwise leave hypre on fewer cores. Your smoother (hybrid Gauss-Seidel) runs on GPUs as the same method (checked in hypre 2.32.0, 2026-12-31; until then this line said the opposite), so nothing has to be decided to start; a faster one may be a question later (R3-15).
 - **Order:** R1-9 and the remaining Round 1 and 2 items are written in the Round 3 form (convention list in `docs/round-0.5-portability-conventions.md`) wherever that keeps the CPU path bitwise identical; the switch to OpenMP or CUDA builds comes after.
 - **Since 2026-12-22, Round 3 is the top priority** (your decision): the OpenMP build first, then CUDA. You expect large savings in memory and time, with fewer ghost cells and less halo traffic. The plan and what to expect: `docs/r3-openmp.md` (the ghost-cell saving comes with larger boxes, which threads make affordable; time falls only for threaded code; hypre is the open question).
 
@@ -174,6 +174,15 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~`boxes-1-drop.txt`, `boxes-2-wall.txt`: `amr.max_grid_size` 32 to 256~~ (2026-12-31): 64 is best with several threads and for the wall also with MPI only (5 %); 128 nearly doubles the wall's time on 96 ranks; with 4 ranks the size hardly matters
     - [ ] Optional, 8 nodes: `openmp-3-more-nodes.txt`
   - [ ] **Then the GPU port** (your decision, 2026-12-31): no further OpenMP-only work; later improvements of the loops should serve both. The loops to port first: the work with no or little threading, table at the end of `docs/r3-openmp.md`, section 13
+    - [x] ~~The two largest loops without enough threads: matrix assembly, cut-cell search~~ (your request, 2026-12-31; 0057): rewritten as "mark, count, fill"; identical results; one core no slower. The gain with 24 threads is for the cluster to show
+    - [ ] **Your cluster run** `Tools/lists/openmp-4-after-0057.txt`: the profile after 0057, 12 runs, about 20 minutes on 2 nodes
+    - [x] ~~Which loops still need threads, and which of them are not GPU ready~~ (0057, `docs/r3-gpu-scan.md`, section 9): 29 regions, 26 of them in our code; 11 of these are not GPU ready
+    - [x] ~~The scan: pretty much ready, needs reworking, and a third category~~ (0057, `docs/r3-gpu-scan.md`)
+    - [ ] Step 1: the mechanical edits of the kernels that are pretty much ready (note, section 8)
+    - [ ] Step 2: boundary conditions, `fillBoundaryFine`, `getSolution` and the cell numbers in the new loop form
+    - [ ] Step 3: the toolkit's flavour `gpu`; first runs on GPUs. **Needed from you:** the machine, its CUDA, compiler and MPI modules
+    - [ ] Step 4: the cut-cell record as flat arrays, then the fits, the interface pressure and the outer layers
+    - [ ] Step 5: the matrix on the GPU. Step 6: modal analysis, `Data.dat` sums, box sizes, memory, GPU-aware MPI
   - [x] ~~**A question for the original authors** (2026-12-25; note, section 9.1): the cut-cell fits test a flag `Sing_` to step down to a lower order when a fit is singular, but nothing ever sets it~~ (your decisions, 2026-12-29; 0050, `docs/singular-fits.md`): `ghost.singular_check = 1` steps down and lists every such cell in `recursive_order_drop.dat`; on in the inputs files, off in the code
     - [x] ~~**Your runs of 0050 on the Threadripper**~~ (2026-12-30): `inputs.drop-film` at 8 ranks runs with the check at 1 (336 of 6,720 cells drop, as here) and stops at 0; the usual test script is clean
     - [x] ~~**Case 1** from a checkpoint before the NaN, with the check at 1~~ (2026-12-30, `Exec/results-case1/`): 210 steps without a NaN; the dropped cells lie beside the cells where the old runs stopped; the needles come back on the finer grid

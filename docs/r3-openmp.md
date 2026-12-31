@@ -200,6 +200,8 @@ In your profiles at 1 rank: `Interface::TubeComputeLevelSetRHS()` is 7.7 % of `d
 
 `MLPoisson::solve()_assemble` builds the matrix rows that go to hypre: 3 % of `drop-small` and 6 % of `wall-small` at 1 rank in your profiles. Since R1-8 (0022) every row is built in place in the arrays handed to hypre (`IJRowBuffer`), one row after the other, in the order of the levels, the boxes and the cells (k, then j, then i).
 
+*Since 0057 the rows are no longer appended in turns: `docs/r3-gpu-scan.md`, section 4. The rest of this section describes 0039.*
+
 - **Plane by plane.** With threads, each box's rows are built one plane (fixed k) at a time; each plane is built by one thread into a chunk of its own (`IJRowBuffer::resetChunk`), with its own scratch rows, and the chunks are appended to the row buffer in plane order (`appendChunk`, inside `#pragma omp ordered`). The arrays hypre receives are those of the one loop: the same rows in the same order, each built by the same additions in the same order. The on- and off-rank entry counts of each row, which hypre needs for its memory, travel with the chunk and are added to the buffer's counts.
 - **What a row reads:** the masks, the cell numbers, the right-hand side and the intercept data of the cut cells (all only read), and the coarse/fine ghost stencils. Those come from a cache (per cell numbering, emptied at a regrid) that is filled on first use, as is the cache of coarse interpolation weights behind it. A stencil depends only on its cell and the grids, so whichever thread computes it first gets the same numbers.
   - **The first assembly after a regrid** looks up and fills the cache inside one critical section.
@@ -216,6 +218,7 @@ In your profiles at 1 rank: `Interface::TubeComputeLevelSetRHS()` is 7.7 % of `d
 The next loops in the profiles, each 0.1–1.6 % of a run:
 
 - **The velocity steps** (`incFSI_PredictVel.cpp`, `incFSI_CorrectVel.cpp`): the predictor (`ComputeIntermediateVelocity`, 0.4 % of `drop-small` and 1.3 % of `wall-small`), the averages between the face and cell velocities (`ComputeCollocatedVelocityField`, `ComputeStaggeredVelocityField`), the corrector (`ComputeFinalVelocityField`) and the right-hand side of the pressure equation (`AMGPressurePoisson`). Their boxes are the valid box or the solver's face boxes (`get_valid_face_box`), which AMReX's tiling does not know, so `threadBoxFor` (new in `ThreadFor.H`) cuts each such box into one slab of planes per thread (boxes of fewer than 2048 cells stay on one thread). Each cell writes only its own value of one field and reads other fields. In the corrector, the pressure gradient was one variable shared by all cells of a loop (written, then read, in each cell); it is now each cell's own: the same values, and safe on threads.
+- *(The intercepts and layers were written anew in 0057: `docs/r3-gpu-scan.md`, section 4.)*
 - **The intercepts** (`GhostCellIdentification`, `GCI_intercepts`: 1.4 % of `drop-small`, 0.9 % of `wall-small`): each cell finds where the interface crosses its six faces and appends a record to its box's list. With threads, plane by plane, as in the assembly: each plane's records in a list of the thread's own, appended to the box's list in plane order, so the list is the one of the one loop. The cell's scratch values (the crossing fraction, normals, curvatures, flags) were variables of the whole function, written before being read in each cell; they are now the cell's own. Boxes of fewer than 32768 cells stay on one thread (most cells only test the sign of psi, and a plane of a small box is less work than handing it to a thread).
   - **Most of this region's time is not the cells:** it is freeing the previous step's records, which hold the fit caches of 0037 (stencils, weights, factors). Here that took 0.24 s of the region's 0.36 s (the drop at `max_grid_size` 32, 4 steps). Freeing them on threads was tried and was 3 times slower: the records were allocated by different threads, and freeing memory of another thread's allocator area takes its lock. So they are freed on one thread, as before.
 - **The modal analysis** (`SpH_rows`: 1.6 % of `drop-small`): each interface point fills its row of the least-squares matrix (spherical harmonics up to degree 9), on threads; the radii are then added up on one thread, in point order, as before.
@@ -655,6 +658,7 @@ The two MPI-only runs of each case at 32 differ by 0.1 s (drop) and 0.4 s (wall)
 | `Interface::PhaseFieldBC` | 2.0 | |
 | `FaceDivFree::interp`, `MLPoisson::fillBoundaryFine`: between levels | | 3.4 |
 
+- **The first two rows are done** (0057, `docs/r3-gpu-scan.md`), which also sorts all regions by how ready they are for the GPU. `Tools/lists/openmp-4-after-0057.txt` measures again.
 - **Box sizes for the GPU:** at 4 ranks 64, 128 and 256 take the same time within 5 %, so the choice there is free.
 - **hypre's setup** hardly gains from threads in the wall (7.2 s with 96 ranks, 11–17 s with threads).
 

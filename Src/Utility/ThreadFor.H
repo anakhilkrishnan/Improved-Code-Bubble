@@ -32,12 +32,24 @@
 	apply. The same guarantee is asked of f: cell (i, j, k) writes only its
 	own outputs and reads nothing another cell writes.
 
+	All boxes of a level at once (docs/r3-gpu-scan.md, "mark, count, fill").
+	Sharing one box after the other among many threads costs a start and a
+	wait per box. makeSlabs cuts all boxes into slabs of whole planes, in
+	loop order, and threadEach hands the slabs to the threads as they get
+	free. What a slab produces must not depend on which thread takes it.
+	cellLists uses both to collect cells: for each box the cells that its
+	mark function picks, in the order of the plain loop. On a GPU the same
+	mark function goes into a prefix sum over the cells of a box.
+
 ************************************************************************/
 
 #include <AMReX_Gpu.H>
 #include <AMReX_OpenMP.H>
 #include <AMReX_Extension.H>
+#include <AMReX_Loop.H>
 #include <algorithm>
+#include <cstddef>
+#include <vector>
 
 namespace mycode
 {
@@ -104,6 +116,97 @@ void threadBoxFor(const amrex::Box &bx, F const &f)
 	}
 #endif
 	amrex::ParallelFor(bx, f);
+}
+
+//! f(m) for m = 0 .. n-1, each taken by the next free thread: for few, large and uneven items (slabs, boxes)
+template <typename F>
+void threadEach(int n, F const &f)
+{
+#if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
+	if (n > 1 && amrex::OpenMP::get_max_threads() > 1 && !amrex::OpenMP::in_parallel())
+	{
+#pragma omp parallel for schedule(dynamic, 1)
+		for (int m = 0; m < n; m++) { f(m); }
+		return;
+	}
+#endif
+	for (int m = 0; m < n; m++) { f(m); }
+}
+
+//! some planes (k) of box b: what one thread takes at a time
+struct Slab
+{
+	int b;
+	amrex::Box bx;
+};
+
+//! all boxes cut into slabs, box after box and plane after plane: about 4096 cells each with threads, else whole boxes
+inline std::vector<Slab> makeSlabs(const std::vector<amrex::Box> &boxes)
+{
+	std::vector<Slab> slabs;
+	const bool cut = amrex::OpenMP::get_max_threads() > 1;
+	for (int b = 0; b < static_cast<int>(boxes.size()); b++)
+	{
+		const amrex::Box &bx = boxes[b];
+		if (!bx.ok()) continue;
+		const long plane = static_cast<long>(bx.length(0)) * bx.length(1);
+		const int nk = cut ? static_cast<int>(std::max(1L, 4096L / plane)) : bx.length(2);
+		for (int k = bx.smallEnd(2); k <= bx.bigEnd(2); k += nk)
+		{
+			amrex::Box s(bx);
+			s.setSmall(2, k);
+			s.setBig(2, std::min(k + nk - 1, bx.bigEnd(2)));
+			slabs.push_back({b, s});
+		}
+	}
+	return slabs;
+}
+
+//! lists[b] = the cells of boxes[b] that are marked, in loop order. markOf(b) returns the function (i, j, k) -> bool that
+//! marks the cells of box b, with copies of the array descriptors it needs ([=]): the compiler then keeps them in
+//! registers, and a GPU kernel needs them that way. It may also write data of its own cell (a mask, say)
+template <typename F>
+void cellLists(const std::vector<amrex::Box> &boxes, F const &markOf, std::vector<std::vector<amrex::IntVect>> &lists)
+{
+	const std::vector<Slab> slabs = makeSlabs(boxes);
+	const int ns = static_cast<int>(slabs.size()), nb = static_cast<int>(boxes.size());
+
+	//! mark and count: each thread keeps what it finds, each slab remembers where its cells are
+	struct Part { int t = 0; std::size_t begin = 0, n = 0, to = 0; };
+	std::vector<Part> part(ns);
+	std::vector<std::vector<amrex::IntVect>> found(std::max(1, amrex::OpenMP::get_max_threads()));
+	threadEach(ns, [&](int s)
+	{
+		const int t = amrex::OpenMP::get_thread_num(), b = slabs[s].b;
+		std::vector<amrex::IntVect> &f = found[t];
+		const std::size_t begin = f.size();
+		const auto mark = markOf(b);
+		amrex::LoopOnCpu(slabs[s].bx, [&](int i, int j, int k)
+		{
+			if (mark(i, j, k)) f.emplace_back(AMREX_D_DECL(i, j, k));
+		});
+		part[s].t = t;
+		part[s].begin = begin;
+		part[s].n = f.size() - begin;
+	});
+
+	//! prefix sum over the slabs of each box: where each slab's cells go
+	std::vector<std::size_t> total(nb, 0);
+	for (int s = 0; s < ns; s++)
+	{
+		part[s].to = total[slabs[s].b];
+		total[slabs[s].b] += part[s].n;
+	}
+
+	//! fill
+	lists.resize(nb);
+	for (int b = 0; b < nb; b++) lists[b].resize(total[b]);
+	threadEach(ns, [&](int s)
+	{
+		const auto from = found[part[s].t].begin() + static_cast<std::ptrdiff_t>(part[s].begin);
+		std::copy(from, from + static_cast<std::ptrdiff_t>(part[s].n),
+		          lists[slabs[s].b].begin() + static_cast<std::ptrdiff_t>(part[s].to));
+	});
 }
 
 #if !defined(AMREX_USE_GPU)

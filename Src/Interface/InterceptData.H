@@ -14,6 +14,7 @@ Date: Fri Jan  1 10:32:22 2021
 #include <AMReX_Array.H>
 #include <cstdint>
 #include <memory>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -89,6 +90,23 @@ struct InterceptData
 	int poly_seen = 0;
 	/// ghost.singular_check = 1: the fits this cell got
 	CutFitChoice vel_choice, p_choice;
+
+	/// a new, empty record (zeros and the defaults above) that keeps the memory of its arrays: the fits of the next
+	/// geometry fill arrays of about the same length, and giving back and asking again for several small arrays per cut
+	/// cell at every step makes threads wait for each other
+	void renew()
+	{
+		auto reals = std::make_tuple(std::move(Interpolation_weights), std::move(vel_fit_w), std::move(p_fit_w), std::move(vel_sol),
+		                             std::move(p_sol), std::move(vel_poly), std::move(poly_rhs));
+		auto cells = std::make_tuple(std::move(vel_pts), std::move(p_pts), std::move(poly_cells));
+		*this = InterceptData();
+		std::tie(Interpolation_weights, vel_fit_w, p_fit_w, vel_sol, p_sol, vel_poly, poly_rhs) = std::move(reals);
+		std::tie(vel_pts, p_pts, poly_cells) = std::move(cells);
+		for (auto *v : {&Interpolation_weights, &vel_fit_w, &p_fit_w, &vel_sol, &p_sol, &vel_poly, &poly_rhs}) v->clear();
+		vel_pts.clear();
+		p_pts.clear();
+		poly_cells.clear();
+	}
 
 	/// ghost.singular_check = 1: zero in everything a fit or SetInterfacePressureVel writes later. A new cut cell
 	/// otherwise starts with whatever was in memory, and the fits for fewer than 10 fluid cells never write norm_shear_,

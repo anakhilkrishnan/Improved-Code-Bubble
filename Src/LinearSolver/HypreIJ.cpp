@@ -47,9 +47,6 @@ namespace
     };
     AMGReuseCache amg_cache;
 
-    //! R1-8: number of matrix entries this rank set in the previous solve (room reserved for the next one)
-    std::size_t nnz_hint = 0;
-
     void destroyAMGPrecond()
     {
         if (amg_cache.precond) HYPRE_BoomerAMGDestroy(amg_cache.precond);
@@ -219,11 +216,8 @@ void HypreIJ::preAssembleSystem()
     Vec_x = HYPREVec_x;
     Vec_b = HYPREVec_b;
 
-    //! R1-8: room for the entries of this rank's rows: 7 per row at first, then an eighth more than last time.
-    //! The count grows a little from solve to solve as the interface grows; an array that outgrows its room is
-    //! copied into one twice as large, whose fresh pages then cost a page fault each.
-    const std::size_t nlocal = static_cast<std::size_t>(iupper - ilower + 1);
-    rows_.reset(ilower, iupper, std::max(7 * nlocal, nnz_hint + nnz_hint / 8));
+    //! the assembly counts this rank's rows and entries first and then allocates exactly their room (IJRowBuffer)
+    rows_.reset(ilower, iupper);
 }
 
 void HypreIJ::assembleSystem()
@@ -271,7 +265,6 @@ void HypreIJ::assembleSystem()
     HYPRE_IJVectorSetValues(HYPREVec_b, rows_.nRows(), rows_.rows(), rows_.bvals());
 
     //! HYPRE now holds its own copy: free ours before the solve, which needs the memory
-    nnz_hint = rows_.nEntries();
     rows_.release();
 
     HYPRE_IJMatrixAssemble(HYPREMat_A);

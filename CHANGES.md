@@ -955,3 +955,24 @@ Each entry gives:
   - The solver (2 ranks, AMReX 24.11): `drop-small`; `drop-small` restarted at step 5; `drop-film` with 30 time steps below 1e-5. Checkpoints with ghost cells, `Data.dat` and modes identical to the version before.
   - Time of one solve at t = 2.456: 0.13 s before, 8e-7 s now.
 - **Not tested:** a long production run; the total gain there is an expectation.
+
+## 0057: The matrix assembly and the cut-cell search in the form that threads and GPUs need; what is ready for the GPU (2026-12-31)
+
+- **Commit:** "Matrix assembly and cut-cell search: mark, count, fill; GPU scan", on `main`
+- **Item:** your request of 2026-12-31; R3-13, R3-14, R3-15.
+- **Files:** `Src/MLPoisson/MLPoisson_solve.cpp`, `Src/LinearSolver/IJRowBuffer.H`, `Src/LinearSolver/HypreIJ.cpp`, `Src/incFSI/incFSI_interface.cpp` (`GhostCellIdentification`), `Src/Interface/InterceptData.H`, `Src/Utility/ThreadFor.H`; `docs/r3-gpu-scan.md` (new), `docs/README.md`, `docs/r3-openmp.md`; `Tools/lists/openmp-4-after-0057.txt` (new); `PROGRESS.md`; `CHANGES.md`.
+- **Why:** with 4 ranks × 24 threads these two loops took 10.6 s (drop) and 19.0 s (wall) of a run, against 1.1 and 1.9 s with 96 ranks. Threads built pieces and then took turns to append them; some parts ran on one thread.
+- **Now, "mark, count, fill":** every cell decides for itself whether it is in the list, a running sum gives each entry its place, and all entries are written at once, in any order. The lists and the matrix come out in the order of the plain loop, for any number of threads. The note explains it (section 4).
+  - **Matrix:** the usual rows (seven entries) are written straight to their place. Rows next to a cut cell, another level or the domain's edge are built as before, each thread in a buffer of its own, then copied to their place.
+  - **Cut cells and layers:** `cellLists` in `ThreadFor.H` finds them; the crossings of all cut cells of a rank are then computed as one list.
+- **Cut-cell records are reused.** Every step gave back several small arrays per cut cell and asked for them again, and threads waited for each other there. Now a record is emptied and keeps its memory (`InterceptData::renew`).
+- **`LinearSolver.hypre_inputs_check = true`** (your inputs) works as before: a row with a bad value takes the old path, which reports it and stops.
+- **Effect on results:** none, bit for bit. One difference that no test shows: with `ghost.singular_check = 0` a new record starts with zeros instead of what the memory held before.
+- **Time, one core, MPI only** (3 steps, old and new in turn, twice): assembly 3.0 → 2.9 s (drop) and 5.8 → 5.0 s (wall); cut-cell search 0.70 → 0.33 s and 0.30 → 0.12 s; layers unchanged. The gain with many threads is not measured yet: that needs the cluster (`Tools/lists/openmp-4-after-0057.txt`).
+- **The scan** (`docs/r3-gpu-scan.md`): every region sorted by how ready it is for the GPU, with its time, the limits this sets, the loops that still need threads, and an order of work.
+- **Checked by Claude,** all against `fae452a`, checkpoints with ghost cells, `Data.dat` and modes identical:
+  - `drop-small` and `wall-small`, MPI only, 1 and 2 ranks (AMReX 24.11, hypre 2.32.0).
+  - The same with OpenMP: 1 rank × 2 threads against the old code on 1 thread; `drop-small` 2 ranks × 2 threads against 2 × 1 (AMReX 26.04, hypre 2.30.0).
+  - `drop-film` with `ghost.cut_fit_cache` 0, 1, 2 and 3, and with the fits shared among ranks (`cut_fit_distribute`, `cut_fit_remote`), both builds.
+  - Both small cases with `ghost.singular_check = 0`, 2 steps.
+- **Not tested:** more than 2 cores; a run on a GPU (there is none here).

@@ -20,6 +20,7 @@
 #include <constraintLeastSquares.H>
 #include <cutFitPoly.H>
 #include <SphHarmonicRows.H>
+#include <ThreadFor.H>
 #include <sphModalFit.H>
 #include <set>
 #include <cstdio>
@@ -274,66 +275,74 @@ void incFSI::GhostCellIdentification(int lev)
 
     for (auto &&solid : interfaces[lev])
     {
-        int &N_Intercept = solid->N_Intercept();
-        N_Intercept = 0;
-
-        int l = 0;
+        //! Three steps (docs/r3-gpu-scan.md, "mark, count, fill"). Mark: a cell inside the interface gets PMask 0, or 2 if
+        //! a neighbour across a face is outside: a cut cell. Count: each box's cut cells, in loop order (cellLists).
+        //! Fill: the intercepts of every cut cell, each in its place in its box's list. The lists are those of one loop
+        //! over the cells, for any number of threads.
+        //! We need intercept data at 1 grown box: rather than communicating later, just compute on the grown box (few
+        //! extra cells, 1 or 2 in a direction), inside the domain
+        std::vector<amrex::Box> boxes;
+        std::vector<std::vector<InterceptData> *> icpt_lists;
         for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
         {
-            const amrex::Box &bx = mfi.validbox();
-            amrex::Array4<int> const &pmask = PMask[lev].array(mfi);
-            amrex::Array4<int> const &pmask_temp = PMaskTemp[lev].array(mfi);
-            //amrex::Array4<int> const &indicator = Indicator.array(mfi);
-            amrex::Array4<amrex::Real const> const &psi = solid->Psi().const_array(mfi);
+            boxes.push_back(amrex::grow(mfi.validbox(), 1) & geom[lev].Domain());
+            icpt_lists.push_back(&solid->getInterceptData()[mfi]);
+        }
+        const auto &pmask_ma = PMask[lev].arrays();
+        const auto &pmask_temp_ma = PMaskTemp[lev].arrays();
+        const auto &psi_ma = solid->Psi().const_arrays();
 
-            auto &icpt_data = solid->getInterceptData()[mfi];
-
-            //! NOTE : before computing intercept data and adding it to vector
-            //!        we should clear already present data if any
-            //!        otherwise in each iteration new interceptData will be added to vector
-            //!        and it will keep on growing
-
-            if (!icpt_data.empty())
+        std::vector<std::vector<amrex::IntVect>> cut_cells;
+        cellLists(boxes, [&](int b)
+        {
+            const auto psi = psi_ma[b];
+            const auto pmask = pmask_ma[b];
+            const auto pmask_temp = pmask_temp_ma[b];
+            return [=](int i, int j, int k) -> bool
             {
-                icpt_data.clear();
-                // icpt_data.shrink_to_fit();
-            }
-            else
+                bool cut = false;
+                if (psi(i, j, k) >= 0.0)
+                {
+                    cut = psi(i - 1, j, k) < 0.0 || psi(i + 1, j, k) < 0.0 || psi(i, j - 1, k) < 0.0 ||
+                          psi(i, j + 1, k) < 0.0 || psi(i, j, k - 1) < 0.0 || psi(i, j, k + 1) < 0.0;
+                    pmask(i, j, k) = cut ? 2 : 0;
+                }
+                pmask_temp(i, j, k) = pmask(i, j, k);
+                return cut;
+            };
+        }, cut_cells);
+
+        //! lists of the right length; every record is made empty below (renew), keeping the memory of its arrays
+        threadEach(static_cast<int>(boxes.size()), [&](int b) { icpt_lists[b]->resize(cut_cells[b].size()); });
+        std::vector<std::pair<int, int>> items;     //! (box, number in its list) of every cut cell
+        for (int b = 0; b < static_cast<int>(boxes.size()); b++)
+        {
+            for (int m = 0; m < static_cast<int>(cut_cells[b].size()); m++) items.emplace_back(b, m);
+        }
+        int &N_Intercept = solid->N_Intercept();
+        N_Intercept = static_cast<int>(items.size());
+
+        const bool clear_fit_values = ghost_U.singularCheck();
+        threadFor(static_cast<int>(items.size()), [&](int m)
+        {
+            const auto &psi = psi_ma[items[m].first];
+            const amrex::IntVect &cell = cut_cells[items[m].first][items[m].second];
+            InterceptData &idata = (*icpt_lists[items[m].first])[items[m].second];
+            idata.renew();
             {
-                icpt_data.reserve(100);
-            }
-
-            //! we need intercept data at 1 grown box
-            //! rather than communicating later.. just compute on grown box
-            //! this will add only few extra cells to be computed (1 or 2 in a direction)
-            amrex::Box gbx(bx);
-            gbx.grow(1);
-
-            /// take intersection with domain box as we do not want to compute for cells outside domain
-            amrex::Box isect = gbx & geom[lev].Domain();
-
-            //! the intercepts of cell (i, j, k), appended to out; n_icpt and n_l count the cut cells. Round 3: the
-            //! scratch values of a cell (frac, normals, curvatures, flags) are its own variables; they were variables
-            //! of the function, shared by all cells and written before being read in each cell: the same values
-            auto cell_icpt = [&](std::vector<InterceptData> &out, int &n_icpt, int &n_l, int i, int j, int k)
-            {
+                const int i = cell[0], j = cell[1], k = cell[2];
                 amrex::Real dPsi_L[AMREX_SPACEDIM], dPsi_R[AMREX_SPACEDIM];
                 amrex::Real frac, Curv_L, Curv_R;
                 amrex::Real cu_;
                 amrex::Real distance;
-                bool Is_Intersect, Retain;
+                bool Retain;
                 amrex::ignore_unused(cu_, distance, Retain);
-                if (psi(i, j, k) >= 0.0)
                 {
-                    pmask(i, j, k) = 0;
-                    Is_Intersect = false;
                     int i_ = 0;
-                    InterceptData idata;
 
                     /// check 6 nbrs
                     if (psi(i - 1, j, k) < 0.0)
                     {
-                        Is_Intersect = true;
                         frac = psi(i, j, k) / (psi(i, j, k) - psi(i - 1, j, k));
 
                         if (CUBIC_SOLVE)
@@ -372,7 +381,6 @@ void incFSI::GhostCellIdentification(int lev)
 
                     if (psi(i + 1, j, k) < 0.0)
                     {
-                        Is_Intersect = true;
                         frac = psi(i, j, k) / (psi(i + 1, j, k) - psi(i, j, k));
                         if (CUBIC_SOLVE)
                         {
@@ -441,7 +449,6 @@ void incFSI::GhostCellIdentification(int lev)
 
                     if (psi(i, j - 1, k) < 0.0)
                     {
-                        Is_Intersect = true;
                         frac = psi(i, j, k) / (psi(i, j, k) - psi(i, j - 1, k));
                         if (CUBIC_SOLVE)
                         {
@@ -513,7 +520,6 @@ void incFSI::GhostCellIdentification(int lev)
 
                     if (psi(i, j + 1, k) < 0.0)
                     {
-                        Is_Intersect = true;
                         frac = psi(i, j, k) / (psi(i, j + 1, k) - psi(i, j, k));
                         if (CUBIC_SOLVE)
                         {
@@ -591,7 +597,6 @@ void incFSI::GhostCellIdentification(int lev)
 
                     if (psi(i, j, k - 1) < 0.0)
                     {
-                        Is_Intersect = true;
                         frac = psi(i, j, k) / (psi(i, j, k) - psi(i, j, k - 1));
                         if (CUBIC_SOLVE)
                         {
@@ -670,7 +675,6 @@ void incFSI::GhostCellIdentification(int lev)
                     
                     if (psi(i, j, k + 1) < 0.0)
                     {
-                        Is_Intersect = true;
                         frac = psi(i, j, k) / (psi(i, j, k + 1) - psi(i, j, k));
                         if (CUBIC_SOLVE)
                         {
@@ -746,80 +750,19 @@ void incFSI::GhostCellIdentification(int lev)
                         }
                     }
 
-                    if (Is_Intersect)
-                    {
-                        pmask(i, j, k) = 2;
-                        idata.cellid_ = amrex::IntVect(AMREX_D_DECL(i, j, k));
-                        idata.n_intercepts = i_;
-                        //indicator(i, j, k) = l;
+                    idata.cellid_ = cell;
+                    idata.n_intercepts = i_;
 
-                        //! 31/12/2023
-                        //! Regularization of the curvaure
-                        if (do_curvature_regularization)
-                            RegularizeCurvature(idata, dx);
+                    //! 31/12/2023
+                    //! Regularization of the curvaure
+                    if (do_curvature_regularization)
+                        RegularizeCurvature(idata, dx);
 
-                        //! ghost.singular_check = 1: nothing of what the memory held before (InterceptData.H)
-                        if (ghost_U.singularCheck()) idata.clearFitValues();
-
-                        n_icpt++;
-                        n_l++;
-
-                        /// add idata to icpt_data vect
-                        out.push_back(std::move(idata));
-                    }
+                    //! ghost.singular_check = 1: nothing of what the memory held before (InterceptData.H)
+                    if (clear_fit_values) idata.clearFitValues();
                 }
-                pmask_temp(i, j, k) = pmask(i, j, k);
-            };
-
-            //! Round 3 (docs/r3-openmp.md, section 9.4): with threads, plane by plane (k), each plane's intercepts in a
-            //! list of the thread's own, appended to the box's list in plane order: the list of the one loop. A cell
-            //! reads psi and writes only its own masks and intercepts; the counts are integer sums.
-            //! (boxes of fewer than 32768 cells stay on one thread: most cells only test psi, and a plane of a small box
-            //! is less work than handing it to a thread)
-            const int gci_threads = amrex::OpenMP::get_max_threads();
-            if (gci_threads > 1 && isect.ok() && isect.length(2) > 1 && isect.numPts() >= 32768)
-            {
-                int n_icpt = 0, n_l = 0;
-#ifdef AMREX_USE_OMP
-#pragma omp parallel num_threads(gci_threads) reduction(+ : n_icpt, n_l)
-#endif
-                {
-                    std::vector<InterceptData> part;
-#ifdef AMREX_USE_OMP
-#pragma omp for ordered schedule(dynamic, 1)
-#endif
-                    for (int k = isect.smallEnd(2); k <= isect.bigEnd(2); k++)
-                    {
-                        part.clear();
-                        for (int j = isect.smallEnd(1); j <= isect.bigEnd(1); j++)
-                        {
-                            for (int i = isect.smallEnd(0); i <= isect.bigEnd(0); i++)
-                            {
-                                cell_icpt(part, n_icpt, n_l, i, j, k);
-                            }
-                        }
-#ifdef AMREX_USE_OMP
-#pragma omp ordered
-#endif
-                        {
-                            for (auto &d : part) icpt_data.push_back(std::move(d));
-                        }
-                    }
-                }
-                N_Intercept += n_icpt;
-                l += n_l;
             }
-            else
-            {
-                amrex::ParallelFor(isect,
-                [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-                {
-                    cell_icpt(icpt_data, N_Intercept, l, i, j, k);
-                });
-            }
-
-            icpt_data.shrink_to_fit();
-        }
+        });
         amrex::ParallelDescriptor::ReduceIntSum(N_Intercept);
     }
 
@@ -832,74 +775,55 @@ void incFSI::GhostCellIdentification(int lev)
 
     BL_PROFILE_VAR_NS("GCI_label_work", bl_gci_work);
     BL_PROFILE_VAR_NS("GCI_label_exchange", bl_gci_exch);
+    std::vector<amrex::Box> layer_boxes;
+    for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi) layer_boxes.push_back(mfi.validbox());
+    const auto &pmask_ma = PMask[lev].arrays();
+    const auto &pmask_temp_ma = PMaskTemp[lev].arrays();
+    std::vector<std::vector<amrex::IntVect>> layer_cells;
     for (int outer = 0; outer < LAYERS; outer++)
     {
         BL_PROFILE_VAR_START(bl_gci_work);
+        //! layer 0: the cells inside the interface (PMask 0) next to a cut cell; layer n: next to a cell of layer n - 1
+        int bad = 0;
+        int *const bad_p = &bad;
+        cellLists(layer_boxes, [&](int b)
+        {
+            const auto pmask = pmask_ma[b];
+            const auto pmask_temp = pmask_temp_ma[b];
+            return [=](int i, int j, int k) -> bool
+            {
+                if (pmask_temp(i, j, k) != 0) return false;
+                bool in_layer;
+                if (outer == 0)
+                {
+                    if (pmask_temp(i + 1, j, k) == 1 || pmask_temp(i - 1, j, k) == 1 || pmask_temp(i, j + 1, k) == 1 ||
+                        pmask_temp(i, j - 1, k) == 1 || pmask_temp(i, j, k + 1) == 1 || pmask_temp(i, j, k - 1) == 1)
+                    {
+                        amrex::HostDevice::Atomic::Add(bad_p, 1);
+                    }
+                    in_layer = pmask_temp(i + 1, j, k) > 1 || pmask_temp(i - 1, j, k) > 1 || pmask_temp(i, j + 1, k) > 1 ||
+                               pmask_temp(i, j - 1, k) > 1 || pmask_temp(i, j, k + 1) > 1 || pmask_temp(i, j, k - 1) > 1;
+                }
+                else
+                {
+                    const int prev = 99 + outer;
+                    in_layer = pmask_temp(i + 1, j, k) == prev || pmask_temp(i - 1, j, k) == prev ||
+                               pmask_temp(i, j + 1, k) == prev || pmask_temp(i, j - 1, k) == prev ||
+                               pmask_temp(i, j, k + 1) == prev || pmask_temp(i, j, k - 1) == prev;
+                }
+                if (in_layer) pmask(i, j, k) = 100 + outer;
+                return in_layer;
+            };
+        }, layer_cells);
+        if (bad > 0)
+        {
+            amrex::PrintToFile("log") << "\n Detected a problem with PMask \n"
+                           << "PMasks assigned one and zero are neighbors\n";
+            exit(1);
+        }
         for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
         {
-            const amrex::Box &bx = mfi.validbox();
-            amrex::Array4<int> const &pmask = PMask[lev].array(mfi);
-            amrex::Array4<int> const &pmask_temp = PMaskTemp[lev].array(mfi);
-            auto &Index_Additional_Layers = Index_Additional_Layers_LD[lev][mfi];
-
-            if (!Index_Additional_Layers[outer].empty())
-            {
-                Index_Additional_Layers[outer].clear();
-                // Index_Additional_Layers[outer].shrink_to_fit();
-            }
-            else
-            {
-                Index_Additional_Layers[outer].reserve(100);
-            }
-            
-            amrex::ParallelFor(bx,
-            [&] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
-            {
-                if (pmask_temp(i,j,k) == 0)
-                {
-                    if (outer == 0)
-                    {
-                        if
-                        (
-                            pmask_temp(i+1,j,k) == 1 || pmask_temp(i-1,j,k) == 1 || 
-                            pmask_temp(i,j+1,k) == 1 || pmask_temp(i,j-1,k) == 1 || 
-                            pmask_temp(i,j,k+1) == 1 || pmask_temp(i,j,k-1) == 1
-                        ) 
-                        {
-                            amrex::PrintToFile("log") << "\n Detected a problem with PMask \n"
-                                           << "PMasks assigned one and zero are neighbors\n";
-                            exit(1);
-                        }
-                        else if 
-                        (
-                            pmask_temp(i+1,j,k) > 1 || pmask_temp(i-1,j,k) > 1 || 
-                            pmask_temp(i,j+1,k) > 1 || pmask_temp(i,j-1,k) > 1 ||
-                            pmask_temp(i,j,k+1) > 1 || pmask_temp(i,j,k-1) > 1
-                        )
-                        {
-                            pmask(i, j, k) = 100;
-                            amrex::IntVect iv(AMREX_D_DECL(i, j, k));
-                            Index_Additional_Layers[outer].push_back(std::move(iv));
-                        }
-                    }
-                    else
-                    {
-                        if 
-                        (
-                            pmask_temp(i + 1, j, k) == 99+outer || pmask_temp(i - 1, j, k) == 99+outer || 
-                            pmask_temp(i, j + 1, k) == 99+outer || pmask_temp(i, j - 1, k) == 99+outer ||
-                            pmask_temp(i, j, k + 1) == 99+outer || pmask_temp(i, j, k - 1) == 99+outer
-                        )
-                        {
-                            pmask(i, j, k) = 100+outer;
-                            amrex::IntVect iv(AMREX_D_DECL(i, j, k));
-                            Index_Additional_Layers[outer].push_back(std::move(iv));
-                        }
-                    }
-                }
-            });
-
-            Index_Additional_Layers[outer].shrink_to_fit();
+            Index_Additional_Layers_LD[lev][mfi][outer].swap(layer_cells[mfi.LocalIndex()]);
         }
 
         amrex::iMultiFab::Copy(PMaskTemp[lev], PMask[lev], 0, 0, 1, 0);

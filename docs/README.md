@@ -33,6 +33,7 @@ What is planned and what is done: `PROGRESS.md`. Every patch: `CHANGES.md`. The 
 | `poisson-hypre.md` | R1-8: the pressure solve, and what comes from hypre |
 | `r1-8-amrex-hypre-guide.md` | R1-8: how to couple AMReX to hypre well (a guide for anyone doing it), and what R1-8 changed, gained and how it was checked |
 | `r3-openmp.md` | Round 3, part 1: the OpenMP build. What threads will and will not change (ghost cells, memory, time, hypre), the steps, a rule for results with threads, how to build and run |
+| `r3-gpu-scan.md` | Round 3, part 2: what is ready for the GPU and what is not, judged by a CUDA compiler and by reading; the time in each category, the limits, larger problems, the loops that still need threads, the order of work |
 | `r3-cut-cell-poly.md` | Round 3: the cut-cell fits in reduced form (`ghost.cut_fit_cache = 3`): the idea, accuracy, checks, your Threadripper runs, the balance over the ranks and its tests up to the size of the `-medium` cases |
 | `64-bit-cell-numbers.md` | Grids of more than 2,147,483,647 cells: the global cell numbers in hypre's own type, how to build hypre for it, and a test on a small grid |
 | `singular-fits.md` | Cut-cell fits that their cells do not determine (`ghost.singular_check`): the flag `Sing_` that nothing set, the steps down to a lower order, and the file `recursive_order_drop.dat` |

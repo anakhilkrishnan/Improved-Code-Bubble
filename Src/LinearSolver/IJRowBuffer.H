@@ -2,9 +2,9 @@
 #define _IJRowBuffer_H_
 /************************************************************************
 
-	IJRowBuffer (R1-8): this rank's rows of a sparse matrix, built row by
-	row directly in the arrays that are handed to hypre's IJ interface in
-	one HYPRE_IJMatrixSetValues call, plus the solution and right-hand-side
+	IJRowBuffer (R1-8): this rank's rows of a sparse matrix, built
+	directly in the arrays that are handed to hypre's IJ interface in one
+	HYPRE_IJMatrixSetValues call, plus the solution and right-hand-side
 	values of the same rows (docs/r1-8-amrex-hypre-guide.md).
 
 	The arrays have hypre's IJ layout: ncols[r] entries of row rows[r]
@@ -21,19 +21,25 @@
 	small hash table finds them instead. Both find the same entry, so the
 	row is the same, entry for entry and bit for bit.
 
-	Chunks (Round 3, OpenMP step 2; docs/r3-openmp.md, section 9.3). A
-	thread builds its rows in a buffer of its own, started with
-	resetChunk; appendChunk then appends that buffer's rows to the main
-	buffer, in the order the chunks are appended. A chunk keeps each row's
-	on- and off-rank counts with the row (the main buffer keeps them by row
-	number), and appendChunk adds them to the main buffer's counts. Rows
-	built in chunks and appended in the order of the one loop give the
-	same arrays as rows built in the main buffer by that loop.
+	Two ways to fill it (docs/r3-gpu-scan.md, "mark, count, fill"):
+
+	- allocate(nrows, nentries), then every row is written in place, in any
+	  order and by any thread, through the plain pointers of view(). Rows
+	  with the usual seven entries are written this way.
+	- row by row with beginRow, push, add and endRow. This needs no size
+	  beforehand and serves the few rows next to a cut cell or a coarse/fine
+	  boundary: each thread builds them in a buffer of its own (resetChunk),
+	  from which copyRow puts them in their place in the main buffer.
+
+	The main buffer holds the on- and off-rank counts by row number, a
+	chunk with its rows. The arrays are not initialised by allocate: the
+	thread that writes a row is the first to touch its memory.
 
 ************************************************************************/
 
 #include <AMReX.H>
 #include <AMReX_REAL.H>
+#include <AMReX_PODVector.H>
 #include "HYPRE_utilities.h"
 
 #include <cstddef>
@@ -42,35 +48,63 @@
 namespace mycode
 {
 
+//! the arrays of an IJRowBuffer as plain pointers, for writing rows in place: row r of the arrays, its entries from e on
+struct IJRowView
+{
+	HYPRE_BigInt ilower, iupper;
+	HYPRE_Int *ncols;
+	HYPRE_BigInt *rows, *cols;
+	amrex::Real *vals, *xvals, *bvals;
+	HYPRE_Int *diag, *offd;
+
+	//! row number `row` with n entries, solution value x and right-hand side b; counts its on- and off-rank entries
+	//! (cols[e] ... cols[e + n - 1] must be set)
+	AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+	void setRow(std::size_t r, std::size_t e, HYPRE_BigInt row, HYPRE_Int n, amrex::Real x, amrex::Real b) const
+	{
+		HYPRE_Int nd = 0;
+		for (HYPRE_Int q = 0; q < n; q++) nd += (cols[e + q] >= ilower && cols[e + q] <= iupper) ? 1 : 0;
+		ncols[r] = n;
+		rows[r] = row;
+		xvals[r] = x;
+		bvals[r] = b;
+		diag[row - ilower] = nd;
+		offd[row - ilower] = n - nd;
+	}
+};
+
 class IJRowBuffer
 {
 public:
-	//! start a new matrix: this rank owns rows (and columns) ilower ... iupper; nnz_hint entries are reserved
-	void reset(HYPRE_BigInt ilower, HYPRE_BigInt iupper, std::size_t nnz_hint)
+	//! start a new matrix: this rank owns rows (and columns) ilower ... iupper
+	void reset(HYPRE_BigInt ilower, HYPRE_BigInt iupper)
 	{
-		ilower_ = ilower;
-		iupper_ = iupper;
-		const std::size_t nlocal = static_cast<std::size_t>(iupper - ilower + 1);
-		ncols_.clear();
-		rows_.clear();
-		cols_.clear();
-		vals_.clear();
-		xvals_.clear();
-		bvals_.clear();
-		ncols_.reserve(nlocal);
-		rows_.reserve(nlocal);
-		xvals_.reserve(nlocal);
-		bvals_.reserve(nlocal);
-		cols_.reserve(nnz_hint);
-		vals_.reserve(nnz_hint);
-		diag_.assign(nlocal, 0);
-		offd_.assign(nlocal, 0);
-		row_begin_ = 0;
-		in_row_ = false;
+		resetChunk(ilower, iupper);
 		chunk_ = false;
 	}
 
-	//! Round 3: start (or empty) a chunk of rows for the same row range as the main buffer (ilower(), iupper())
+	//! room for nrows rows with nentries entries in all, not initialised; every one of them must be written (view())
+	void allocate(std::size_t nrows, std::size_t nentries)
+	{
+		AMREX_ALWAYS_ASSERT(!chunk_ && rows_.empty());
+		const std::size_t nlocal = static_cast<std::size_t>(iupper_ - ilower_ + 1);
+		ncols_.resize(nrows);
+		rows_.resize(nrows);
+		xvals_.resize(nrows);
+		bvals_.resize(nrows);
+		cols_.resize(nentries);
+		vals_.resize(nentries);
+		//! a row of this rank without entries keeps the counts 0
+		if (nrows == nlocal) { diag_.resize(nlocal); offd_.resize(nlocal); }
+		else { diag_.resize(nlocal, 0); offd_.resize(nlocal, 0); }
+	}
+	IJRowView view()
+	{
+		return {ilower_, iupper_, ncols_.data(), rows_.data(), cols_.data(), vals_.data(), xvals_.data(), bvals_.data(),
+		        diag_.data(), offd_.data()};
+	}
+
+	//! start (or empty) a chunk of rows for the same row range as the main buffer
 	void resetChunk(HYPRE_BigInt ilower, HYPRE_BigInt iupper)
 	{
 		ilower_ = ilower;
@@ -89,31 +123,27 @@ public:
 		if (hashed_) clearHash();
 	}
 
-	//! Round 3: append the rows of chunk c (built after resetChunk with this buffer's row range), in their order
-	void appendChunk(const IJRowBuffer &c)
+	//! write row rc of this chunk, whose entries start at ec, to row r of v, entries from e on; returns its number of entries
+	HYPRE_Int copyRow(std::size_t rc, std::size_t ec, const IJRowView &v, std::size_t r, std::size_t e) const
 	{
-		AMREX_ALWAYS_ASSERT(!chunk_ && c.chunk_ && !in_row_ && !c.in_row_ && c.ilower_ == ilower_ && c.iupper_ == iupper_);
-		for (std::size_t r = 0; r < c.rows_.size(); r++)
+		const HYPRE_Int n = ncols_[rc];
+		for (HYPRE_Int q = 0; q < n; q++)
 		{
-			const std::size_t lr = static_cast<std::size_t>(c.rows_[r] - ilower_);
-			diag_[lr] += c.diag_[r];
-			offd_[lr] += c.offd_[r];
+			v.cols[e + q] = cols_[ec + q];
+			v.vals[e + q] = vals_[ec + q];
 		}
-		ncols_.insert(ncols_.end(), c.ncols_.begin(), c.ncols_.end());
-		rows_.insert(rows_.end(), c.rows_.begin(), c.rows_.end());
-		cols_.insert(cols_.end(), c.cols_.begin(), c.cols_.end());
-		vals_.insert(vals_.end(), c.vals_.begin(), c.vals_.end());
-		xvals_.insert(xvals_.end(), c.xvals_.begin(), c.xvals_.end());
-		bvals_.insert(bvals_.end(), c.bvals_.begin(), c.bvals_.end());
+		v.setRow(r, e, rows_[rc], n, xvals_[rc], bvals_[rc]);
+		return n;
 	}
 
 	HYPRE_BigInt ilower() const { return ilower_; }
 	HYPRE_BigInt iupper() const { return iupper_; }
 
+	//! rows built one by one, in a chunk:
 	//! begin row `row` (global number, must be owned by this rank)
 	void beginRow(HYPRE_BigInt row)
 	{
-		AMREX_ASSERT(!in_row_);
+		AMREX_ASSERT(chunk_ && !in_row_);
 		row_ = row;
 		row_begin_ = cols_.size();
 		in_row_ = true;
@@ -178,30 +208,12 @@ public:
 		if (hashed_) clearHash();
 	}
 
-	//! finish the row: store its solution and right-hand-side values, count its on- and off-rank entries
+	//! finish the row: store its solution and right-hand-side values (copyRow counts its on- and off-rank entries)
 	void endRow(amrex::Real x, amrex::Real b)
 	{
 		AMREX_ASSERT(in_row_);
-		const HYPRE_BigInt lr = row_ - ilower_;
-		AMREX_ALWAYS_ASSERT(lr >= 0 && lr <= iupper_ - ilower_);
+		AMREX_ALWAYS_ASSERT(row_ >= ilower_ && row_ <= iupper_);
 		const std::size_t n = cols_.size() - row_begin_;
-		const HYPRE_BigInt *c = cols_.data() + row_begin_;
-		HYPRE_Int nd = 0, no = 0;
-		for (std::size_t q = 0; q < n; q++)
-		{
-			if (c[q] >= ilower_ && c[q] <= iupper_) nd++;
-			else no++;
-		}
-		if (chunk_)
-		{
-			diag_.push_back(nd);   //! a chunk keeps the counts with the row (appendChunk)
-			offd_.push_back(no);
-		}
-		else
-		{
-			diag_[static_cast<std::size_t>(lr)] += nd;
-			offd_[static_cast<std::size_t>(lr)] += no;
-		}
 		ncols_.push_back(static_cast<HYPRE_Int>(n));
 		rows_.push_back(row_);
 		xvals_.push_back(x);
@@ -224,14 +236,14 @@ public:
 	//! free the arrays once hypre holds its own copy (before the solve, which needs the memory)
 	void release()
 	{
-		std::vector<HYPRE_Int>().swap(ncols_);
-		std::vector<HYPRE_BigInt>().swap(rows_);
-		std::vector<HYPRE_BigInt>().swap(cols_);
-		std::vector<amrex::Real>().swap(vals_);
-		std::vector<amrex::Real>().swap(xvals_);
-		std::vector<amrex::Real>().swap(bvals_);
-		std::vector<HYPRE_Int>().swap(diag_);
-		std::vector<HYPRE_Int>().swap(offd_);
+		amrex::PODVector<HYPRE_Int>().swap(ncols_);
+		amrex::PODVector<HYPRE_BigInt>().swap(rows_);
+		amrex::PODVector<HYPRE_BigInt>().swap(cols_);
+		amrex::PODVector<amrex::Real>().swap(vals_);
+		amrex::PODVector<amrex::Real>().swap(xvals_);
+		amrex::PODVector<amrex::Real>().swap(bvals_);
+		amrex::PODVector<HYPRE_Int>().swap(diag_);
+		amrex::PODVector<HYPRE_Int>().swap(offd_);
 	}
 
 private:
@@ -285,14 +297,15 @@ private:
 	HYPRE_BigInt row_ = -1;
 	std::size_t row_begin_ = 0;
 	bool in_row_ = false;
-	bool chunk_ = false;   //! Round 3: a chunk (resetChunk): diag_ and offd_ hold one count per row, in row order
+	bool chunk_ = false;   //! rows built one by one (resetChunk); diag_ and offd_ are not used
 
-	std::vector<HYPRE_Int> ncols_;
-	std::vector<HYPRE_BigInt> rows_;
-	std::vector<HYPRE_BigInt> cols_;
-	std::vector<amrex::Real> vals_;
-	std::vector<amrex::Real> xvals_, bvals_;
-	std::vector<HYPRE_Int> diag_, offd_;
+	//! (a PODVector does not initialise what resize adds)
+	amrex::PODVector<HYPRE_Int> ncols_;
+	amrex::PODVector<HYPRE_BigInt> rows_;
+	amrex::PODVector<HYPRE_BigInt> cols_;
+	amrex::PODVector<amrex::Real> vals_;
+	amrex::PODVector<amrex::Real> xvals_, bvals_;
+	amrex::PODVector<HYPRE_Int> diag_, offd_;
 
 	bool hashed_ = false;
 	std::size_t mask_ = 0;

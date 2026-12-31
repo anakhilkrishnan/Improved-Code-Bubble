@@ -7,6 +7,7 @@
 
 #include <GlobalVariables.H>
 #include <AMReX_OpenMP.H>
+#include <ThreadFor.H>
 
 #include <cmath>
 #include <cstddef>
@@ -301,7 +302,7 @@ void MLPoisson::solve(amrex::Real Time)
     //! - once a whole assembly of the row's level has filled the cache (gst_complete), no thread inserts during that
     //!   level's assembly, so lookups need no lock. A cell new to the level's rows since then (the fluid mask moved) is
     //!   computed (the coarse-weight cache inside one critical section) into the thread's own list, and added to the
-    //!   cache after the box, on one thread;
+    //!   cache after the level, on one thread;
     //! - otherwise a thread looks up and fills the cache inside one critical section.
     //! Map elements keep their address when a map grows, so references stay valid. Without the cache each thread computes
     //! into its own scratch stencil.
@@ -355,7 +356,7 @@ void MLPoisson::solve(amrex::Real Time)
         }
         return *res;
     };
-    //! after a box: the stencils computed outside the completed cache go into it (one thread; same values in any order)
+    //! after a level: the stencils computed outside the completed cache go into it (one thread; same values in any order)
     auto flushMissedStencils = [&]()
     {
         for (auto &dq : gst_missed)
@@ -413,7 +414,7 @@ void MLPoisson::solve(amrex::Real Time)
 
     BL_PROFILE_VAR_STOP(bl_create);
 
-    //! R1-8: every row is built in place in the arrays that go to hypre (IJRowBuffer, docs/r1-8-amrex-hypre-guide.md)
+    //! R1-8: the rows go straight into the arrays that are handed to hypre (IJRowBuffer, docs/r1-8-amrex-hypre-guide.md)
     IJRowBuffer *rb_p = solver ? solver->rowBuffer() : nullptr;
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(rb_p != nullptr, "MLPoisson: the linear solver gives no row buffer (hypre only)");
     IJRowBuffer &rb = *rb_p;
@@ -423,12 +424,42 @@ void MLPoisson::solve(amrex::Real Time)
     static const char *const invalid_bc[6] = {"AMG MLPoisson : invalid bc left", "AMG MLPoisson : invalid bc bottom",
                                               "AMG Poisson : invalid bc front",  "AMG MLPoisson : invalid bc right",
                                               "AMG MLPoisson : invalid bc top",  "AMG Poisson : invalid bc back"};
-    //! scratch rows for the faces covered by the finer level (capacity kept from row to row); one pair per thread
-    SparseRow flux, phi_g;
-    //! Round 3: with threads, each box's rows are built plane by plane (k), each plane by one thread into a chunk of its
-    //! own, and the chunks are appended to the row buffer in plane order: the rows of the one loop, in its order
+    //! Three steps (docs/r3-gpu-scan.md, "mark, count, fill"); the rows and their order are those of one loop over all
+    //! levels, boxes and cells, for any number of threads:
+    //!   mark   find each cell's kind of row. The rows next to a cut cell, a coarse/fine boundary or the domain's
+    //!          boundary (row_special) are built here, by each thread in a buffer of its own;
+    //!   count  a prefix sum over the slabs (some planes of a box) gives every slab its place in the arrays;
+    //!   fill   every slab writes its rows in place. A regular row is seven numbers, known from the cell alone.
+    enum : unsigned char { row_none = 0, row_identity, row_regular, row_special };
+
+    //! one box of the assembly: its data, and the kind of row of each cell
+    struct AsmBox
+    {
+        amrex::Box bx, inner;   //! inner: the cells whose six neighbours are all in bx
+        amrex::Array4<amrex::Real const> phi, rhs;
+        amrex::Array4<CellNumber const> cellid, cell_id_crse, cell_id_fine;
+        amrex::Array4<int const> cfmask, mask, cover;
+        amrex::IArrayBox mask_fab, cover_fab;
+        amrex::BaseFab<unsigned char> kind;
+        //! intercept data by cell, for each interface
+        std::vector<std::unordered_map<std::uint64_t, const InterceptData *>> icpt_map;
+    };
+    //! one slab: its box, where its special rows are (thread t's buffer) and where its rows and entries go
+    struct AsmSlab
+    {
+        const AsmBox *a = nullptr;
+        amrex::Box bx;
+        int lev = 0, t = 0, n_pinned = 0;
+        std::size_t special_row = 0, special_entry = 0, nrows = 0, nentries = 0, row = 0, entry = 0;
+    };
     const int asm_threads = std::max(1, amrex::OpenMP::get_max_threads());
-    std::vector<IJRowBuffer> chunk_rb(asm_threads > 1 ? asm_threads : 0);
+    std::vector<IJRowBuffer> special(asm_threads);
+    for (auto &c : special) c.resetChunk(rb.ilower(), rb.iupper());
+    //! scratch rows for the faces covered by the finer level (capacity kept from row to row); one pair per thread
+    std::vector<SparseRow> flux_t(asm_threads), phi_g_t(asm_threads);
+    std::vector<std::vector<std::unique_ptr<AsmBox>>> asm_boxes(nlevels);
+    std::vector<AsmSlab> asm_slabs;
+    std::vector<amrex::GpuArray<amrex::Real, 7>> asm_coeff(nlevels);   //! P, then the six faces
 
     int n_pinned = 0;   //! rows pinned on this rank (singular systems)
     BL_PROFILE_VAR("MLPoisson::solve()_assemble", bl_assemble);
@@ -463,106 +494,108 @@ void MLPoisson::solve(amrex::Real Time)
             //! the coefficient of each face, in face order
             const amrex::Real face_coeff[6] = {W_coeff, S_coeff, F_coeff, E_coeff, N_coeff, B_coeff};
 
-            amrex::Array4<int const> mask;
-            amrex::IArrayBox mask_fab;
-            amrex::IArrayBox cover_fab;
-            std::vector<std::pair<int, amrex::Box>> cover_isects;
+            asm_coeff[ilev] = {P_coeff, W_coeff, S_coeff, F_coeff, E_coeff, N_coeff, B_coeff};
 
             //! get the index of unknowns on curr, crse and fine level (built above, or cached)
             const CellNumberFab *tridx_crse = tridx_crse_p[ilev];
             const CellNumberFab *tridx_fine = tridx_fine_p[ilev];
             const CellNumberFab &tridx_curr = tridx.getTrIndex(ilev);
+            //! level grid containment: test the current valid box first (cheap);
+            //! BoxArray::contains (hashed search) only for cells outside it
+            const amrex::BoxArray &ba_lev = (*grid_)[ilev];
 
-            amrex::Array4<CellNumber const> cell_id_crse;
-            amrex::Array4<CellNumber const> cell_id_fine;
-
+            //! the level's boxes on this rank
+            auto &boxes = asm_boxes[ilev];
+            std::vector<amrex::Box> bxs;
+            std::vector<std::vector<const std::vector<InterceptData> *>> icpt_lists;
             for (amrex::MFIter mfi(*soln_[ilev]); mfi.isValid(); ++mfi)
             {
-                const amrex::Box &bx = mfi.validbox();
-
-                amrex::Array4<amrex::Real> const &phi = soln_[ilev]->array(mfi);
-                amrex::Array4<amrex::Real const> const &rhs = rhs_[ilev]->const_array(mfi);
-                amrex::Array4<CellNumber const> const &cellid = tridx_curr.const_array(mfi);
-                amrex::Array4<int const> const &cfmask = cfmask_[ilev].Mask().const_array(mfi);
-
-                if (tridx_crse)
+                boxes.push_back(std::make_unique<AsmBox>());
+                AsmBox &a = *boxes.back();
+                a.bx = mfi.validbox();
+                a.inner = amrex::grow(a.bx, -1);
+                a.phi = soln_[ilev]->const_array(mfi);
+                a.rhs = rhs_[ilev]->const_array(mfi);
+                a.cellid = tridx_curr.const_array(mfi);
+                a.cfmask = cfmask_[ilev].Mask().const_array(mfi);
+                if (tridx_crse) a.cell_id_crse = tridx_crse->const_array(mfi);
+                if (tridx_fine) a.cell_id_fine = tridx_fine->const_array(mfi);
+                if (mask_[ilev]) a.mask = mask_[ilev]->const_array(mfi);
+                bxs.push_back(a.bx);
+                icpt_lists.emplace_back();
+                if (interfaces)
                 {
-                    cell_id_crse = tridx_crse->const_array(mfi);
+                    for (auto &&solid : (*interfaces)[ilev]) icpt_lists.back().push_back(&solid->getInterceptData()[mfi]);
                 }
-                if (tridx_fine)
+            }
+            threadEach(static_cast<int>(boxes.size()), [&](int n)
+            {
+                AsmBox &a = *boxes[n];
+                a.kind.resize(a.bx, 1);
+                if (!mask_[ilev])
                 {
-                    cell_id_fine = tridx_fine->const_array(mfi);
+                    a.mask_fab.resize(amrex::grow(a.bx, 1), 1);
+                    a.mask_fab.setVal<amrex::RunOn::Host>(1);
+                    a.mask = a.mask_fab.const_array();
                 }
-
-                if (mask_[ilev])
-                {
-                    mask = mask_[ilev]->const_array(mfi);
-                }
-                else
-                {
-                    mask_fab.resize(bx);
-                    mask_fab.setVal(1);
-                    mask = mask_fab.const_array();
-                }
-
-                //! level grid containment: test the current valid box first (cheap);
-                //! BoxArray::contains (hashed search) only for cells outside it
-                const amrex::BoxArray &ba_lev = (*grid_)[ilev];
                 //! poisson.grid_cover: coverage of the box grown by stencil_ + 1 (the farthest cell any lookup of this box's rows
                 //! reaches: a face neighbour's +-stencil_ cut-cell stencil) from one intersections call; replaces the
                 //! BoxArray::contains calls of in_grid and addGhostContro, same answers (docs/theory_lsq.md)
-                const amrex::Array4<int const> *cover_p = nullptr;
-                amrex::Array4<int const> cover;
                 if (grid_cover)
                 {
-                    const amrex::Box gbx = amrex::grow(bx, stencil_ + 1);
-                    cover_fab.resize(gbx, 1);
-                    cover_fab.setVal<amrex::RunOn::Host>(0);
+                    const amrex::Box gbx = amrex::grow(a.bx, stencil_ + 1);
+                    std::vector<std::pair<int, amrex::Box>> cover_isects;
+                    a.cover_fab.resize(gbx, 1);
+                    a.cover_fab.setVal<amrex::RunOn::Host>(0);
                     ba_lev.intersections(gbx, cover_isects);
-                    for (const auto &is : cover_isects) cover_fab.setVal<amrex::RunOn::Host>(1, is.second);
-                    cover = cover_fab.const_array();
-                    cover_p = &cover;
+                    for (const auto &is : cover_isects) a.cover_fab.setVal<amrex::RunOn::Host>(1, is.second);
+                    a.cover = a.cover_fab.const_array();
                 }
-                auto in_grid = [&](const amrex::IntVect &iv) -> bool
-                {
-                    return cover_p ? cover(iv) != 0 : (bx.contains(iv) || ba_lev.contains(iv));
-                };
-
                 //! intercept data lookup by cell: map cell -> first InterceptData with that cell
                 //! (same element std::find_if over the vector returned)
-                std::vector<std::unordered_map<std::uint64_t, const InterceptData *>> icpt_map(
-                    interfaces ? (*interfaces)[ilev].size() : 0);
-                if (interfaces)
+                a.icpt_map.resize(icpt_lists[n].size());
+                for (std::size_t s = 0; s < a.icpt_map.size(); s++)
                 {
-                    int s = 0;
-                    for (auto &&solid : (*interfaces)[ilev])
-                    {
-                        const auto &icpt_data = solid->getInterceptData()[mfi];
-                        icpt_map[s].reserve(icpt_data.size());
-                        for (const auto &idt : icpt_data)
-                        {
-                            icpt_map[s].emplace(cellKey(idt.cellid_), &idt);
-                        }
-                        s++;
-                    }
+                    a.icpt_map[s].reserve(icpt_lists[n][s]->size());
+                    for (const auto &idt : *icpt_lists[n][s]) a.icpt_map[s].emplace(cellKey(idt.cellid_), &idt);
                 }
+            });
+            auto in_grid = [&](const AsmBox &a, const amrex::IntVect &iv) -> bool
+            {
+                return grid_cover ? a.cover(iv) != 0 : (a.bx.contains(iv) || ba_lev.contains(iv));
+            };
+            //! is this the pinned row of a singular system?
+            auto pin_here = [&](const AsmBox &a, int i, int j, int k) -> bool
+            {
+                return has_pin_point_ ? (ilev == pin_lev_ && i == pin_iv_[0] && j == pin_iv_[1] && k == pin_iv_[2])
+                                      : (a.cellid(i, j, k) == tridx.getFirstRow());
+            };
+
+            {
                 //! add the ghost contribution of cut cell gcell for every interface that has it
-                auto add_cut_cell = [&](IJRowBuffer &rbt, amrex::Real &source, const amrex::IntVect &gcell, const amrex::Real &coeff)
+                auto add_cut_cell = [&](const AsmBox &a, IJRowBuffer &rbt, amrex::Real &source, const amrex::IntVect &gcell, const amrex::Real &coeff)
                 {
-                    for (size_t s = 0; s < icpt_map.size(); s++)
+                    for (size_t s = 0; s < a.icpt_map.size(); s++)
                     {
-                        auto itr = icpt_map[s].find(cellKey(gcell));
-                        if (itr != icpt_map[s].end())
+                        auto itr = a.icpt_map[s].find(cellKey(gcell));
+                        if (itr != a.icpt_map[s].end())
                         {
-                            addGhostContro(gcell, rbt, source, cellid, coeff, *itr->second, mask, ba_lev, bx, cover_p);
+                            addGhostContro(gcell, rbt, source, a.cellid, coeff, *itr->second, a.mask, ba_lev, a.bx,
+                                           grid_cover ? &a.cover : nullptr);
                         }
                     }
                 };
 
-                //! the row of cell (i, j, k), built in rbt with the scratch rows flux and phi_g; npin counts pinned rows
-                auto build_row = [&](IJRowBuffer &rbt, SparseRow &flux, SparseRow &phi_g, int &npin, int i, int j, int k)
+                //! any row of a fluid cell (i, j, k), built in rbt with the scratch rows flux and phi_g; npin counts pinned rows
+                auto build_row = [&](const AsmBox &a, IJRowBuffer &rbt, SparseRow &flux, SparseRow &phi_g, int &npin, int i, int j, int k)
                 {
-                    if (mask(i, j, k) == 1 && cfmask(i,j,k) != CFMask::covered)
+                    const auto &mask = a.mask;
+                    const auto &cfmask = a.cfmask;
+                    const auto &cellid = a.cellid;
+                    const auto &cell_id_crse = a.cell_id_crse;
+                    const auto &cell_id_fine = a.cell_id_fine;
+                    const auto &phi = a.phi;
+                    const auto &rhs = a.rhs;
                     {
                         const amrex::IntVect diag_iv(AMREX_D_DECL(i, j, k));
                         const CellNumber P = cellid(i, j, k);
@@ -617,7 +650,7 @@ void MLPoisson::solve(amrex::Real Time)
                             //! the neighbour is inside the domain but outside this level's grids:
                             //! coarse/fine boundary with level ilev - 1. Its ghost value is a combination
                             //! of coarse and fine cells (getGhostStencil); flux on the face = phi_p - phi_g
-                            else if (!in_grid(nb))
+                            else if (!in_grid(a, nb))
                             {
                                 const mycode::Stencil &gst = ghostStencil(ilev, ilev, ilev - 1, dir, hi_side ? 1 : 0, nb,
                                                                           (*grid_)[ilev], domain, cellid, cell_id_crse);
@@ -680,7 +713,7 @@ void MLPoisson::solve(amrex::Real Time)
                             //! add the contribution from each interface that has this cut cell
                             else if (mask(nb) == 2)
                             {
-                                add_cut_cell(rbt, source, nb, coeff);
+                                add_cut_cell(a, rbt, source, nb, coeff);
                             }
 
                             //! the neighbour is a regular cell
@@ -690,10 +723,7 @@ void MLPoisson::solve(amrex::Real Time)
                             }
                         }
 
-                        const bool pin_here = has_pin_point_
-                                                  ? (ilev == pin_lev_ && i == pin_iv_[0] && j == pin_iv_[1] && k == pin_iv_[2])
-                                                  : (P == tridx.getFirstRow());
-                        if (singular_ && pin_here)
+                        if (singular_ && pin_here(a, i, j, k))
                         {
                             //! pinned row: identity, x = its current value, b = 0
                             npin++;
@@ -754,59 +784,153 @@ void MLPoisson::solve(amrex::Real Time)
                             rbt.endRow(x_val, b_val);
                         }
                     }
-                    else if (number_all && cfmask(i, j, k) != CFMask::covered)
-                    {
-                        //! non-fluid cell (inside the interface / cut cell): decoupled identity row, x = 0, b = 0
-                        const CellNumber row = cellid(i, j, k);
-                        rbt.beginRow(row);
-                        rbt.push(row, 1.0);
-                        rbt.endRow(0.0, 0.0);
-                    }
                 };
 
-                if (asm_threads > 1 && bx.length(2) > 1)
+                //! the kind of row of a cell of box a, as a function (i, j, k) that holds copies of the array descriptors
+                auto row_kind_of = [&](const AsmBox &a)
                 {
-                    const int klo = bx.smallEnd(2), khi = bx.bigEnd(2);
-#ifdef AMREX_USE_OMP
-#pragma omp parallel num_threads(asm_threads) reduction(+ : n_pinned)
-#endif
+                    const auto mask = a.mask;
+                    const auto cfmask = a.cfmask;
+                    const auto cellid = a.cellid;
+                    const auto phi = a.phi;
+                    const auto rhs = a.rhs;
+                    const amrex::Box inner = a.inner;
+                    const bool numbered = number_all, check = hypre_inputs_check, pin = singular_, coeff_ok = std::isfinite(P_coeff);
+                    return [=, &a, &in_grid, &pin_here, &domain](int i, int j, int k) -> unsigned char
                     {
-                        IJRowBuffer &cb = chunk_rb[amrex::OpenMP::get_thread_num()];
-                        SparseRow fl, pg;
-#ifdef AMREX_USE_OMP
-#pragma omp for ordered schedule(dynamic, 1)
-#endif
-                        for (int k = klo; k <= khi; k++)
+                        if (cfmask(i, j, k) == CFMask::covered) return row_none;
+                        //! non-fluid cell (inside the interface / cut cell): decoupled identity row, x = 0, b = 0
+                        if (mask(i, j, k) != 1) return numbered ? row_identity : row_none;
+                        if (pin && pin_here(a, i, j, k)) return row_special;
+                        //! next to the box's surface: is the neighbour in the domain and on this level's grids?
+                        if (!inner.contains(i, j, k))
                         {
-                            cb.resetChunk(rb.ilower(), rb.iupper());
-                            for (int j = bx.smallEnd(1); j <= bx.bigEnd(1); j++)
+                            for (int f = 0; f < 6; f++)
                             {
-                                for (int i = bx.smallEnd(0); i <= bx.bigEnd(0); i++)
-                                {
-                                    build_row(cb, fl, pg, n_pinned, i, j, k);
-                                }
+                                amrex::IntVect nb(AMREX_D_DECL(i, j, k));
+                                nb.shift(f % 3, f >= 3 ? 1 : -1);
+                                if (!a.bx.contains(nb) && !(domain.contains(nb) && in_grid(a, nb))) return row_special;
                             }
-#ifdef AMREX_USE_OMP
-#pragma omp ordered
-#endif
-                            rb.appendChunk(cb);
                         }
-                    }
-                }
-                else
+                        const auto other = [&](int ii, int jj, int kk) -> bool
+                        {
+                            return mask(ii, jj, kk) == 2 || cfmask(ii, jj, kk) == CFMask::covered || cellid(ii, jj, kk) < 0;
+                        };
+                        if (other(i - 1, j, k) || other(i + 1, j, k) || other(i, j - 1, k) || other(i, j + 1, k) ||
+                            other(i, j, k - 1) || other(i, j, k + 1)) return row_special;
+                        //! a value that hypre must not get: build_row finds it, reports it and stops (hypre_inputs_check)
+                        if (check && !(coeff_ok && cellid(i, j, k) >= 0 && std::isfinite(rhs(i, j, k) * scale_fact) &&
+                                       std::isfinite(phi(i, j, k)))) return row_special;
+                        return row_regular;
+                    };
+                };
+
+                //! mark, and build the special rows
+                const std::vector<Slab> slabs = makeSlabs(bxs);
+                const std::size_t s0 = asm_slabs.size();
+                asm_slabs.resize(s0 + slabs.size());
+                threadEach(static_cast<int>(slabs.size()), [&](int n)
                 {
-                    amrex::ParallelFor(bx,
-                    [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+                    AsmSlab &sl = asm_slabs[s0 + n];
+                    const AsmBox &a = *boxes[slabs[n].b];
+                    const int t = amrex::OpenMP::get_thread_num();
+                    IJRowBuffer &sp = special[t];
+                    sl.a = &a;
+                    sl.bx = slabs[n].bx;
+                    sl.lev = ilev;
+                    sl.t = t;
+                    sl.special_row = sp.nRows();
+                    sl.special_entry = sp.nEntries();
+                    std::size_t nr = 0, ne = 0;
+                    const amrex::Array4<unsigned char> kind = boxes[slabs[n].b]->kind.array();
+                    const auto row_kind = row_kind_of(a);
+                    amrex::LoopOnCpu(sl.bx, [&](int i, int j, int k)
                     {
-                        build_row(rb, flux, phi_g, n_pinned, i, j, k);
+                        const unsigned char kd = row_kind(i, j, k);
+                        kind(i, j, k) = kd;
+                        if (kd == row_special) build_row(a, sp, flux_t[t], phi_g_t[t], sl.n_pinned, i, j, k);
+                        nr += (kd != row_none);
+                        ne += (kd == row_regular) ? 7 : (kd == row_identity) ? 1 : 0;
                     });
-                }
+                    sl.nrows = nr;
+                    sl.nentries = ne + (sp.nEntries() - sl.special_entry);
+                });
                 flushMissedStencils();
             }
         }
         //! every c/f ghost stencil this level's rows need is now in the cache
         if (gst_cache) tr_cache.gst_complete[ilev] = 1;
     }
+
+    //! count: every slab's place in the arrays
+    std::size_t nrows = 0, nentries = 0;
+    for (AsmSlab &sl : asm_slabs)
+    {
+        sl.row = nrows;
+        sl.entry = nentries;
+        nrows += sl.nrows;
+        nentries += sl.nentries;
+        n_pinned += sl.n_pinned;
+    }
+    rb.allocate(nrows, nentries);
+
+    //! fill: every slab writes its rows
+    const IJRowView rows = rb.view();
+    threadEach(static_cast<int>(asm_slabs.size()), [&](int n)
+    {
+        const AsmSlab &sl = asm_slabs[n];
+        const auto cellid = sl.a->cellid;
+        const auto phi = sl.a->phi;
+        const auto rhs = sl.a->rhs;
+        const amrex::Array4<unsigned char const> kind = sl.a->kind.const_array();
+        const amrex::GpuArray<amrex::Real, 7> coeff = asm_coeff[sl.lev];
+        const amrex::Real scale_fact = (*geom_)[sl.lev].CellSize(0) * (*geom_)[sl.lev].CellSize(0);
+        const IJRowBuffer &sp = special[sl.t];
+        std::size_t r = sl.row, e = sl.entry, rc = sl.special_row, ec = sl.special_entry;
+        amrex::LoopOnCpu(sl.bx, [&](int i, int j, int k)
+        {
+            switch (kind(i, j, k))
+            {
+                case row_regular:
+                {
+                    //! the diagonal, then the faces in their order: W, S, F, E, N, B
+                    const CellNumber col[7] = {cellid(i, j, k), cellid(i - 1, j, k), cellid(i, j - 1, k), cellid(i, j, k - 1),
+                                               cellid(i + 1, j, k), cellid(i, j + 1, k), cellid(i, j, k + 1)};
+                    for (int q = 0; q < 7; q++)
+                    {
+                        rows.cols[e + q] = col[q];
+                        rows.vals[e + q] = coeff[q];
+                    }
+                    //! right-hand side scaled by h^2
+                    rows.setRow(r, e, col[0], 7, phi(i, j, k), rhs(i, j, k) * scale_fact);
+                    e += 7;
+                    r++;
+                    break;
+                }
+                case row_identity:
+                    rows.cols[e] = cellid(i, j, k);
+                    rows.vals[e] = 1.0;
+                    rows.setRow(r, e, cellid(i, j, k), 1, 0.0, 0.0);
+                    e++;
+                    r++;
+                    break;
+                case row_special:
+                {
+                    const HYPRE_Int ne = sp.copyRow(rc, ec, rows, r, e);
+                    rc++;
+                    ec += ne;
+                    e += ne;
+                    r++;
+                    break;
+                }
+                default: break;
+            }
+        });
+        AMREX_ASSERT(r == sl.row + sl.nrows && e == sl.entry + sl.nentries);
+    });
+    asm_slabs.clear();
+    asm_boxes.clear();
+    special.clear();
 
     BL_PROFILE_VAR_STOP(bl_assemble);
 
