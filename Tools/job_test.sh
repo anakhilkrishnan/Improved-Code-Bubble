@@ -19,9 +19,9 @@ name=$name${tag:+-$tag}
 
 export EXE=$exe NPFLAG=-n OMP_NUM_THREADS=$threads MPIRUN=$LAUNCHER
 if [ "$threads" -gt 1 ]; then
-    # Open MPI: each rank gets its cores on one socket; -x hands the settings to the other nodes
     export OMP_PLACES=cores OMP_PROC_BIND=close
-    MPIRUN="$LAUNCHER --map-by socket:PE=$threads --bind-to core --report-bindings -x OMP_NUM_THREADS -x OMP_PLACES -x OMP_PROC_BIND"
+    MPIRUN="$LAUNCHER $(placement "$np" "$threads" "${SLURM_JOB_NUM_NODES:-1}" ||
+        echo "--map-by socket:PE=$threads --bind-to core --report-bindings -x OMP_NUM_THREADS -x OMP_PLACES -x OMP_PROC_BIND")"
 fi
 
 failed=0

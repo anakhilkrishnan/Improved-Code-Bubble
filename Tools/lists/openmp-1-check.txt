@@ -1,0 +1,25 @@
+# Does OpenMP work on this machine?  8 runs, about 25 minutes on 2 nodes.
+# Needs:  Tools/build.sh prof ; Tools/build.sh omp prof ; Tools/build.sh omp-hypre prof
+# Threads must not change a single bit when hypre has none (omp), and the build with threads must give the
+# same as the one without when each rank has 1 thread.
+nodes 2
+
+case Bubble-Drop tests/inputs.drop-medium PlotInt=-100000
+run        mpi-prof         96 x 1   ref
+run        omp-hypre-prof   96 x 1   oh1
+run        omp-prof         24 x 1   omp
+run        omp-prof         24 x 4   omp
+identical  np96-oh1  np96-ref
+identical  np24-t4-omp  np24-omp
+roundoff   np24-t4-omp  np96-ref
+delete-fields
+
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000
+run        mpi-prof         96 x 1   ref
+run        omp-hypre-prof   96 x 1   oh1
+run        omp-prof         24 x 1   omp
+run        omp-prof         24 x 4   omp
+identical  np96-oh1  np96-ref
+identical  np24-t4-omp  np24-omp
+roundoff   np24-t4-omp  np96-ref
+delete-fields

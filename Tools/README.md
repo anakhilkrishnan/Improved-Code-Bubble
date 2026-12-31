@@ -35,6 +35,15 @@ cd Exec/Bubble-Drop
 
 The same command works on every machine: it submits a job where there is Slurm, and runs directly elsewhere. `--dry-run` shows the `sbatch` line. `Tools/build.sh --test-run` builds and then starts such a test; without that option it never does.
 
+**Many runs in one job:** a list in `Tools/lists/` holds the runs and the comparisons.
+
+```
+Tools/submit_list.sh --dry-run Tools/lists/openmp-1-check.txt      check it first
+Tools/submit_list.sh Tools/lists/openmp-1-check.txt
+```
+
+All runs use the same nodes, one after the other. After a time limit, submit the list again: finished runs are skipped. Tables, logs and comparisons end up in `Exec/results-<list>-<machine>/`. `Tools/run_table.sh <run folders>` prints the table for any runs.
+
 ## How it finds the libraries
 
 1. The **machine file** in `Tools/machines/` is chosen by the cluster or host name. It loads the compiler and MPI, and names the top folders to search. It has no path to any library.

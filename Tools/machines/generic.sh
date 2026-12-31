@@ -21,5 +21,6 @@ SCHEDULER=none                      # slurm, or none: run directly
 # JOB_PARTITION=debug  JOB_TIME=1:00:00  JOB_OPTIONS=""      # with Slurm
 JOB_NODES=1
 CORES_PER_NODE=$(nproc 2>/dev/null || echo 4)
+SOCKETS_PER_NODE=1
 LAUNCHER=mpirun
 TEST_INPUTS=small                   # size of the case for build.sh --test-run

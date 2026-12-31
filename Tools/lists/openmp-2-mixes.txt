@@ -1,0 +1,26 @@
+# Does OpenMP pay?  The same 96 cores shared differently between ranks and threads. 14 runs, 25-35 minutes.
+# Needs:  Tools/build.sh prof ; Tools/build.sh omp-hypre prof
+# MPI only runs first and last: the difference between these two is the noise of the machine.
+nodes 2
+
+case Bubble-Drop tests/inputs.drop-medium PlotInt=-100000 ChkInt=-100000
+run        mpi-prof         96 x 1   first
+run        omp-hypre-prof   48 x 2   mix
+run        omp-hypre-prof   24 x 4   mix
+run        omp-hypre-prof   16 x 6   mix
+run        omp-hypre-prof    8 x 12  mix
+run        omp-hypre-prof    4 x 24  mix
+run        mpi-prof         96 x 1   last
+roundoff   np4-t24-mix  np96-first
+delete-fields
+
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000 ChkInt=-100000
+run        mpi-prof         96 x 1   first
+run        omp-hypre-prof   48 x 2   mix
+run        omp-hypre-prof   24 x 4   mix
+run        omp-hypre-prof   16 x 6   mix
+run        omp-hypre-prof    8 x 12  mix
+run        omp-hypre-prof    4 x 24  mix
+run        mpi-prof         96 x 1   last
+roundoff   np4-t24-mix  np96-first
+delete-fields

@@ -913,3 +913,15 @@ Each entry gives:
   - 64-bit numbers with threads (26.04): rows from 3,000,000,000 (`hypre.first_row`) and from 0 identical at 2 threads.
   - 2 ranks (24.11 / 2.32.0), `drop-small`: identical at 1 thread; 2 × 2 against 2 × 1 at most 4e-11 in the pressure; 2 × 2 with rows from 3,000,000,000 and from 0 identical.
 - **Not tested:** the clusters and the Threadripper; more than 2 ranks with this hypre; speed (no change expected against the OpenMP hypre you built by hand).
+
+## 0054: Many test runs in one job, and the lists for the last OpenMP runs (2026-12-31)
+
+- **Commit:** "Tools: lists of test runs in one job", on `main`
+- **Item:** your request of 2026-12-31: the full list of OpenMP runs, and a sweep of `amr.max_grid_size` on 2 nodes, before the GPU port.
+- **Files:** new `Tools/submit_list.sh`, `job_list.sh`, `run_table.sh`, `Tools/lists/` (6 lists); `Tools/common.sh`, `job_test.sh`, `machines/*.sh`, `README.md`; `Exec/.gitignore`; `docs/r3-openmp.md` (new section 13); `PROGRESS.md`; `CHANGES.md`.
+- **`Tools/submit_list.sh <list>`** runs all tests of a list in one job on the same nodes, compares them as the list says, and collects tables, logs and comparisons in `Exec/results-<list>-<machine>/`. Submitted again, it skips finished runs. The programs are fixed when it is submitted. A line `delete-fields` removes the checkpoints of a case once all its runs are finished and compared (3 to 5 GB each).
+- **`Tools/run_table.sh`** prints time, hypre, ghost cells, fits, memory and the real number of boxes per level for any runs.
+- **Placement of threaded runs changed,** also in `submit_test.sh`: `--map-by ppr:<n>:socket:PE=<threads>`, so that neighbouring ranks share a socket with Open MPI 4 too. Ranks were bound to the right number of cores before as well.
+- **Effect on results:** none (no change in `Src/`).
+- **Checked by Claude** (local, 2 cores): lists with both cases, a failing run, a second submission, the clean-up; all five cluster lists with `--dry-run` for Param Pravega and Rudra; the placement of every shape in the lists on simulated nodes of 2 × 24 cores (Open MPI 4.1.6 and 5.0.10).
+- **Not tested:** a real Slurm job; the run times of the lists are estimates.

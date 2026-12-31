@@ -1,0 +1,22 @@
+# Box sizes, the bubble at the wall (8 levels).  14 runs, 30-50 minutes on 2 nodes.
+# Needs:  Tools/build.sh prof ; Tools/build.sh omp-hypre prof
+# The refined regions are at most about 128 cells thick, so 256 changes little: tried once, with the fewest ranks.
+nodes 2
+
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000 ChkInt=-100000
+run        omp-hypre-prof   24 x 4   m32    amr.max_grid_size=32
+run        mpi-prof         96 x 1   m64    amr.max_grid_size=64
+run        omp-hypre-prof   48 x 2   m64    amr.max_grid_size=64
+run        omp-hypre-prof   24 x 4   m64    amr.max_grid_size=64
+run        omp-hypre-prof   16 x 6   m64    amr.max_grid_size=64
+run        omp-hypre-prof    8 x 12  m64    amr.max_grid_size=64
+run        omp-hypre-prof    4 x 24  m64    amr.max_grid_size=64
+run        omp-hypre-prof    4 x 24  m128   amr.max_grid_size=128
+run        omp-hypre-prof    8 x 12  m128   amr.max_grid_size=128
+run        omp-hypre-prof   16 x 6   m128   amr.max_grid_size=128
+run        omp-hypre-prof   24 x 4   m128   amr.max_grid_size=128
+run        omp-hypre-prof    4 x 24  m256   amr.max_grid_size=256
+run        omp-hypre-prof   48 x 2   m128   amr.max_grid_size=128
+run        mpi-prof         96 x 1   m128   amr.max_grid_size=128
+roundoff   np4-t24-m256  np24-t4-m32
+delete-fields

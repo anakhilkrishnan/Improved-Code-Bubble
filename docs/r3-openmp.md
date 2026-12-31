@@ -341,6 +341,8 @@ If the first `grep` shows another install or no `MEM_PROFILE` line, stop there a
 
 ### 11.3 Cluster: seven runs on 2 nodes
 
+**Replaced by section 13 (2026-12-31).** Kept for its reasoning.
+
 All on the same 96 cores: 96 ranks × 1 thread, 48 × 2, 24 × 4. Since 0042 the `-medium` inputs set both switches to 1, like the small ones, and since 0047 also `ghost.cut_fit_cache = 3`; the two runs that must match your 0022 runs ask for 2. Each run took about 1.5 to 2 minutes at 0022.
 
 ```bash
@@ -524,3 +526,61 @@ grep '^  \$ ' /scratch/mecpra/softwares/hypre-2.32.0/src/config.log
 ```
 
 The new build needs the same options for a fair compare, and if that line has a `--prefix`, repeating it unchanged would overwrite the hypre you use now.
+
+## 13. The last OpenMP runs before the GPU port (2026-12-31)
+
+Your plan: check that OpenMP works and what it gains, sweep `amr.max_grid_size` on 2 nodes until the time clearly rises, then move to the GPU. Five lists in `Tools/lists/`, each one job (`Tools/submit_list.sh`):
+
+| | list | question | runs | time, about |
+|---|---|---|---|---|
+| 1 | `openmp-1-check.txt` | does it work: are results independent of the threads? | 8 | 25 min |
+| 2 | `openmp-2-mixes.txt` | does it pay: 96 cores as 96 × 1, 48 × 2, 24 × 4, 16 × 6, 8 × 12, 4 × 24 | 14 | 25–35 min |
+| 3 | `boxes-1-drop.txt` | box sizes 32 to 256, drop | 12 | 20–30 min |
+| 4 | `boxes-2-wall.txt` | box sizes 32 to 256, wall | 14 | 30–50 min |
+| 5 | `openmp-3-more-nodes.txt` | optional, 8 nodes: do threads pay when there are many ranks? | 4 | 10 min |
+
+The times are estimates from the 96-rank runs of 0022 (89.6 and 115.6 s).
+
+### The box size cannot be swept alone
+
+AMReX cuts boxes smaller again when a level has fewer boxes than ranks. So a larger value only takes effect with few ranks. `drop-medium` has 128³ cells and 256³ on the fine level. Boxes on its fine level, for each value and rank count (computed with AMReX's rules):
+
+| ranks × threads | 32 | 64 | 128 | 256 |
+|---|---|---|---|---|
+| 96 × 1 | 512 of 32³ | 128 of 64×64×32 | same as 64 | same as 64 |
+| 48 × 2 | 512 of 32³ | 64 of 64³ | same as 64 | same as 64 |
+| 24 × 4 | 512 of 32³ | 64 of 64³ | 32 of 128×64×64 | same as 128 |
+| 16 × 6 | 512 of 32³ | 64 of 64³ | 16 of 128×128×64 | same as 128 |
+| 8 × 12 | 512 of 32³ | 64 of 64³ | 8 of 128³ | same as 128 |
+| 4 × 24 | 512 of 32³ | 64 of 64³ | 8 of 128³ | 4 of 256×128×128 |
+
+- **256 is the end for this case:** a larger value gives the same boxes. The lists leave out every run whose boxes an earlier run already has.
+- **The wall's refined regions are thinner.** With 128 and 256 AMReX makes nearly the same boxes there (97 and 95 on the finest level in my count), so 256 runs once.
+
+### Where the time should rise
+
+The share of the cores that has work, from the cells per rank (average over busiest, all levels; computed, not measured):
+
+| ranks × threads | drop: 32 | 64 | 128 | 256 | wall: 32 | 64 | 128 | 256 |
+|---|---|---|---|---|---|---|---|---|
+| 96 × 1 | 0.86 | 0.67 | | | 0.82 | 0.63 | **0.16** | |
+| 48 × 2 | 0.92 | 0.67 | | | 0.91 | 0.70 | **0.30** | |
+| 24 × 4 | 0.96 | 0.86 | 0.67 | | 0.95 | 0.75 | 0.51 | |
+| 16 × 6 | 1.00 | 1.00 | 1.00 | | 0.95 | 0.86 | 0.73 | |
+| 8 × 12 | 1.00 | 1.00 | 1.00 | | 0.98 | 0.89 | 0.63 | |
+| 4 × 24 | 1.00 | 1.00 | 1.00 | 1.00 | 0.99 | 0.95 | 0.81 | 0.78 |
+
+- **The wall at 128 with many ranks should fall off clearly;** the drop should not, as its boxes divide evenly.
+- **Against that,** large boxes save ghost cells: 2.26 cells stored per valid cell at 32, 1.55–1.8 at 64, 1.3–1.5 at 128, 1.23 at 256 (drop).
+- **The wall's numbers are approximate:** a single spherical bubble in the grids of `wall-medium`. The table of each list shows the real number of boxes per level.
+- **For the GPU:** 2 nodes with 2 GPUs each are 4 ranks. The 4 × 24 runs therefore show the balance that the GPU version will have at each box size.
+
+### How to read the results
+
+- **Works:** every `identical` line in `compare.txt` says IDENTICAL, and the `roundoff` ones stay below about 1e-8 relative to the field.
+- **Pays:** the best mix beats MPI only by more than the two MPI-only runs (`first`, `last`) differ. On the Threadripper it was 6 % (drop) and 10 % (wall), section 12.5. A gain of this size is what I expect on 2 nodes, not a large one.
+- **A run with `omp-hypre` at 3 or more threads** is not repeatable to the last bit (section 12.2). Only the lists' `omp` runs are compared for identity.
+
+### Placement of the ranks
+
+`Tools/` now asks Open MPI for `--map-by ppr:<ranks per socket>:socket:PE=<threads>`. Neighbouring ranks sit side by side on one socket, each with its own cores. Checked on simulated nodes with 2 × 24 cores, with Open MPI 4.1.6 and 5.0.10. The older `--map-by socket:PE=<threads>` does the same in 5, but in 4 (Param Pravega) it deals neighbouring ranks to the two sockets in turn.

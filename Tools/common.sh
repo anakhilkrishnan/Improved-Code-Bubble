@@ -216,3 +216,33 @@ code_version() {        # sets code_id (a commit, with "-changed" if files diffe
         code_changes="(a copy without git: changes cannot be seen)"
     fi
 }
+
+# ---- starting a run ----------------------------------------------------------------------------
+
+# Options for Open MPI that put the ranks evenly on the sockets of all nodes and give each rank its own
+# cores: neighbouring ranks side by side, $2 cores each. -x hands the settings to the other nodes.
+placement() {           # $1: ranks in all, $2: threads per rank, $3: nodes.  Empty if it does not divide evenly
+    local places=$(( $3 * ${SOCKETS_PER_NODE:-0} ))
+    [ $places -gt 0 ] && [ $(( $1 % places )) = 0 ] || return 1
+    [ $(( $1 / places * $2 )) -le $(( CORES_PER_NODE / SOCKETS_PER_NODE )) ] || return 1
+    echo "--map-by ppr:$(( $1 / places )):socket:PE=$2 --bind-to core --report-bindings -x OMP_NUM_THREADS -x OMP_PLACES -x OMP_PROC_BIND"
+}
+
+# names used by submit_list.sh and job_list.sh, the same as those of submit_test.sh
+case_name() { basename "$1" | sed 's/^inputs[.-]//; s/^drop-//; s/^wall-//'; }
+run_name()  { echo "np$1$([ "$2" = 1 ] || echo "-t$2")-$3"; }                   # ranks, threads, tag
+finished()  { grep -q '^exit: *0$' "$1/run_info.txt" 2>/dev/null; }             # a folder of run_test.sh
+program_pattern() { echo "/run-$1-([0-9a-f]{7}(-changed|-copy)?|copy)(-[0-9]+)?\.exe$"; }     # $1: flavour
+newest_program() {      # $1: folder in Exec/, $2: flavour
+    local f
+    f=$(ls -t "$1"/run-"$2"-*.exe 2>/dev/null | grep -E "$(program_pattern "$2")" | head -1)
+    [ -n "$f" ] && echo "$f"
+}
+boxes_of() {            # number of boxes on each level, from a checkpoint of the run: 64/512
+    local h b=""
+    for h in "$1"/InputR/*/Level_*/P_H; do      # fifth line of a field's header: "(512 0"
+        [ -f "$h" ] && b=$b${b:+/}$(awk 'NR == 5 {gsub(/\(/, ""); print $1; exit}' "$h")
+    done
+    echo "$b"
+}
+build_words() { case $1 in *-prof) echo "$(build_words "${1%-prof}") prof" ;; *) echo "$1" ;; esac; }

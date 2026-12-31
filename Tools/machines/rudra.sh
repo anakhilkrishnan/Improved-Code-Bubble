@@ -21,6 +21,7 @@ SCHEDULER=slurm
 JOB_PARTITION=terai     # debug: 1 hour and 4 nodes at most
 JOB_NODES=2
 CORES_PER_NODE=48
+SOCKETS_PER_NODE=2
 JOB_TIME=1:00:00
 JOB_OPTIONS="--mem=184320M"     # without it a job gets 20 GB per node
 LAUNCHER=mpirun

@@ -1,0 +1,8 @@
+# A short list to try submit_list.sh itself: a few minutes on 2 cores
+nodes 1
+case Bubble-Drop tests/inputs.drop-small PlotInt=-100000
+run        omp-hypre-prof   1 x 2   oh
+run        omp-hypre-prof   1 x 1   oh
+run        omp-hypre-prof   2 x 1   m128   amr.max_grid_size=128  ChkInt=-100000
+identical  np1-t2-oh  np1-oh
+roundoff   np2-m128   np1-oh

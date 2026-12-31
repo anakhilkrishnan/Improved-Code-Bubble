@@ -166,7 +166,13 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Your Threadripper run of step 2~~ (p0041, 2026-12-23; note, section 10): every threaded run identical (1 rank × 2–16 threads, 8 × 2 and 8 × 4). 1 rank, 1 → 16 threads: drop 158.6 → 61.2 s, wall 113.9 → 68.7 s; without hypre, 8 threads do as well as 8 ranks. At 8 ranks only 12–19 % at 4 threads
   - [x] ~~The cut-cell fits at more than one rank~~ (0042; note, section 9.6): `distributeCutFitWeights` and `remoteEvalCutFits`, missed in 0037, 13.9 of the drop's 39.4 s at 8 ranks. Identical at any thread count locally
   - [x] ~~Your Threadripper run of 0042 at 8 ranks~~ (p0042, 2026-12-23; note, section 10): all identical. 8 × 1 → 8 × 4: drop 38.3 → 22.5 s, wall 32.8 → 26.1 s; hypre is 9–10 and 17.6 s of what is left
-  - [ ] **Your cluster runs** (note, sections 11.2 and 11.3): AMReX 24.11 with OpenMP, then 96 × 1, 48 × 2 and 24 × 4 on 2 nodes, both cases. The 96 × 1 runs also close the open np = 96 checks of R1-1b and R1-9
+  - [ ] **Your cluster runs, the last ones before the GPU port** (your plan, 2026-12-31; note, section 13; lists in `Tools/lists/`):
+    - [ ] The first batch: `drop-medium` with `omp-hypre prof` at 96 × 1, 48 × 2 and 24 × 4 on 2 nodes
+    - [ ] `openmp-1-check.txt`: results independent of the threads, both cases
+    - [ ] `openmp-2-mixes.txt`: what OpenMP gains, 96 × 1 to 4 × 24
+    - [ ] `boxes-1-drop.txt`, `boxes-2-wall.txt`: `amr.max_grid_size` 32 to 256, until the time clearly rises
+    - [ ] Optional, 8 nodes: `openmp-3-more-nodes.txt`
+  - [ ] **Then the GPU port** (your decision, 2026-12-31): no further OpenMP-only work; later improvements of the loops should serve both
   - [x] ~~**A question for the original authors** (2026-12-25; note, section 9.1): the cut-cell fits test a flag `Sing_` to step down to a lower order when a fit is singular, but nothing ever sets it~~ (your decisions, 2026-12-29; 0050, `docs/singular-fits.md`): `ghost.singular_check = 1` steps down and lists every such cell in `recursive_order_drop.dat`; on in the inputs files, off in the code
     - [x] ~~**Your runs of 0050 on the Threadripper**~~ (2026-12-30): `inputs.drop-film` at 8 ranks runs with the check at 1 (336 of 6,720 cells drop, as here) and stops at 0; the usual test script is clean
     - [x] ~~**Case 1** from a checkpoint before the NaN, with the check at 1~~ (2026-12-30, `Exec/results-case1/`): 210 steps without a NaN; the dropped cells lie beside the cells where the old runs stopped; the needles come back on the finer grid

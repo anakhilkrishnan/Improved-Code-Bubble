@@ -27,6 +27,7 @@ SCHEDULER=slurm
 JOB_PARTITION=debug     # needs at least 2 nodes and 96 cores; 1 hour at most
 JOB_NODES=2
 CORES_PER_NODE=48
+SOCKETS_PER_NODE=2
 JOB_TIME=1:00:00
 JOB_OPTIONS="--exclusive"
 LAUNCHER=mpiexec

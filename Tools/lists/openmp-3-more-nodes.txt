@@ -1,0 +1,11 @@
+# Optional: does OpenMP pay on more nodes?  4 runs on 8 nodes, about 10 minutes.
+# Needs:  Tools/build.sh prof ; Tools/build.sh omp-hypre prof
+# On 2 nodes ranks are cheap. With many, more of them wait for the few that hold the interface.
+nodes 8
+
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000 ChkInt=-100000
+run        mpi-prof        384 x 1   n8
+run        omp-hypre-prof  192 x 2   n8
+run        omp-hypre-prof   96 x 4   n8
+run        omp-hypre-prof   96 x 4   n8-m64   amr.max_grid_size=64
+delete-fields

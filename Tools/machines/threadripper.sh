@@ -15,5 +15,6 @@ BUILD_JOBS=16           # compile this many files at a time
 SCHEDULER=none
 JOB_NODES=1
 CORES_PER_NODE=32
+SOCKETS_PER_NODE=1
 LAUNCHER=mpirun
 TEST_INPUTS=small       # size of the case for build.sh --test-run
