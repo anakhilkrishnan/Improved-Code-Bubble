@@ -112,7 +112,7 @@ This is the ground-up part. The cut-cell record comes first, because the fits, t
 ## 7. Settings that matter
 
 - **Fast math is harmless here.** AMReX's CUDA build compiles with `--use_fast_math` by default. I compared the device code with and without it: for double precision the instructions are the same, the checks for NaN stay, and the level-set files give identical code. It only touches single precision.
-- **hypre with CUDA and 64-bit row numbers** (`--with-cuda --enable-mixedint`). Your settings (coarsening 8, interpolation 18, smoother 6, lexicographic order) are all on hypre's list for GPUs.
+- **hypre with CUDA and 64-bit row numbers** (`--with-cuda --enable-mixedint`, a combination in hypre's own tests). The other 64-bit option, `--enable-bigint`, does not work with CUDA. Your settings (coarsening 8, interpolation 18, smoother 6, lexicographic order) are all on hypre's list for GPUs.
 
 ## 8. Proposed order of work
 
