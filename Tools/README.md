@@ -1,0 +1,61 @@
+# Building with `Tools/build.sh`
+
+```
+git clone <this repository>          (or unpack a copy)
+cd Improved-Code-Bubble
+Tools/check.sh                       optional: what is there, what fits, and why not
+Tools/build.sh                       builds what is missing, then both cases
+```
+
+The programs are `Exec/<case>/run-<flavour>-<commit>.exe`. **Nothing is run**; the first job shows whether the program works.
+
+Plain `make` in `Exec/<case>` works as before. `build.sh` calls the same `GNUmakefile`, only with other paths, and keeps its object files in `build/`.
+
+## Flavours
+
+| Command | OpenMP | Time and memory profilers |
+|---|---|---|
+| `Tools/build.sh` | no | no |
+| `Tools/build.sh prof` | no | yes |
+| `Tools/build.sh omp` | yes | no |
+| `Tools/build.sh omp prof` | yes | yes |
+
+`profile.txt` and `memlog` need `prof`. `Tools/build.sh --help` lists the options.
+
+## Test jobs
+
+```
+cd Exec/Bubble-Drop
+../../Tools/submit_test.sh tests/inputs.drop-medium                      two runs, then compared
+../../Tools/submit_test.sh --threads 4 --runs 1 tests/inputs.drop-medium one run with 4 threads per rank
+```
+
+The same command works on every machine: it submits a job where there is Slurm, and runs directly elsewhere. `--dry-run` shows the `sbatch` line. `Tools/build.sh --test-run` builds and then starts such a test; without that option it never does.
+
+## How it finds the libraries
+
+1. The **machine file** in `Tools/machines/` is chosen by the cluster or host name. It loads the compiler and MPI, and names the top folders to search. It has no path to any library.
+2. **Each AMReX and hypre install** in these folders is read, not run: version, options, compiler, MPI. The first one that fits is used. What must fit is in `Tools/needs.sh`.
+3. **If none fits,** `build.sh` downloads that release from GitHub, checks its commit, and builds it in `<softwares>/bubble-deps/`. This happens once per version, compiler and MPI. Other folders are never written to.
+4. **Eigen, Boost.Math and Algoim** come with the code, in `External/`.
+
+| Machine | AMReX | hypre | Searches | Builds libraries in |
+|---|---|---|---|---|
+| Param Pravega | 24.11 | 2.32.0 | `/scratch/$USER/softwares`, `$HOME/softwares` | the first of these that is writable |
+| Rudra | 26.09 | 3.1.0 | the same | the same |
+| Threadripper | 26.04 | 2.30.0 | `/data/mahesh/softwares`, `$HOME/softwares` | the same |
+| any other | 24.11 | 2.32.0 | `$HOME/softwares` | the same |
+
+hypre is always the build with 64-bit cell numbers.
+
+**A new machine:** copy `machines/generic.sh` to `machines/<name>.sh` and change what differs.
+
+## Good to know
+
+- **Records.** Beside each program is a `.build.txt`: commit, changed files, compiler, MPI, libraries and their folders. It is for people; no script reads it. `submit_test.sh` puts a copy in the folder of each run.
+- **Names.** With local changes the name ends in `-changed`. An existing program is never overwritten; another one of the same name gets `-2`, `-3`, … Each is about 150 MB, so delete old ones.
+- **Rebuilding.** `build.sh` compiles everything again when a library, the compiler or a compiler flag has changed. Plain `make` does not notice that.
+- **Without internet:** clone the release elsewhere and copy it to the folder that the error message names.
+- **Another folder for libraries:** `BUBBLE_DEPS=/some/folder/bubble-deps Tools/build.sh`.
+- **Login nodes.** hypre's own `configure` starts a few tiny test programs, as it does when built by hand. Our program is not started.
+- **A copy without git** (`git archive`): include `Tools` and `External`. The commit is written into the copy, so its programs are named `run-mpi-<commit>-copy.exe`.

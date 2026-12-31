@@ -173,8 +173,10 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~The same restart with three levels, check at 0 and at 1~~ (2026-12-30): with 0 it stops in the authors' cell at step 5027, with 1 it finishes
     - [ ] `ghost.singular_check = 1` as the code's default: not yet (your decision, 2026-12-31). The code keeps 0; our tests run with 1. To be changed once other tests have shown repeatedly that it behaves
 - [ ] **`ErrorFile` solves the bubble equation from t = 0 in every step** (3 % of case 1, growing with time). Continuing from the last step would give the same numbers. On hold: you are looking into it (2026-12-31)
-- [ ] **Build toolkit** (`Tools/`, `External/`): one command per machine, plain `make` unchanged. Plan for review: project doc `claude/build-toolkit-plan.md`. Comes before the OpenMP tests go on
-    - [ ] **Your decision, after those runs:** `ghost.singular_check = 1` as the code's default
+- [x] ~~**Build toolkit**~~ (0052, `Tools/README.md`): one command per machine, plain `make` unchanged
+  - [ ] **Your first builds** with `Tools/build.sh` on Param Pravega, Rudra and the Threadripper, and one test job on each (`Tools/submit_test.sh`)
+  - [ ] **Your decision:** an OpenMP hypre as a further flavour. The toolkit always takes hypre without OpenMP; your fastest mixed runs (16 × 2, 0043 and later) used one with it, whose last bits vary from 3 threads on
+  - [ ] The flavour `gpu`, with the GPU port
   - [ ] **Your decision: `ghost.fallback_avg_fix = 1` as the default** (after the tests; on in the small test inputs since 0041) (0037; note, section 9.1). The fallback average of a cut-cell fit with too few points ran over the whole scratch vectors, stale entries and uninitialised memory included; with threads its value would depend on the schedule. No test case uses it; a threaded run now says when it happens
 - [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small
 - [ ] **Step 4, ranks × threads per node and larger boxes** (`max_grid_size` 32 and 64): memory and halo traffic measured. Changes results at round-off (box layout), within the Round 3 bar

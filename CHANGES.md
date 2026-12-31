@@ -875,3 +875,24 @@ Each entry gives:
 - **New test setting:** `hypre.first_row` (default 0), the number of the first row. With 3000000000 a small grid tests the 64-bit numbers.
 - **Effect on results:** none.
 - **Checked by Claude** (local, AMReX 24.11, hypre 2.32.0; note, section 5): `drop-small`, `wall-small` (6 levels) and `drop-film` at 2 ranks identical to 0050 with the usual hypre, with a 64-bit hypre, and with that hypre and rows from 3,000,000,000; `drop-film` also at 4 ranks. AMReX 26.04 with the usual hypre: `drop-small` and `drop-film` identical to 0050. Not tested: a real grid beyond 2^31 cells, hypre 3.1.0, more than 4 ranks, singular systems without a pin point.
+
+## 0052: Build toolkit: `Tools/build.sh` and the header libraries in `External/` (2026-12-31)
+
+- **Commit:** "Build toolkit: Tools/ and External/", on `main`
+- **Item:** your request and decisions of 2026-12-30 and 2026-12-31 (project doc `claude/build-toolkit-plan.md`).
+- **Files, all new:** `Tools/` (start with `Tools/README.md`), `External/` (`External/README.md`), `Exec/.gitignore`, `.gitattributes`. Of the existing files only `PROGRESS.md` and `CHANGES.md` changed. Plain `make` and the `GNUmakefile`s are as before.
+- **`Tools/build.sh [prof] [omp]`:** loads the machine's compiler and MPI, looks for AMReX and hypre in broad folders, builds a missing one in `<softwares>/bubble-deps`, and calls the usual `GNUmakefile` of both cases with these paths. Programs: `Exec/<case>/run-<flavour>-<commit>.exe`, each with a record beside it.
+- **Nothing is run.** Compiling and linking the main program is the check. `--test-run` starts a short test afterwards, as a job where there is Slurm; off by default.
+- **`Tools/check.sh`** shows every install that was found, which one is used, and why the others do not fit. It changes nothing.
+- **`Tools/submit_test.sh`:** one command for test jobs on every machine, with threads too. The scripts in `tests/` stay as they are and are used by it.
+- **Machine files** for Param Pravega (AMReX 24.11, hypre 2.32.0), Rudra (26.09, 3.1.0) and the Threadripper (26.04, 2.30.0). They write account-wise: `/scratch/$USER/softwares` first, then `$HOME/softwares`; on the Threadripper `/data/mahesh/softwares` first.
+- **`External/`:** Eigen 3.4.0 (your archive; its checksum is that of the official release), Boost.Math 1.79.0, Algoim `da1d814`. Unchanged headers with licences and checksums; no submodules.
+- **Effect on results:** none (no change in `Src/`).
+- **Checked by Claude** (local, GCC 13.3, Open MPI 4.1.6, 2 cores):
+  - Against plain `make` with the same AMReX and hypre, Ubuntu's Eigen 3.4.0 and the full Boost: `drop-small`, `drop-film` and `wall-small` at 2 ranks identical.
+  - The version pairs of all three machines build, hypre with 64-bit numbers built by the toolkit each time. `omp prof` (26.04 and 2.30.0): `drop-small` identical at 1 and 2 threads. `drop-film` identical with 24.11 / 2.32.0 and 26.09 / 3.1.0.
+  - From a fresh clone and from a tar copy without git.
+  - Refused with the right reason: installs with another MPI, another GCC, no static library, 32-bit numbers, debug, missing files, unfinished, or configured again after they were built; a changed file in `External/`; a download with the wrong commit.
+  - A changed library file, header or compiler flag recompiles; an interrupted build leaves no lock.
+  - The job route with a stand-in for `sbatch`.
+- **Not tested:** the real clusters and the Threadripper: their modules, the search in their folders, GCC 8.3, 11.5 and 15.2, bash 4.2 and git 1.8.3, real Slurm jobs.
