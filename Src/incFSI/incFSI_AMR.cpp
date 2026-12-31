@@ -4,41 +4,45 @@
 #include <AMReX_PhysBCFunct.H>
 #include <amr_utility.H>
 #include <AMReX_MultiFabUtil.H>
+#include <ThreadFor.H>
 
 namespace mycode
 {
 
-    namespace 
+    namespace
     {
+        //! b_Pmask = 1 in the cells of its box that have a cut cell (mask 2) of the same box within band_size cells in every
+        //! direction, 0 elsewhere. Round 3: the band around each cut cell is found by widening a flag field by band_size
+        //! cells in x, then y, then z (before: every cut cell wrote the cube around itself, which kernels running at the
+        //! same time must not do); the same cells
         void get_banded_mask(const amrex::IArrayBox& a_Pmask, amrex::IArrayBox& b_Pmask, int band_size)
         {
-            b_Pmask.setVal(0);
-
             const amrex::Box &bx = b_Pmask.box();
+            const auto lo = amrex::lbound(bx), hi = amrex::ubound(bx);
+            amrex::IArrayBox tmp_fab(bx, 1, amrex::The_Async_Arena());
 
             auto const &mask = a_Pmask.const_array();
             auto const &b_mask = b_Pmask.array();
+            auto const &tmp = tmp_fab.array();
+            const int n = band_size;
 
-            amrex::ParallelFor(bx,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            threadBoxFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
-                if (mask(i,j,k) == 2)
-                {
-                    //! mark 'band_size' number of layers around the cut cell
-                    amrex::IntVect cell(i, j, k);
-
-                    amrex::Box gbx(cell, cell);
-                    gbx.grow(band_size);
-
-                    for (amrex::BoxIterator bit(gbx); bit.ok(); ++bit)
-                    {
-                        const amrex::IntVect &iv = bit();
-                        if (bx.contains(iv))
-                        {
-                            b_mask(iv) = 1;
-                        }
-                    }
-                }
+                int near_cut = 0;
+                for (int q = amrex::max(i - n, lo.x); q <= amrex::min(i + n, hi.x); q++) near_cut |= (mask(q, j, k) == 2) ? 1 : 0;
+                b_mask(i, j, k) = near_cut;
+            });
+            threadBoxFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            {
+                int near_cut = 0;
+                for (int q = amrex::max(j - n, lo.y); q <= amrex::min(j + n, hi.y); q++) near_cut |= b_mask(i, q, k);
+                tmp(i, j, k) = near_cut;
+            });
+            threadBoxFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            {
+                int near_cut = 0;
+                for (int q = amrex::max(k - n, lo.z); q <= amrex::min(k + n, hi.z); q++) near_cut |= tmp(i, j, q);
+                b_mask(i, j, k) = near_cut;
             });
         }
 
@@ -548,19 +552,19 @@ void incFSI::ErrorEst
 
     if (tag_interface)
     {
-        const amrex::Real *dx = geom[lev].CellSize();
+        const auto dx = geom[lev].CellSizeArray();
+        const amrex::Real tag_dist = N_TAG_LAYERS * dx[0];
         for (auto &&solid : interfaces[lev])
         {
             amrex::MultiFab &psi = solid->Psi();
             // amrex::iMultiFab &objmask = solid->Mask();
 
-#ifdef AMREX_USE_OMP
-#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
-#endif
             {
-                for (amrex::MFIter mfi(psi,amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi)
+                //! box by box, with threads inside each loop: the banded mask is that of a whole box (with tiles it was
+                //! computed again for every tile)
+                for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
                 {
-                    const amrex::Box& bx  = mfi.tilebox();
+                    const amrex::Box& bx  = mfi.validbox();
                     amrex::Array4<amrex::Real> const &Psi = psi.array(mfi);
                     // amrex::Array4<int> const &obj_mask = objmask.array(mfi);
                     amrex::Array4<int> const &pmask = PMask[lev].array(mfi);
@@ -568,10 +572,10 @@ void incFSI::ErrorEst
                     
                     if (N_TAG_LAYERS > 0 && lev == finest_level -1)
                     {
-                        amrex::ParallelFor(bx,
-                        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+                        threadBoxFor(bx,
+                        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
                         {
-                            if (fabs(Psi(i,j,k)) < N_TAG_LAYERS * dx[0])
+                            if (std::fabs(Psi(i,j,k)) < tag_dist)
                             {
                                 tagfab(i, j, k) = tagval;
                             }
@@ -580,13 +584,13 @@ void incFSI::ErrorEst
                     else
                     {
                         //! compute banded mask
-                        amrex::IArrayBox BMask(mfi.validbox());
+                        amrex::IArrayBox BMask(mfi.validbox(), 1, amrex::The_Async_Arena());
                         get_banded_mask(PMask[lev][mfi], BMask, stencil_);
 
                         amrex::Array4<int> const &b_mask = BMask.array();
 
-                        amrex::ParallelFor(bx,
-		                [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+                        threadBoxFor(bx,
+		                [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
 		                {
 		                    if(b_mask(i,j,k) == 1 || pmask(i,j,k) > 1)
 		                    {
@@ -624,7 +628,7 @@ void incFSI::ErrorEst
                     {
                         //! mark the intersection box for tagging
                         amrex::ParallelFor(isect,
-                        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+                        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
                         {
                             tagfab(i, j, k) = tagval;
                         });

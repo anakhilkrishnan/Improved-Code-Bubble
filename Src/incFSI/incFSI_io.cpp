@@ -3,6 +3,9 @@
 #include <AMReX_MultiFabUtil.H>
 
 #include <Utility.H>
+#include <KernelTools.H>
+#include <LevelSetKernels.H>
+#include <AMReX_GpuAsyncArray.H>
 
 namespace mycode
 {
@@ -32,8 +35,9 @@ void incFSI::WriteFile()
         plotmf[lev].define(amrex::convert(grids[lev], amrex::IndexType::TheNodeType()), dmap[lev], ncomp, 0);
         plotmf[lev].setVal(0.0);
 
-        const amrex::Real *dx = geom[lev].CellSize();
-        std::vector<amrex::Array4<amrex::Real const>> psi_fab(N_IF);
+        const auto dx = geom[lev].CellSizeArray();
+        const int n_if = N_IF;
+        std::vector<amrex::Array4<amrex::Real const>> psi_h(n_if);
 
         amrex::iMultiFab ndmask_(amrex::convert(grids[lev], amrex::IndexType::TheNodeType()), dmap[lev], 1, 0);
         ComputeNodalMask(lev, ndmask_);
@@ -52,11 +56,13 @@ void incFSI::WriteFile()
 
             for (int i = 0; i < N_IF; i++)
             {
-                psi_fab[i] = interfaces[lev][i]->Psi().const_array(mfi);
+                psi_h[i] = interfaces[lev][i]->Psi().const_array(mfi);
             }
+            amrex::Gpu::AsyncArray<amrex::Array4<amrex::Real const>> psi_a(psi_h.data(), n_if);
+            amrex::Array4<amrex::Real const> const *const psi_fab = psi_a.data();
 
-            amrex::ParallelFor(bx,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            threadBoxFor(bx,
+            [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
                 if (mask_nd(i, j, k) == 1)
                 {
@@ -90,7 +96,7 @@ void incFSI::WriteFile()
                 {
                     amrex::Real psi_avg = 0.0;
                     amrex::Real phi = 0.0;
-                    for (int p = 0; p < N_IF; p++)
+                    for (int p = 0; p < n_if; p++)
                     {
                         psi_avg = 0.125 * (psi_fab[p](i, j, k) + psi_fab[p](i - 1, j, k) + psi_fab[p](i - 1, j - 1, k) + psi_fab[p](i, j - 1, k)
                                         +  psi_fab[p](i, j, k - 1) + psi_fab[p](i - 1, j, k - 1) + psi_fab[p](i - 1, j - 1, k - 1) + psi_fab[p](i, j - 1, k - 1));
@@ -133,9 +139,9 @@ void incFSI::WriteFile_cc()
 
         setInterfaceZero(lev, plotmf[lev]);
 
-        const amrex::Real *dx = geom[lev].CellSize();
-
-        std::vector<amrex::Array4<amrex::Real const>> psi_fab(N_IF);
+        const auto dx = geom[lev].CellSizeArray();
+        const int n_if = N_IF;
+        std::vector<amrex::Array4<amrex::Real const>> psi_h(n_if);
         for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
         {
             const amrex::Box &bx = mfi.validbox();
@@ -143,14 +149,16 @@ void incFSI::WriteFile_cc()
 
             for (int i = 0; i < N_IF; i++)
             {
-                psi_fab[i] = interfaces[lev][i]->Psi().const_array(mfi);
+                psi_h[i] = interfaces[lev][i]->Psi().const_array(mfi);
             }
+            amrex::Gpu::AsyncArray<amrex::Array4<amrex::Real const>> psi_a(psi_h.data(), n_if);
+            amrex::Array4<amrex::Real const> const *const psi_fab = psi_a.data();
 
-            amrex::ParallelFor(bx,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            threadBoxFor(bx,
+            [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
                 amrex::Real phi = 0.0;
-                for (int p = 0; p < N_IF; p++)
+                for (int p = 0; p < n_if; p++)
                 {
                     phi += 0.5 + 0.5 * tanh(psi_fab[p](i, j, k) / (2.0 * dx[0]));
                 }            
@@ -185,8 +193,7 @@ void incFSI::Derive()
     MaxU = 0.0;
     for (int lev = 0; lev <= finest_level; lev++)
     {
-        amrex::Real ux, uy, uz, vx, vy, vz, wx, wy, wz;
-        const amrex::Real *dx = geom[lev].CellSize();
+        const auto dx = geom[lev].CellSizeArray();
 
         for (amrex::MFIter mfi(Umag[lev]); mfi.isValid(); ++mfi)
         {
@@ -201,8 +208,8 @@ void incFSI::Derive()
             amrex::Array4<amrex::Real const> const &yvel = v[lev].const_array(mfi);
             amrex::Array4<amrex::Real const> const &zvel = w[lev].const_array(mfi);
 
-            amrex::ParallelFor(bx,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            threadBoxFor(bx,
+            [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
                 if (mask(i,j,k) == 1)
                 {
@@ -214,20 +221,15 @@ void incFSI::Derive()
                                             + vel(i, j, k, 1) * vel(i, j, k, 1)
                                             + vel(i, j, k, 2) * vel(i, j, k, 2));
 
-                    MaxU = std::max(MaxU, vel_mag(i, j, k));
-
                     // vorticity computation
-                    ux = (xvel(i + 1, j, k) - xvel(i, j, k)) / dx[0];
-                    uy = 0.25 * (xvel(i, j + 1, k) - xvel(i, j - 1, k) + xvel(i + 1, j + 1, k) - xvel(i + 1, j - 1, k)) / dx[1];
-                    uz = 0.25 * (xvel(i, j, k + 1) - xvel(i, j, k - 1) + xvel(i + 1, j, k + 1) - xvel(i + 1, j, k - 1)) / dx[2];
+                    const amrex::Real uy = 0.25 * (xvel(i, j + 1, k) - xvel(i, j - 1, k) + xvel(i + 1, j + 1, k) - xvel(i + 1, j - 1, k)) / dx[1];
+                    const amrex::Real uz = 0.25 * (xvel(i, j, k + 1) - xvel(i, j, k - 1) + xvel(i + 1, j, k + 1) - xvel(i + 1, j, k - 1)) / dx[2];
 
-                    vx = 0.25 * (yvel(i + 1, j + 1, k) - yvel(i - 1, j + 1, k) + yvel(i + 1, j, k) - yvel(i - 1, j, k)) / dx[0];
-                    vy = (yvel(i, j + 1, k) - yvel(i, j, k)) / dx[1];
-                    vz = 0.25 * (yvel(i, j + 1, k + 1) - yvel(i, j + 1, k - 1) + yvel(i, j, k + 1) - yvel(i, j, k - 1)) / dx[2];
+                    const amrex::Real vx = 0.25 * (yvel(i + 1, j + 1, k) - yvel(i - 1, j + 1, k) + yvel(i + 1, j, k) - yvel(i - 1, j, k)) / dx[0];
+                    const amrex::Real vz = 0.25 * (yvel(i, j + 1, k + 1) - yvel(i, j + 1, k - 1) + yvel(i, j, k + 1) - yvel(i, j, k - 1)) / dx[2];
 
-                    wx = 0.25 * (zvel(i + 1, j, k + 1) - zvel(i - 1, j, k + 1) + zvel(i + 1, j, k) - zvel(i - 1, j, k)) / dx[0];
-                    wy = 0.25 * (zvel(i, j + 1, k) - zvel(i, j - 1, k) + zvel(i, j + 1, k + 1) - zvel(i, j - 1, k + 1)) / dx[1];
-                    wz = (zvel(i, j, k + 1) - zvel(i, j, k)) / dx[2];
+                    const amrex::Real wx = 0.25 * (zvel(i + 1, j, k + 1) - zvel(i - 1, j, k + 1) + zvel(i + 1, j, k) - zvel(i - 1, j, k)) / dx[0];
+                    const amrex::Real wy = 0.25 * (zvel(i, j + 1, k) - zvel(i, j - 1, k) + zvel(i, j + 1, k + 1) - zvel(i, j - 1, k + 1)) / dx[1];
 
                     omega(i, j, k, 0) = (wy - vz);
                     omega(i, j, k, 1) = (uz - wx);
@@ -239,7 +241,16 @@ void incFSI::Derive()
                 }
             });
         }
-        
+
+        //! the largest velocity magnitude over the fluid cells (after the loop above: a reduction of its own)
+        const auto &vmag = Umag[lev].const_arrays();
+        const auto &pmask = PMask[lev].const_arrays();
+        const amrex::Real r = amrex::ParReduce(amrex::TypeList<amrex::ReduceOpMax>{}, amrex::TypeList<amrex::Real>{}, Umag[lev],
+        amrex::IntVect(0), [=] AMREX_GPU_DEVICE(int b, int i, int j, int k) noexcept -> amrex::GpuTuple<amrex::Real>
+        {
+            return {pmask[b](i, j, k) == 1 ? vmag[b](i, j, k) : amrex::Real(0.0)};
+        });
+        MaxU = std::max(MaxU, r);
     }
 
     amrex::ParallelDescriptor::ReduceRealMax(MaxU);
@@ -248,8 +259,7 @@ void incFSI::Derive()
 
 void incFSI::ComputeVorticity(int lev)
 {
-    amrex::Real uy, uz, vx, vz, wx, wy, omega_x, omega_y, omega_z;
-    const amrex::Real *dx = geom[lev].CellSize();
+    const auto dx = geom[lev].CellSizeArray();
 
     for (amrex::MFIter mfi(Vorticity[lev]); mfi.isValid(); ++mfi)
     {
@@ -261,24 +271,24 @@ void incFSI::ComputeVorticity(int lev)
         amrex::Array4<amrex::Real const> const &yvel = v[lev].const_array(mfi);
         amrex::Array4<amrex::Real const> const &zvel = w[lev].const_array(mfi);
 
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        threadBoxFor(bx,
+        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (mask(i, j, k) == 1)
             {
                 // vorticity computation
-                uy = 0.25 * (xvel(i, j + 1, k) - xvel(i, j - 1, k) + xvel(i + 1, j + 1, k) - xvel(i + 1, j - 1, k)) / dx[1];
-                uz = 0.25 * (xvel(i, j, k + 1) - xvel(i, j, k - 1) + xvel(i + 1, j, k + 1) - xvel(i + 1, j, k - 1)) / dx[2];
+                const amrex::Real uy = 0.25 * (xvel(i, j + 1, k) - xvel(i, j - 1, k) + xvel(i + 1, j + 1, k) - xvel(i + 1, j - 1, k)) / dx[1];
+                const amrex::Real uz = 0.25 * (xvel(i, j, k + 1) - xvel(i, j, k - 1) + xvel(i + 1, j, k + 1) - xvel(i + 1, j, k - 1)) / dx[2];
 
-                vx = 0.25 * (yvel(i + 1, j + 1, k) - yvel(i - 1, j + 1, k) + yvel(i + 1, j, k) - yvel(i - 1, j, k)) / dx[0];
-                vz = 0.25 * (yvel(i, j + 1, k + 1) - yvel(i, j + 1, k - 1) + yvel(i, j, k + 1) - yvel(i, j, k - 1)) / dx[2];
+                const amrex::Real vx = 0.25 * (yvel(i + 1, j + 1, k) - yvel(i - 1, j + 1, k) + yvel(i + 1, j, k) - yvel(i - 1, j, k)) / dx[0];
+                const amrex::Real vz = 0.25 * (yvel(i, j + 1, k + 1) - yvel(i, j + 1, k - 1) + yvel(i, j, k + 1) - yvel(i, j, k - 1)) / dx[2];
 
-                wx = 0.25 * (zvel(i + 1, j, k + 1) - zvel(i - 1, j, k + 1) + zvel(i + 1, j, k) - zvel(i - 1, j, k)) / dx[0];
-                wy = 0.25 * (zvel(i, j + 1, k) - zvel(i, j - 1, k) + zvel(i, j + 1, k + 1) - zvel(i, j - 1, k + 1)) / dx[1];
+                const amrex::Real wx = 0.25 * (zvel(i + 1, j, k + 1) - zvel(i - 1, j, k + 1) + zvel(i + 1, j, k) - zvel(i - 1, j, k)) / dx[0];
+                const amrex::Real wy = 0.25 * (zvel(i, j + 1, k) - zvel(i, j - 1, k) + zvel(i, j + 1, k + 1) - zvel(i, j - 1, k + 1)) / dx[1];
 
-                omega_x = (wy - vz);
-                omega_y = (uz - wx);
-                omega_z = (vx - uy);
+                const amrex::Real omega_x = (wy - vz);
+                const amrex::Real omega_y = (uz - wx);
+                const amrex::Real omega_z = (vx - uy);
 
                 mag_vort(i, j, k) = std::sqrt(omega_x * omega_x + omega_y * omega_y + omega_z * omega_z);
             }
@@ -293,27 +303,35 @@ amrex::Real incFSI::ComputeVolIntegralKE()
     {
         VolFractField[lev].define(grids[lev], dmap[lev], 1, 0);
 
-        std::vector<amrex::Array4<amrex::Real const>> psi_fab(N_IF);
-        std::vector<amrex::Real> psi_val(N_IF);
+        const int n_if = N_IF;
+        const auto lev_dx = geom[lev].CellSizeArray();
+        //! 2 eps of Interface::ComputePhiFromPsi (every interface of a level has the level's cell size)
+        const amrex::Real two_eps = 2.0 * (0.75 * std::min({lev_dx[0], lev_dx[1], lev_dx[2]}));
+        std::vector<amrex::Array4<amrex::Real const>> psi_h(n_if);
 
         for (amrex::MFIter mfi(VolFractField[lev]); mfi.isValid(); ++mfi)
         {
             const amrex::Box &bx = mfi.validbox();
 
-            const auto &vol_frac = VolFractField[lev].array(mfi);
-            for (int ni = 0; ni < N_IF; ni++)
+            amrex::Array4<amrex::Real> const &vol_frac = VolFractField[lev].array(mfi);
+            for (int ni = 0; ni < n_if; ni++)
             {
-                psi_fab[ni] = interfaces[lev][ni]->Psi().const_array(mfi);
+                psi_h[ni] = interfaces[lev][ni]->Psi().const_array(mfi);
             }
+            amrex::Gpu::AsyncArray<amrex::Array4<amrex::Real const>> psi_a(psi_h.data(), n_if);
+            amrex::Array4<amrex::Real const> const *const psi_fab = psi_a.data();
 
-            amrex::ParallelFor(bx,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            threadBoxFor(bx,
+            [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
-                for (int ni = 0; ni < N_IF; ni++)
+                //! the largest level-set value of all interfaces
+                amrex::Real psi_max = psi_fab[0](i, j, k);
+                for (int ni = 1; ni < n_if; ni++)
                 {
-                    psi_val[ni] = psi_fab[ni](i, j, k);
+                    const amrex::Real psi_ni = psi_fab[ni](i, j, k);
+                    if (psi_max < psi_ni) psi_max = psi_ni;
                 }
-                vol_frac(i, j, k) = interfaces[lev][0]->ComputePhiFromPsi(*std::max_element(psi_val.begin(), psi_val.end()));
+                vol_frac(i, j, k) = lsk::phiFromPsi(psi_max, two_eps);
             });
         }
     }
@@ -327,30 +345,25 @@ amrex::Real incFSI::ComputeVolIntegralKE()
         const amrex::Real *dx = geom[lev].CellSize();
         const amrex::Real cell_vol = dx[0] * dx[1] * dx[1];
 
-        for (amrex::MFIter mfi(U[lev]); mfi.isValid(); ++mfi)
+        //! one running sum over the levels, boxes and cells, in the order of the plain loops (KernelTools.H)
+        const auto &xvel = u[lev].const_arrays();
+        const auto &yvel = v[lev].const_arrays();
+        const auto &zvel = w[lev].const_arrays();
+        const auto &vol_frac = VolFractField[lev].const_arrays();
+        const auto &cfmask = cfmask_[lev].Mask().const_arrays();
+        const auto r = orderedReduce(amrex::TypeList<amrex::ReduceOpSum>{}, amrex::TypeList<amrex::Real>{}, U[lev],
+                                     amrex::GpuTuple<amrex::Real>{KE},
+        [=] AMREX_GPU_DEVICE(int b, int i, int j, int k) noexcept -> amrex::GpuTuple<amrex::Real>
         {
-            const amrex::Box &bx = mfi.validbox();
+            if (cfmask[b](i, j, k) == CFMask::covered) return {0.0};
+            const amrex::Real ui = 0.5 * (xvel[b](i, j, k) + xvel[b](i + 1, j, k));
+            const amrex::Real vi = 0.5 * (yvel[b](i, j, k) + yvel[b](i, j + 1, k));
+            const amrex::Real wi = 0.5 * (zvel[b](i, j, k) + zvel[b](i, j, k + 1));
 
-            const auto &xvel = u[lev].const_array(mfi);
-            const auto &yvel = v[lev].const_array(mfi);
-            const auto &zvel = w[lev].const_array(mfi);
-            const auto &vol_frac = VolFractField[lev].const_array(mfi);
-            const auto &cfmask = cfmask_[lev].Mask().const_array(mfi);
-
-            amrex::ParallelFor(bx,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-            {
-                if (cfmask(i,j,k) != CFMask::covered)
-                {
-                    amrex::Real ui = 0.5 * (xvel(i, j, k) + xvel(i + 1, j, k));
-                    amrex::Real vi = 0.5 * (yvel(i, j, k) + yvel(i, j + 1, k));
-                    amrex::Real wi = 0.5 * (zvel(i, j, k) + zvel(i, j, k + 1));
-
-                    amrex::Real KEi = 0.5 * (ui * ui + vi * vi + wi * wi);
-                    KE += KEi * cell_vol * (1.0 - vol_frac(i, j, k));
-                }
-            });
-        }
+            const amrex::Real KEi = 0.5 * (ui * ui + vi * vi + wi * wi);
+            return {KEi * cell_vol * (1.0 - vol_frac[b](i, j, k))};
+        });
+        KE = amrex::get<0>(r);
     }
 
     amrex::ParallelDescriptor::ReduceRealSum(KE);
@@ -467,35 +480,29 @@ void incFSI::WriteDataFile()
     for (int lev = 0; lev <= finest_level; lev++)
     {
         Umag[lev].setVal(0.0);
-        for (amrex::MFIter mfi(Umag[lev]); mfi.isValid(); ++mfi)
+        const auto &vel_mag = Umag[lev].arrays();
+        const auto &xvel = u[lev].const_arrays();
+        const auto &yvel = v[lev].const_arrays();
+        const auto &zvel = w[lev].const_arrays();
+        const auto &p = Pressure[lev].const_arrays();
+        const auto &mask = PMask[lev].const_arrays();
+        const auto &cfmask = cfmask_[lev].Mask().const_arrays();
+        const double p_first = minmaxP.first, p_second = minmaxP.second, u_first = maxUmag;
+        const auto r = amrex::ParReduce(amrex::TypeList<amrex::ReduceOpMin, amrex::ReduceOpMax, amrex::ReduceOpMax>{},
+                                        amrex::TypeList<double, double, double>{}, Umag[lev], amrex::IntVect(0),
+        [=] AMREX_GPU_DEVICE(int b, int i, int j, int k) noexcept -> amrex::GpuTuple<double, double, double>
         {
-            const amrex::Box &bx = mfi.validbox();
-            amrex::Array4<amrex::Real> const &vel_mag = Umag[lev].array(mfi);
-            amrex::Array4<amrex::Real const> const &xvel = u[lev].const_array(mfi);
-            amrex::Array4<amrex::Real const> const &yvel = v[lev].const_array(mfi);
-            amrex::Array4<amrex::Real const> const &zvel = w[lev].const_array(mfi);
-            amrex::Array4<amrex::Real const> const &p = Pressure[lev].const_array(mfi);
+            if (mask[b](i, j, k) != 1 || cfmask[b](i, j, k) == CFMask::covered) return {p_first, p_second, u_first};
+            const double vx = 0.5 * (xvel[b](i + 1, j, k) + xvel[b](i, j, k));
+            const double vy = 0.5 * (yvel[b](i, j + 1, k) + yvel[b](i, j, k));
+            const double vz = 0.5 * (zvel[b](i, j, k + 1) + zvel[b](i, j, k));
 
-            amrex::Array4<int const> const &mask = PMask[lev].const_array(mfi);
-            const auto &cfmask = cfmask_[lev].Mask().const_array(mfi);
-
-            amrex::ParallelFor(bx,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-            {
-                if (mask(i, j, k) == 1 && cfmask(i, j, k) != CFMask::covered)
-                {
-                    double vx = 0.5 * (xvel(i + 1, j, k) + xvel(i, j, k));
-                    double vy = 0.5 * (yvel(i, j + 1, k) + yvel(i, j, k));
-                    double vz = 0.5 * (zvel(i, j, k + 1) + zvel(i, j, k));
-
-                    vel_mag(i, j, k) = std::sqrt(vx * vx + vy * vy + vz * vz);
-
-                    minmaxP.first = std::min(minmaxP.first, p(i, j, k));
-                    minmaxP.second = std::max(minmaxP.second, p(i, j, k));
-                    maxUmag = std::max(maxUmag, vel_mag(i, j, k));
-                }
-            });
-        }
+            vel_mag[b](i, j, k) = std::sqrt(vx * vx + vy * vy + vz * vz);
+            return {p[b](i, j, k), p[b](i, j, k), vel_mag[b](i, j, k)};
+        });
+        minmaxP.first = std::min(minmaxP.first, amrex::get<0>(r));
+        minmaxP.second = std::max(minmaxP.second, amrex::get<1>(r));
+        maxUmag = std::max(maxUmag, amrex::get<2>(r));
     }
 
     amrex::ParallelDescriptor::ReduceRealMin(minmaxP.first);
@@ -1301,14 +1308,17 @@ void incFSI::ChkFile(const std::string& dir)
 
 void incFSI::setInterfaceZero(int lev, amrex::MultiFab &mf)
 {
-    for (amrex::MFIter mfi(mf); mfi.isValid(); ++mfi)
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (amrex::MFIter mfi(mf, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
-        const amrex::Box &bx = mfi.validbox();
+        const amrex::Box &bx = mfi.tilebox();
         amrex::Array4<amrex::Real> const &f = mf.array(mfi);
         amrex::Array4<int const> const &mask = PMask[lev].const_array(mfi);
 
         amrex::ParallelFor(bx, mf.nComp(),
-        [&] AMREX_GPU_DEVICE(int i, int j, int k, int n) noexcept
+        [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) noexcept
         {
             if (mask(i,j,k) != 1)
             {

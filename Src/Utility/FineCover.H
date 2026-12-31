@@ -12,6 +12,7 @@
 
 #include <AMReX_BoxArray.H>
 #include <AMReX_Array4.H>
+#include <vector>
 
 namespace mycode
 {
@@ -23,17 +24,17 @@ namespace finecover_detail
 }
 
 /**
- * @brief for every coarse cell c in bx with fba.contains(2*c): call f(i, j, k)
+ * @brief the coarse cells c in bx with fba.contains(2*c), as a list of boxes that do not overlap (the boxes of fba do
+ *        not): for loops that run as kernels, one per box
  *
  * @param fba : fine level BoxArray
  * @param bx  : coarse box
- * @param f   : callable (int i, int j, int k)
  */
-template <typename F>
-void forEachFineCovered(const amrex::BoxArray &fba, const amrex::Box &bx, F &&f)
+inline std::vector<amrex::Box> fineCoveredBoxes(const amrex::BoxArray &fba, const amrex::Box &bx)
 {
 	using namespace finecover_detail;
-	if (fba.empty() || !bx.ok()) return;
+	std::vector<amrex::Box> boxes;
+	if (fba.empty() || !bx.ok()) return boxes;
 
 	const amrex::Box fbx = amrex::refine(bx, 2);
 	const std::vector<std::pair<int, amrex::Box>> isects = fba.intersections(fbx);
@@ -45,7 +46,19 @@ void forEachFineCovered(const amrex::BoxArray &fba, const amrex::Box &bx, F &&f)
 		amrex::IntVect hi(AMREX_D_DECL(floorDiv2(fb.bigEnd(0)), floorDiv2(fb.bigEnd(1)), floorDiv2(fb.bigEnd(2))));
 		amrex::Box cb(lo, hi);
 		cb &= bx;
-		if (!cb.ok()) continue;
+		if (cb.ok()) boxes.push_back(cb);
+	}
+	return boxes;
+}
+
+/**
+ * @brief for every coarse cell c in bx with fba.contains(2*c): call f(i, j, k), on the CPU
+ */
+template <typename F>
+void forEachFineCovered(const amrex::BoxArray &fba, const amrex::Box &bx, F &&f)
+{
+	for (const amrex::Box &cb : fineCoveredBoxes(fba, bx))
+	{
 		const auto clo = amrex::lbound(cb);
 		const auto chi = amrex::ubound(cb);
 		for (int k = clo.z; k <= chi.z; ++k)

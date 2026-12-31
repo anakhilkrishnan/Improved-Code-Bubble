@@ -1,5 +1,6 @@
 #include "Foil.H"
 #include <AMReX_ParmParse.H>
+#include <ThreadFor.H>
 
 namespace mycode
 {
@@ -117,24 +118,37 @@ void Foil::ComputeLevelSetMotion(const amrex::Real &t, const amrex::Real &dt, in
 
 void Foil::ComputePsi()
 {
-    const amrex::Real *prob_lo = mesh_.geometry().ProbLo();
-    const amrex::Real *dx = mesh_.geometry().CellSize();
+    //! constants of the kernel: a GPU kernel cannot read members of this object or CPU pointers, so they are copied to local
+    //! constants of the same name
+    const auto prob_lo = mesh_.geometry().ProbLoArray();
+    const auto dx = mesh_.geometry().CellSizeArray();
+    const auto xcp = this->xcp;
+    const auto ycp = this->ycp;
+    const auto thetacp = this->thetacp;
+    const auto Lp = this->Lp;
+    const auto L0 = this->L0;
+    const auto Len_foil = this->Len_foil;
+    const auto N_Shape_1 = this->N_Shape_1;
+    const auto N_Shape_2 = this->N_Shape_2;
+    const auto PreFactor = this->PreFactor;
+    const auto dtheta = this->dtheta;
+    //! the foil's reference point: the same for every cell, and read by getOrigin (it was set anew by every cell)
+    const amrex::Real xcm = xcp + Lp * cos(thetacp);
+    const amrex::Real ycm = ycp + Lp * sin(thetacp);
+    this->xc0 = xcm - L0 * cos(thetacp);
+    this->yc0 = ycm - L0 * sin(thetacp);
+    const amrex::Real xc0 = this->xc0, yc0 = this->yc0;
 
     for(amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
     {
         const amrex::Box &bx = mfi.growntilebox();
         amrex::Array4<amrex::Real> const &f = psi.array(mfi);
 
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+        threadBoxFor(bx,
+        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             amrex::Real x = prob_lo[0] + dx[0] * (i + 0.5);
             amrex::Real y = prob_lo[1] + dx[1] * (j + 0.5);
-
-            amrex::Real xcm = xcp + Lp * cos(thetacp);
-            amrex::Real ycm = ycp + Lp * sin(thetacp);
-            xc0 = xcm - L0 * cos(thetacp);
-            yc0 = ycm - L0 * sin(thetacp);
 
             amrex::Real x2 = x - xc0;
             amrex::Real y2 = y - yc0;

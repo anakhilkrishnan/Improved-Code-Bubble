@@ -1,5 +1,6 @@
 #include "CFMask.H"
 #include "FineCover.H"
+#include "ThreadFor.H"
 
 namespace mycode
 {
@@ -38,26 +39,27 @@ void CFMask::define
     //!                         otherwise                              -> valid
     //! built from box intersections instead of BoxArray::contains per cell (same result)
     const amrex::BoxArray &cba = grid[lev];
+    //! (Round 3: each box is a few whole boxes of cells to set, one small kernel each, shared among threads)
     for (amrex::MFIter mfi(mask_); mfi.isValid(); ++mfi)
     {
         const amrex::Box &bx = mfi.growntilebox();
         amrex::Array4<int> const &mask = mask_.array(mfi);
 
-        mask_[mfi].setVal(out_of_grid, bx);
+        threadBoxFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { mask(i, j, k) = out_of_grid; });
         for (const auto &is : cba.intersections(bx))
         {
-            mask_[mfi].setVal(valid, is.second);
+            threadBoxFor(is.second, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { mask(i, j, k) = valid; });
         }
 
         if (lev < finest_level)
         {
-            forEachFineCovered(grid[lev + 1], bx, [&](int i, int j, int k)
+            for (const amrex::Box &cb : fineCoveredBoxes(grid[lev + 1], bx))
             {
-                if (mask(i, j, k) == valid)
+                threadBoxFor(cb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
                 {
-                    mask(i, j, k) = covered;
-                }
-            });
+                    if (mask(i, j, k) == valid) mask(i, j, k) = covered;
+                });
+            }
         }
     }
     //! getermine c/f bndry cell
@@ -69,8 +71,8 @@ void CFMask::define
             const amrex::Box &bx = mfi.validbox();
             amrex::Array4<int> const &mask = mask_.array(mfi);
 
-            amrex::ParallelFor(bx,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+            threadBoxFor(bx,
+            [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
                 if (mask(i, j, k) == valid)
                 {

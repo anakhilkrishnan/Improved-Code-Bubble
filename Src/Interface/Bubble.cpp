@@ -3,6 +3,7 @@
 
 #include <boost/math/special_functions/spherical_harmonic.hpp>
 #include <cmath>
+#include <ThreadFor.H>
 
 namespace mycode
 {
@@ -96,8 +97,11 @@ void Bubble::ComputeLevelSetMotion(const amrex::Real &t, const amrex::Real &dt, 
 void Bubble::ComputePsi()
 {
     BL_PROFILE("Bubble::ComputePsi()");
-    const amrex::Real *prob_lo = mesh_.geometry().ProbLo();
-    const amrex::Real *dx = mesh_.geometry().CellSize();
+    //! constants of the kernel: a GPU kernel cannot read members of this object or CPU pointers, so they are copied to local
+    //! constants of the same name
+    const auto prob_lo = mesh_.geometry().ProbLoArray();
+    const auto dx = mesh_.geometry().CellSizeArray();
+    const amrex::Real xcp = this->xcp, ycp = this->ycp, zcp = this->zcp, radius = this->radius;
 
     int m_sign(is_fluid_in ? 1.0 : -1.0);
 
@@ -106,8 +110,37 @@ void Bubble::ComputePsi()
         const amrex::Box &bx = mfi.growntilebox();
         amrex::Array4<amrex::Real> const &f = psi.array(mfi);
 
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+        if (!perturb)
+        {
+            //! a sphere
+            threadBoxFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            {
+                amrex::Real x = prob_lo[0] + dx[0] * (i + 0.5);
+                amrex::Real y = prob_lo[1] + dx[1] * (j + 0.5);
+                amrex::Real z = prob_lo[2] + dx[2] * (k + 0.5);
+
+                amrex::Real x1 = x - xcp;
+                amrex::Real y1 = y - ycp;
+                amrex::Real z1 = z - zcp;
+
+                amrex::Real r1 = std::sqrt(x1 * x1 + y1 * y1 + z1 * z1);
+                r1 -= radius;
+
+                f(i, j, k) = m_sign * r1;
+            });
+            continue;
+        }
+
+        //! a perturbed sphere: on the CPU in every build (Boost's spherical harmonics; only when an interface is set up).
+        //! A GPU build computes it in CPU memory and copies it
+#ifdef AMREX_USE_GPU
+        amrex::FArrayBox host_fab(bx, 1, amrex::The_Pinned_Arena());
+        amrex::Array4<amrex::Real> const &fh = host_fab.array();
+#else
+        amrex::Array4<amrex::Real> const &fh = f;
+#endif
+        cpuBoxFor(bx,
+        [&](int i, int j, int k) noexcept
         {
             amrex::Real x = prob_lo[0] + dx[0] * (i + 0.5);
             amrex::Real y = prob_lo[1] + dx[1] * (j + 0.5);
@@ -119,7 +152,6 @@ void Bubble::ComputePsi()
 
             amrex::Real r1 = std::sqrt(x1 * x1 + y1 * y1 + z1 * z1);
 
-            if (perturb)
             {
                 amrex::Real perturb_rad = 0.0;
                 // using sperical harmonics
@@ -152,13 +184,13 @@ void Bubble::ComputePsi()
 
                 r1 = r1 - (radius + perturb_rad);
             }
-            else
-            {
-                r1 -= radius;
-            }
 
-            f(i, j, k) = m_sign * r1;
+            fh(i, j, k) = m_sign * r1;
         });
+#ifdef AMREX_USE_GPU
+        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = fh(i, j, k); });
+        amrex::Gpu::streamSynchronize();
+#endif
     }
 
     // Reinit();

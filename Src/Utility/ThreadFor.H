@@ -18,7 +18,10 @@
 	into one contiguous range per thread. The caller guarantees that item m
 	writes only its own outputs and reads nothing that another item writes:
 	then the result is the same, bit for bit, for any number of threads.
-	GPU builds and builds without OpenMP run amrex::ParallelFor(n, f).
+	GPU builds run amrex::ParallelFor(n, f): f must then be a GPU kernel
+	([=] AMREX_GPU_DEVICE, no CPU pointers, no members). Loops that are not
+	kernels use cpuFor and cpuBoxFor, which run on the CPU in every build,
+	with threads if the build has OpenMP.
 
 	threadForMax(n, f) does the same with f returning a value, and returns
 	the largest value, or 0 if there is none (all values must be >= 0). A
@@ -27,7 +30,7 @@
 
 	threadBoxFor(bx, f) calls f(i, j, k) for the cells of bx, as
 	amrex::ParallelFor(bx, f) does; with threads, bx is cut into one slab of
-	planes (k) per thread. For box loops whose box is not the MFIter's own
+	planes per thread, along the longer of y and z. For box loops whose box is not the MFIter's own
 	(face boxes chosen by the solver, say), where AMReX's tiling does not
 	apply. The same guarantee is asked of f: cell (i, j, k) writes only its
 	own outputs and reads nothing another cell writes.
@@ -59,10 +62,10 @@ namespace mycode
 constexpr int kThreadForMinPerThread = 64;
 constexpr long kThreadBoxMinPerThread = 1024;
 
-//! true if a list of n items is shared among threads (CPU build with OpenMP, more than one thread, no active region)
+//! true if a CPU loop over a list of n items is shared among threads (OpenMP, more than one thread, no active region)
 inline bool threadForActive(int n)
 {
-#if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
+#if defined(AMREX_USE_OMP)
 	return amrex::OpenMP::get_max_threads() > 1 && n >= 2 * kThreadForMinPerThread && !amrex::OpenMP::in_parallel();
 #else
 	amrex::ignore_unused(n);
@@ -70,10 +73,24 @@ inline bool threadForActive(int n)
 #endif
 }
 
-template <typename F>
-void threadFor(int n, F const &f)
+//! true if a CPU loop over the cells of bx is shared among threads
+inline bool threadBoxActive(const amrex::Box &bx)
 {
-#if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
+#if defined(AMREX_USE_OMP)
+	const long npts = bx.ok() ? static_cast<long>(bx.numPts()) : 0;
+	return npts >= 2 * kThreadBoxMinPerThread && std::max(bx.length(1), bx.length(2)) > 1
+	       && amrex::OpenMP::get_max_threads() > 1 && !amrex::OpenMP::in_parallel();
+#else
+	amrex::ignore_unused(bx);
+	return false;
+#endif
+}
+
+//! f(m) for m = 0 .. n-1 on the CPU in every build, shared among threads: for loops that are not GPU kernels
+template <typename F>
+void cpuFor(int n, F const &f)
+{
+#if defined(AMREX_USE_OMP)
 	if (threadForActive(n))
 	{
 #pragma omp parallel
@@ -87,18 +104,20 @@ void threadFor(int n, F const &f)
 		return;
 	}
 #endif
-	amrex::ParallelFor(n, f);
+	AMREX_PRAGMA_SIMD
+	for (int m = 0; m < n; m++) { f(m); }
 }
 
+//! f(i, j, k) for the cells of bx on the CPU in every build, shared among threads in slabs of planes
 template <typename F>
-void threadBoxFor(const amrex::Box &bx, F const &f)
+void cpuBoxFor(const amrex::Box &bx, F const &f)
 {
-#if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
-	const long npts = bx.ok() ? static_cast<long>(bx.numPts()) : 0;
-	if (bx.length(2) > 1 && npts >= 2 * kThreadBoxMinPerThread && amrex::OpenMP::get_max_threads() > 1
-	    && !amrex::OpenMP::in_parallel())
+#if defined(AMREX_USE_OMP)
+	if (threadBoxActive(bx))
 	{
-		const int klo = bx.smallEnd(2), nk = bx.length(2);
+		//! cut along the longer of y and z (a slab of ghost cells may be one cell thick in z)
+		const int d = (bx.length(2) >= bx.length(1)) ? 2 : 1;
+		const int klo = bx.smallEnd(d), nk = bx.length(d);
 #pragma omp parallel
 		{
 			const int t = amrex::OpenMP::get_thread_num(), nt = amrex::OpenMP::get_num_threads();
@@ -107,22 +126,44 @@ void threadBoxFor(const amrex::Box &bx, F const &f)
 			if (kb <= ke)
 			{
 				amrex::Box sub(bx);
-				sub.setSmall(2, kb);
-				sub.setBig(2, ke);
-				amrex::ParallelFor(sub, f);
+				sub.setSmall(d, kb);
+				sub.setBig(d, ke);
+				amrex::LoopConcurrentOnCpu(sub, f);
 			}
 		}
 		return;
 	}
 #endif
+	amrex::LoopConcurrentOnCpu(bx, f);
+}
+
+//! a GPU kernel over the items of a list in a GPU build, cpuFor in a CPU build
+template <typename F>
+void threadFor(int n, F const &f)
+{
+#if defined(AMREX_USE_GPU)
+	amrex::ParallelFor(n, f);
+#else
+	cpuFor(n, f);
+#endif
+}
+
+//! a GPU kernel over the cells of bx in a GPU build, cpuBoxFor in a CPU build
+template <typename F>
+void threadBoxFor(const amrex::Box &bx, F const &f)
+{
+#if defined(AMREX_USE_GPU)
 	amrex::ParallelFor(bx, f);
+#else
+	cpuBoxFor(bx, f);
+#endif
 }
 
 //! f(m) for m = 0 .. n-1, each taken by the next free thread: for few, large and uneven items (slabs, boxes)
 template <typename F>
 void threadEach(int n, F const &f)
 {
-#if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
+#if defined(AMREX_USE_OMP)
 	if (n > 1 && amrex::OpenMP::get_max_threads() > 1 && !amrex::OpenMP::in_parallel())
 	{
 #pragma omp parallel for schedule(dynamic, 1)

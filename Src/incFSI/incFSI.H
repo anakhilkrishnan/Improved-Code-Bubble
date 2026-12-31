@@ -28,6 +28,7 @@ Date: Mon Dec 21 16:40:52 2020
 #include <Viscosity.H>
 
 #include <PhysicalBCFill.H>
+#include <BoundaryTable.H>
 
 #include <AMReX_AmrCore.H>
 
@@ -107,7 +108,9 @@ public:
 
 	/************************************************************************/
 
-private:
+public:
+	//! the solver's own functions. They were private until 0058; NVIDIA's compiler does not allow a GPU kernel in a private
+	//! or protected member function. Not meant to be called from outside
 	/**************************** functions *********************************/
 
 	void AllocateMemory(int lev, const amrex::BoxArray& ba, const amrex::DistributionMapping& dm);
@@ -250,6 +253,7 @@ private:
 
 	/************************************************************************/
 
+private:
 	/****************************   data    *********************************/
 
 	/// run parameters
@@ -329,6 +333,13 @@ private:
 	amrex::Array<BoundaryFunc, 2*AMREX_SPACEDIM> v_bcf;
 	amrex::Array<BoundaryFunc, 2*AMREX_SPACEDIM> w_bcf;
 	amrex::Array<BoundaryFunc, 2*AMREX_SPACEDIM> p_bcf;
+
+	//! the values of the boundary functions on the domain faces, per level and field, kept while time and grid stay the same
+	//! (BoundaryTable.H); BF_COLL_*: the velocity components at the cell centres
+	enum BoundaryField { BF_XVEL, BF_YVEL, BF_ZVEL, BF_PRESSURE, BF_COLL_U, BF_COLL_V, BF_COLL_W, BF_COUNT };
+	std::vector<std::array<BoundaryTable, BF_COUNT>> bc_tables_;
+	BoundaryTable &boundaryTable(int lev, BoundaryField field);
+	void clearBoundaryTables();
 
 	/// initial conditions
 	FieldFunc u_init, v_init, w_init, P_init;

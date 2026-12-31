@@ -1,4 +1,5 @@
 #include <amr_utility.H>
+#include <HostBndryFuncFab.H>
 
 namespace mycode
 {
@@ -120,17 +121,17 @@ void FillPatch
             }
         }
 
-        amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> cphysbc_u(geom[lev - 1], bcs1[0], phys_bc_fill_u);
-        amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> cphysbc_v(geom[lev - 1], bcs1[0], phys_bc_fill_v);
-        amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> cphysbc_w(geom[lev - 1], bcs1[0], phys_bc_fill_w);
+        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_u(geom[lev - 1], bcs1[0], phys_bc_fill_u);
+        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_v(geom[lev - 1], bcs1[0], phys_bc_fill_v);
+        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_w(geom[lev - 1], bcs1[0], phys_bc_fill_w);
 
-        amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> fphysbc_u(geom[lev], bcs1[0], phys_bc_fill_u);
-        amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> fphysbc_v(geom[lev], bcs1[0], phys_bc_fill_v);
-        amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> fphysbc_w(geom[lev], bcs1[0], phys_bc_fill_w);
+        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_u(geom[lev], bcs1[0], phys_bc_fill_u);
+        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_v(geom[lev], bcs1[0], phys_bc_fill_v);
+        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_w(geom[lev], bcs1[0], phys_bc_fill_w);
 
-        amrex::Array<amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> cphysbc_arr = {cphysbc_u, cphysbc_v, cphysbc_w};
+        amrex::Array<amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> cphysbc_arr = {cphysbc_u, cphysbc_v, cphysbc_w};
         //! BUG FIX 14/06/2022 cphysbc_w -> fphysbc_w
-        amrex::Array<amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> fphysbc_arr = {fphysbc_u, fphysbc_v, fphysbc_w};
+        amrex::Array<amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> fphysbc_arr = {fphysbc_u, fphysbc_v, fphysbc_w};
 
         amrex::FillPatchTwoLevels(mf, time, cmf, ct, fmf, ft,
                                   0, icomp, ncomp, geom[lev - 1], geom[lev],
@@ -221,18 +222,18 @@ void FillCoarsePatch
         }
     }
 
-    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> cphysbc_u(geom[lev - 1], bcs[0], phys_bc_fill_u);
-    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> cphysbc_v(geom[lev - 1], bcs[0], phys_bc_fill_v);
-    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> cphysbc_w(geom[lev - 1], bcs[0], phys_bc_fill_w);
+    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_u(geom[lev - 1], bcs[0], phys_bc_fill_u);
+    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_v(geom[lev - 1], bcs[0], phys_bc_fill_v);
+    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_w(geom[lev - 1], bcs[0], phys_bc_fill_w);
 
-    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> fphysbc_u(geom[lev], bcs[0], phys_bc_fill_u);
-    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> fphysbc_v(geom[lev], bcs[0], phys_bc_fill_v);
-    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>> fphysbc_w(geom[lev], bcs[0], phys_bc_fill_w);
+    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_u(geom[lev], bcs[0], phys_bc_fill_u);
+    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_v(geom[lev], bcs[0], phys_bc_fill_v);
+    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_w(geom[lev], bcs[0], phys_bc_fill_w);
 
-    amrex::Array<amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> cphysbc_arr = {cphysbc_u, cphysbc_v, cphysbc_w};
+    amrex::Array<amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> cphysbc_arr = {cphysbc_u, cphysbc_v, cphysbc_w};
 
     //! BUG FIX 14/06/2022 cphysbc_w -> fphysbc_w
-    amrex::Array<amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> fphysbc_arr = {fphysbc_u, fphysbc_v, fphysbc_w};
+    amrex::Array<amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> fphysbc_arr = {fphysbc_u, fphysbc_v, fphysbc_w};
 
     amrex::InterpFromCoarseLevel(mf, time, cmf, 0, icomp, ncomp, geom[lev - 1], geom[lev],
                                  cphysbc_arr, 0, fphysbc_arr, 0, refRatio[lev - 1],

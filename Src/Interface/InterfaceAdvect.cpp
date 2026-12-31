@@ -60,7 +60,7 @@ void InterfaceAdvect::TubeIdentification()
         //! the capacity is kept from call to call (it was freed and grown again every call)
         index.clear();
 
-        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        threadBoxFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             const amrex::Real a = std::fabs(Psi(i, j, k));
             mask(i, j, k) = (a < l_beta) ? 3 : ((a < l_gamma) ? 2 : 0);
@@ -73,20 +73,20 @@ void InterfaceAdvect::TubeIdentification()
         amrex::IArrayBox fb(b1, 1, amrex::The_Async_Arena());
         amrex::Array4<int> const &near = fa.array();
         amrex::Array4<int> const &wx = fb.array();
-        amrex::ParallelFor(b0, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        threadBoxFor(b0, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             near(i, j, k) = (domain.contains(amrex::IntVect(AMREX_D_DECL(i, j, k))) && std::fabs(Psi(i, j, k)) < l_gamma) ? 1 : 0;
         });
-        amrex::ParallelFor(b1, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        threadBoxFor(b1, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             wx(i, j, k) = near(i - 1, j, k) | near(i, j, k) | near(i + 1, j, k);
         });
         //! the y-widened flags go back into fa (its x-pass values are no longer needed)
-        amrex::ParallelFor(b2, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        threadBoxFor(b2, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             near(i, j, k) = wx(i, j - 1, k) | wx(i, j, k) | wx(i, j + 1, k);
         });
-        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        threadBoxFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (mask(i, j, k) == 0 && (near(i, j, k - 1) | near(i, j, k) | near(i, j, k + 1))) { mask(i, j, k) = 1; }
         });
@@ -96,7 +96,7 @@ void InterfaceAdvect::TubeIdentification()
         lsk::appendCells(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { return mask(i, j, k) == 1; }, index);
         NTube_ += static_cast<int>(index.size());
 
-        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        threadBoxFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (mask(i, j, k) == 0)
             {

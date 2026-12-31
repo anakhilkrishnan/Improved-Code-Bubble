@@ -178,8 +178,9 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [ ] **Your cluster run** `Tools/lists/openmp-4-after-0057.txt`: the profile after 0057, 12 runs, about 20 minutes on 2 nodes
     - [x] ~~Which loops still need threads, and which of them are not GPU ready~~ (0057, `docs/r3-gpu-scan.md`, section 9): 29 regions, 26 of them in our code; 11 of these are not GPU ready
     - [x] ~~The scan: pretty much ready, needs reworking, and a third category~~ (0057, `docs/r3-gpu-scan.md`)
-    - [ ] Step 1: the mechanical edits of the kernels that are pretty much ready (note, section 8)
-    - [ ] Step 2: boundary conditions, `fillBoundaryFine`, `getSolution` and the cell numbers in the new loop form
+    - [x] ~~Step 1: the mechanical edits of the kernels that are pretty much ready~~ (0058, `docs/r3-gpu-port.md`, section 5): identical on the CPU, with threads too
+    - [x] ~~Step 2: boundary conditions, `fillBoundaryFine`, `getSolution` and the cell numbers in the new loop form~~ (0058, `docs/r3-gpu-port.md`, section 4): identical on the CPU. The GPU version of the code agrees to round-off, run on a CPU through AMReX's backend for Intel GPUs
+    - [ ] Later: the ghost cells outside the domain while a fine level is filled (`PhysicalBCFill`) still run on the CPU in a GPU build (note, section 4.5)
     - [ ] Step 3: the toolkit's flavour `gpu`; first runs on GPUs. **Needed from you:** the machine, its CUDA, compiler and MPI modules
     - [ ] Step 4: the cut-cell record as flat arrays, then the fits, the interface pressure and the outer layers
     - [ ] Step 5: the matrix on the GPU. Step 6: modal analysis, `Data.dat` sums, box sizes, memory, GPU-aware MPI

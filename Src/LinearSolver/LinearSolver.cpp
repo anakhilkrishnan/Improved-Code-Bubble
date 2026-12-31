@@ -1,6 +1,8 @@
 #include "LinearSolver.H"
 #include <AMReX_ParmParse.H>
 
+#include <AMReX_GpuContainers.H>
+#include <AMReX_MFParallelFor.H>
 #include <GlobalVariables.H>
 
 namespace mycode
@@ -101,60 +103,33 @@ void LinearSolver::solve(amrex::Vector<amrex::MultiFab*> &soln)
         amrex::PrintToFile("log") << "LinearSolver:: solve Time : " << stop_time << std::endl;
 }
 
+//! Round 3, GPU step 2 (docs/r3-gpu-port.md, section 4.3): every solved cell knows its row, and the rows of this rank are
+//! numbered without a gap from getProcBegin() on. So all values are fetched with one call, and one loop over all boxes puts
+//! them back. (Before: per box a list of its rows, one call to hypre for them, and a second loop in the same order.)
 void LinearSolver::getSolution(amrex::Vector<amrex::MultiFab*> &soln)
 {
-    amrex::Array4<int const> mask;
-    amrex::IArrayBox mask_fab;
+    const CellNumber first = tridx->getProcBegin();
+    amrex::Gpu::DeviceVector<amrex::Real> x(static_cast<std::size_t>(tridx->getProcEnd() - first));
+    getLocalValues(Vec_x, static_cast<int>(x.size()), x.data());
+    const amrex::Real *const x_p = x.data();
 
     for (int ilev = 0; ilev < nlevels; ilev++)
     {
-        for (amrex::MFIter mfi(*soln[ilev]); mfi.isValid(); ++mfi)
+        const auto soln_all = soln[ilev]->arrays();
+        const auto cellid_all = tridx->getTrIndex(ilev).const_arrays();
+        const auto cfmask_all = (*cfmask_)[ilev].Mask().const_arrays();
+        //! no mask: every uncovered cell was solved for
+        const bool has_mask = (MaskPtr_[ilev] != nullptr);
+        const auto mask_all = has_mask ? MaskPtr_[ilev]->const_arrays() : (*cfmask_)[ilev].Mask().const_arrays();
+
+        amrex::ParallelFor(*soln[ilev], [=] AMREX_GPU_DEVICE(int b, int i, int j, int k) noexcept
         {
-            const amrex::Box &bx = mfi.validbox();
-            int npts = bx.numPts();
-            std::vector<CellNumber> rows;
-            rows.reserve(npts);
-
-            amrex::Array4<CellNumber const> const &cellid = tridx->getTrIndex(ilev).const_array(mfi);
-            amrex::Array4<amrex::Real> const &soln_fab = soln[ilev]->array(mfi);
-            amrex::Array4<int const> const &cfmask = (*cfmask_)[ilev].Mask().const_array(mfi);
-
-            if (MaskPtr_[ilev])
+            if ((!has_mask || mask_all[b](i, j, k) == 1) && cfmask_all[b](i, j, k) != CFMask::covered)
             {
-                mask = MaskPtr_[ilev]->const_array(mfi);
+                soln_all[b](i, j, k) = x_p[cellid_all[b](i, j, k) - first];
             }
-            else
-            {
-                mask_fab.resize(bx);
-                mask_fab.setVal(1);
-                mask = mask_fab.const_array();
-            }
-
-            int nvalues = 0;
-            amrex::Loop(bx, [&](int i, int j, int k) 
-            {
-                if (mask(i, j, k) == 1 && cfmask(i,j,k) != CFMask::covered)
-                {
-                    rows.emplace_back(cellid(i, j, k));
-                    nvalues++;
-                }
-            });
-
-            rows.shrink_to_fit();
-            std::vector<amrex::Real> xfab(nvalues);
-
-            getVecVal(Vec_x, nvalues, rows.data(), xfab.data());
-
-            int n = 0;
-            amrex::Loop(bx, [&](int i, int j, int k) 
-            {
-                if (mask(i, j, k) == 1 && cfmask(i,j,k) != CFMask::covered)
-                {
-                    soln_fab(i, j, k) = xfab[n];
-                    n++;
-                }
-            });
-        }
+        });
+        amrex::Gpu::streamSynchronize();
     }
 }
 

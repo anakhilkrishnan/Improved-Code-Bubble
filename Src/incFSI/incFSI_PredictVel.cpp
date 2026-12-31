@@ -1,5 +1,5 @@
 #include <incFSI.H>
-#include <ThreadFor.H>
+#include <KernelTools.H>
 
 namespace mycode
 {
@@ -9,8 +9,12 @@ namespace mycode
 void incFSI::ComputeIntermediateVelocity(int lev)
 {
     BL_PROFILE("ComputeIntermediateVelocity()");
-    
-    const amrex::Real *dx = geom[lev].CellSize();
+
+    //! constants of the kernels: a GPU kernel cannot read members of this object or CPU pointers, so they are copied to
+    //! local constants of the same name (docs/r3-gpu-port.md, section 3)
+    const auto dx = geom[lev].CellSizeArray();
+    const amrex::Real Mu = this->Mu, dt = this->dt;
+    const bool Projection = this->Projection;
 
     /// compute x-component
     for(amrex::MFIter mfi(u[lev]); mfi.isValid(); ++mfi)
@@ -26,7 +30,7 @@ void incFSI::ComputeIntermediateVelocity(int lev)
         amrex::Box box = get_valid_face_box(lev, bx, 0);
 
         threadBoxFor(box,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if(umask(i,j,k) == 1)
             {
@@ -87,7 +91,7 @@ void incFSI::ComputeIntermediateVelocity(int lev)
         amrex::Box box = get_valid_face_box(lev, bx, 1);
 
         threadBoxFor(box,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if(vmask(i,j,k) == 1)
             {
@@ -148,7 +152,7 @@ void incFSI::ComputeIntermediateVelocity(int lev)
         amrex::Box box = get_valid_face_box(lev, bx, 2);
 
         threadBoxFor(box,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (wmask(i,j,k) == 1)
             {
@@ -201,7 +205,11 @@ void incFSI::ComputeCollocatedVelocityField(int lev)
     BL_PROFILE("ComputeCollocatedVelocityField()");
 
     U[lev].setVal(0.0);
-    const amrex::Box &domain = geom[lev].Domain();
+    const amrex::Box domain = geom[lev].Domain();
+
+    //! a face that is neither fluid nor wall on both sides stops the run after the loop (KernelTools.H)
+    KernelFlag bad_x, bad_y, bad_z;
+    int *const bad_xp = bad_x.ptr(), *const bad_yp = bad_y.ptr(), *const bad_zp = bad_z.ptr();
 
     for (amrex::MFIter mfi(U[lev]); mfi.isValid(); ++mfi)
     {
@@ -216,7 +224,7 @@ void incFSI::ComputeCollocatedVelocityField(int lev)
         amrex::Array4<int const> const &wmask = WMask[lev].const_array(mfi);
 
         threadBoxFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (mask(i,j,k) == 1)
             {
@@ -241,7 +249,7 @@ void incFSI::ComputeCollocatedVelocityField(int lev)
                 }
                 else
                 {
-                    amrex::Abort("Problem computing collocated x component of velocity");
+                    KernelFlag::raise(bad_xp);
                 }
 
                 /// y compoonent
@@ -265,7 +273,7 @@ void incFSI::ComputeCollocatedVelocityField(int lev)
                 }
                 else
                 {
-                    amrex::Abort("Problem computing collocated z component of velocity");
+                    KernelFlag::raise(bad_yp);
                 }
 
                 /// z compoonent
@@ -289,11 +297,15 @@ void incFSI::ComputeCollocatedVelocityField(int lev)
                 }
                 else
                 {
-                    amrex::Abort("Problem computing collocated z component of velocity");
+                    KernelFlag::raise(bad_zp);
                 }
             }
         });
     }
+
+    if (bad_x.raised()) amrex::Abort("Problem computing collocated x component of velocity");
+    if (bad_y.raised()) amrex::Abort("Problem computing collocated y component of velocity");
+    if (bad_z.raised()) amrex::Abort("Problem computing collocated z component of velocity");
 
     CollocatedVelBoundaryConditions(lev);
 }
@@ -322,7 +334,7 @@ void incFSI::ComputeStaggeredVelocityField(int lev)
         }
 
         threadBoxFor(gbx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (umask(i,j,k) != 1)
             {

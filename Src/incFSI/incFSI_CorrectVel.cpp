@@ -1,7 +1,8 @@
 #include <incFSI.H>
 #include <MLPoisson.H>
 #include <AMReX_MultiFabUtil.H>
-#include <ThreadFor.H>
+#include <KernelTools.H>
+#include <AMReX_GpuAsyncArray.H>
 
 namespace mycode
 {
@@ -10,9 +11,14 @@ void incFSI::AMGPressurePoisson()
 {
     BL_PROFILE("AMGPressurePoisson()");
 
+    //! constants of the kernels: a GPU kernel cannot read members of this object or CPU pointers, so they are copied to
+    //! local constants of the same name (docs/r3-gpu-port.md, section 3)
+    const amrex::Real dt = this->dt;
+    const bool Projection = this->Projection;
+
     for (int lev = 0; lev <= finest_level; lev++)
     {
-        const amrex::Real *dxinv = geom[lev].InvCellSize();
+        const auto dxinv = geom[lev].InvCellSizeArray();
 
         for(amrex::MFIter mfi(RHS[lev]); mfi.isValid(); ++mfi)
         {
@@ -25,7 +31,7 @@ void incFSI::AMGPressurePoisson()
 
             //! Round 3: on threads (ThreadFor.H); each cell writes only its own right-hand side
             threadBoxFor(bx,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+            [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
                 if (mask(i,j,k) == 1)
                 {
@@ -79,45 +85,54 @@ void incFSI::AMGPressurePoisson()
     {
         for (int lev = 0; lev <= finest_level; lev++)
         {
-            bool IsBubble = false;
-            std::vector<amrex::Array4<amrex::Real const>> psi_fab(N_IF);
+            //! the pressure inside each interface; the errors are reported after the loop (KernelTools.H)
+            KernelFlag merger, no_bubble;
+            int *const merger_p = merger.ptr(), *const no_bubble_p = no_bubble.ptr();
+            const int n_if = N_IF;
+            amrex::Gpu::AsyncArray<amrex::Real> p_int_a(P_interface.data(), n_if);
+            const amrex::Real *const p_int = p_int_a.data();
+            std::vector<amrex::Array4<amrex::Real const>> psi_h(n_if);
             for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
             {
                 const amrex::Box &bx = mfi.validbox();
                 amrex::Array4<amrex::Real> const &P = Pressure[lev].array(mfi);
                 amrex::Array4<int const> const &mask = PMask[lev].const_array(mfi);
 
-                for (int i = 0; i < N_IF; i++)
+                for (int i = 0; i < n_if; i++)
                 {
-                    psi_fab[i] = interfaces[lev][i]->Psi().const_array(mfi);
+                    psi_h[i] = interfaces[lev][i]->Psi().const_array(mfi);
                 }
+                amrex::Gpu::AsyncArray<amrex::Array4<amrex::Real const>> psi_a(psi_h.data(), n_if);
+                amrex::Array4<amrex::Real const> const *const psi_fab = psi_a.data();
 
-                amrex::ParallelFor(bx,
-                [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+                threadBoxFor(bx,
+                [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
                 {
                     if (mask(i,j,k) == 0)
                     {
-                        IsBubble = false;
-                        for (int p = 0; p < N_IF; p++)
+                        bool IsBubble = false;
+                        for (int p = 0; p < n_if; p++)
                         {
                             if (psi_fab[p](i, j, k) > 0.0)
                             {
-                                if (IsBubble)
-                                {
-                                    amrex::Print() << " Encountered merger!\n";
-                                    exit(1);
-                                }
-                                P(i, j, k) = P_interface[p];
+                                if (IsBubble) KernelFlag::raise(merger_p);
+                                P(i, j, k) = p_int[p];
                                 IsBubble = true;
                             }
                         }
-                        if (!IsBubble)
-                        {
-                            amrex::Print() << " Didn't find any bubble!\n";
-                            exit(1);
-                        }
+                        if (!IsBubble) KernelFlag::raise(no_bubble_p);
                     }
                 });
+            }
+            if (merger.raised())
+            {
+                amrex::Print() << " Encountered merger!\n";
+                exit(1);
+            }
+            if (no_bubble.raised())
+            {
+                amrex::Print() << " Didn't find any bubble!\n";
+                exit(1);
             }
         }       
     }
@@ -153,7 +168,11 @@ void incFSI::ComputeFinalVelocityField(int lev)
 {
     BL_PROFILE("ComputeFinalVelocityField()");
 
-    const amrex::Real *dx = geom[lev].CellSize();
+    //! constants of the kernels: a GPU kernel cannot read members of this object or CPU pointers, so they are copied to
+    //! local constants of the same name (docs/r3-gpu-port.md, section 3)
+    const auto dx = geom[lev].CellSizeArray();
+    const amrex::Real dt = this->dt;
+    const bool Projection = this->Projection;
 
     /// correct x-component
     for (amrex::MFIter mfi(u[lev]); mfi.isValid(); ++mfi)
@@ -166,7 +185,7 @@ void incFSI::ComputeFinalVelocityField(int lev)
         amrex::Box box = get_valid_face_box(lev, bx, 0);
 
         threadBoxFor(box,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (umask(i,j,k) == 1)
             {
@@ -194,7 +213,7 @@ void incFSI::ComputeFinalVelocityField(int lev)
         amrex::Box box = get_valid_face_box(lev, bx, 1);
 
         threadBoxFor(box,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (vmask(i,j,k) == 1)
             {
@@ -222,7 +241,7 @@ void incFSI::ComputeFinalVelocityField(int lev)
         amrex::Box box = get_valid_face_box(lev, bx, 2);
 
         threadBoxFor(box,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             if (wmask(i,j,k) == 1)
             {
@@ -252,7 +271,7 @@ void incFSI::ComputeFinalVelocityField(int lev)
             amrex::Array4<int const> const &mask = PMask[lev].const_array(mfi);
 
             threadBoxFor(bx,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+            [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
             {
                 if (mask(i, j, k) == 1)
                 {

@@ -138,8 +138,8 @@ public:
     //! R1-8: one c/f ghost cell filled by fillBoundaryFine (defined in MLPoisson.cpp)
     struct FbfCell;
 private:
-    //! R1-8: the c/f ghost cells of fine level ilev that fillBoundaryFine fills, per local box; kept until the next regrid
-    const std::vector<std::vector<FbfCell>> &fbfCells(int ilev, const amrex::Box &domain);
+    //! R1-8: the c/f ghost cells of fine level ilev that fillBoundaryFine fills, box after box; kept until the next regrid
+    const amrex::Gpu::DeviceVector<FbfCell> &fbfCells(int ilev, const amrex::Box &domain);
 
     mycode::Stencil getGhostStencil
     (

@@ -976,3 +976,28 @@ Each entry gives:
   - `drop-film` with `ghost.cut_fit_cache` 0, 1, 2 and 3, and with the fits shared among ranks (`cut_fit_distribute`, `cut_fit_remote`), both builds.
   - Both small cases with `ghost.singular_check = 0`, 2 steps.
 - **Not tested:** more than 2 cores; a run on a GPU (there is none here).
+
+## 0058: GPU port, steps 1 and 2: the ready loops, boundary conditions, coarse/fine ghost cells, solution and cell numbers as kernels (2027-01-01)
+
+- **Commit:** "GPU port, steps 1 and 2: loops, boundary conditions and cell numbers as kernels", on `main`
+- **Item:** your request of 2026-12-31, steps 1 and 2 of `docs/r3-gpu-scan.md`, section 8; R3-13, R3-14.
+- **Read first:** `docs/r3-gpu-port.md`. It explains every change below, the rules for a kernel, and the checks.
+- **Files, new:** `Src/Utility/KernelTools.H`, `Src/PhysBCFill/BoundaryTable.H`, `Src/PhysBCFill/HostBndryFuncFab.H`, `docs/r3-gpu-port.md`.
+- **Files, changed:** `Src/Utility/` (`ThreadFor.H`, `FineCover.H`, `CFMask.cpp`, `Utility.cpp`, `amr_utility.cpp`), `Src/PhysBCFill/PhysicalBCFill.H`, `Src/Interface/` (`Interface.H`, `Interface.cpp`, `InterfaceAdvect.cpp`, `LevelSetKernels.H`, `Bubble.cpp`, `Sphere.cpp`, `Cylinder.cpp`, `Foil.cpp`), `Src/incFSI/` (`incFSI.H`, `incFSI.cpp`, `incFSI_AMR.cpp`, `incFSI_BCs.cpp`, `incFSI_CorrectVel.cpp`, `incFSI_PredictVel.cpp`, `incFSI_interface.cpp`, `incFSI_io.cpp`), `Src/MLPoisson/` (`MLPoisson.H`, `MLPoisson.cpp`), `Src/MLTraverseIndex/MLTraverseIndex.cpp`, `Src/LinearSolver/` (`LinearSolver.H`, `LinearSolver.cpp`, `HypreIJ.H`, `HypreIJ.cpp`); `docs/README.md`; `PROGRESS.md`; `CHANGES.md`.
+- **Step 1, loops that were nearly ready.** The formulas are untouched. Each kernel now gets copies of the numbers it needs instead of reaching into the solver object on the CPU; stops inside a loop became flags that the CPU checks after it; maxima and sums became reductions. Most of these loops had no threads and have them now. Sums are added in the order of the plain loop, so they do not depend on the number of threads (`orderedReduce`).
+- **Step 2, loops that needed another form:**
+  - **Boundary conditions:** the six hand-written loops per field are one function for all fields and faces. The boundary functions of `main.cpp`, which a GPU cannot call, are evaluated on the CPU and kept in a table. `incFSI_BCs.cpp` shrinks from 1,325 to about 150 lines.
+  - **Ghost cells between levels** (`fillBoundaryFine`): one loop over a flat list, instead of three tiny loops per ghost cell.
+  - **The solution** (`getSolution`): one call to hypre for all rows; each cell takes its own by its row number.
+  - **The cell numbers** (`MLTraverseIndex`): mark, count, fill.
+  - **Ghost cells outside the domain while a fine level is filled** from a coarser one: in a GPU build, on the CPU for now.
+- **hypre on GPUs:** `HypreIJ.cpp` hands the rows over in GPU memory if hypre was built for GPUs, and gives hypre a pool of GPU memory of its own. Not part of a CPU build.
+- **Effect on results:** none on the CPU, bit for bit. One message was corrected: a missing y neighbour in the collocated velocity was reported as "z component".
+- **On a GPU:** agreement with the CPU to round-off, tested without a GPU (next point).
+- **Checked by Claude:**
+  - Against `fae452a`, byte by byte (checkpoints with ghost cells, plot files, `Data.dat`, modes): `drop-film`, `drop-small` and `wall-small`; MPI only with 2 ranks (AMReX 24.11, hypre 2.32.0) and OpenMP with 2 ranks × 2 threads (AMReX 26.04, hypre 2.30.0). All identical.
+  - **The GPU version of the code, run on a CPU** through AMReX's backend for Intel GPUs: the same three cases, `drop-small` also with 2 ranks. The largest difference from the CPU version is 2 × 10⁻¹² of the field's largest value in both small cases and 2 × 10⁻⁹ in `drop-film`; two CPU runs with 1 and 2 ranks differ by 3 × 10⁻¹¹, 9 × 10⁻¹⁰ and 2 × 10⁻⁹.
+  - nvcc 12.9 compiles all files for the A100 with AMReX's strict checks; every variable that a kernel takes along was listed by type.
+  - Time with one core, MPI only: no region slower than before.
+- **Not tested:** a real GPU; more than 2 cores.
+- **Noticed, left as it is** (note, section 8): the z faces' mask in `ComputeMasks` looks at the cell below in y; the cell volume in the kinetic energy; `queryMinMax`; the second ghost layer in `PhysicalBCFill`.

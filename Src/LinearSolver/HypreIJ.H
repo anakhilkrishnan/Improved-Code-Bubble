@@ -84,6 +84,7 @@ public:
 protected:
 /**************************** functions *********************************/
 	virtual void getVecVal(void *x, int nrows, CellNumber *row_id, amrex::Real *values);
+	virtual void getLocalValues(void *x, int n, amrex::Real *values);
 	virtual void preAssembleSystem();
 	virtual void solverSetupAndSolve();
 

@@ -4,13 +4,41 @@
 #include <algorithm>
 #include <cstddef>
 
+#include <AMReX_GpuContainers.H>
 #include <GlobalVariables.H>
+
+//! a hypre configured for GPUs says so in its header (HYPRE_USING_GPU since 2.20 or so; before, by the device's name)
+#if defined(HYPRE_USING_GPU) || defined(HYPRE_USING_CUDA) || defined(HYPRE_USING_HIP) || defined(HYPRE_USING_SYCL)
+#define INCFSI_HYPRE_ON_GPU
+#if !defined(AMREX_USE_GPU)
+#error "This hypre was built for GPUs and AMReX was not. Use a hypre without a GPU, or build AMReX with one (Tools/build.sh gpu)."
+#endif
+
+#include <AMReX_CArena.H>
+#include <memory>
+//! hypre's way to be told where to get GPU memory. Not in its public header; the same in 2.30, 2.32 and 3.1
+extern "C"
+{
+    HYPRE_Int hypre_SetUserDeviceMalloc(void (*)(void **, size_t));
+    HYPRE_Int hypre_SetUserDeviceMfree(void (*)(void *));
+}
+#endif
 
 namespace mycode
 {
 
 namespace
 {
+#ifdef INCFSI_HYPRE_ON_GPU
+    //! GPU memory for hypre: it asks for and gives back many arrays per solve, and the driver takes long for each. This
+    //! pool (AMReX's CArena) keeps what is given back for the next request. It is hypre's alone: a kernel of hypre may
+    //! still run when hypre gives an array back, which is harmless as long as the next user is hypre too, whose kernels
+    //! run one after the other
+    std::unique_ptr<amrex::CArena> hypre_pool;
+    void hypreAlloc(void **p, size_t n) { *p = hypre_pool->alloc(n); }
+    void hypreFree(void *p) { hypre_pool->free(p); }
+#endif
+
     //! HYPRE is initialised once per run (on first use) and finalised in
     //! amrex::Finalize (before MPI is finalised), not once per solve.
     bool hypre_initialized = false;
@@ -18,6 +46,9 @@ namespace
     void hypreFinalize()
     {
         HYPRE_Finalize();
+#ifdef INCFSI_HYPRE_ON_GPU
+        hypre_pool.reset();
+#endif
         hypre_initialized = false;
     }
 
@@ -26,6 +57,16 @@ namespace
         if (!hypre_initialized)
         {
             HYPRE_Init();
+#ifdef INCFSI_HYPRE_ON_GPU
+            //! matrices, vectors and solves on the GPU. Sparse products (AMG setup) with hypre's own kernels: NVIDIA's
+            //! need much more memory
+            HYPRE_SetMemoryLocation(HYPRE_MEMORY_DEVICE);
+            HYPRE_SetExecutionPolicy(HYPRE_EXEC_DEVICE);
+            HYPRE_SetSpGemmUseVendor(0);
+            hypre_pool = std::make_unique<amrex::CArena>(0, amrex::ArenaInfo().SetDeviceMemory());
+            hypre_SetUserDeviceMalloc(hypreAlloc);
+            hypre_SetUserDeviceMfree(hypreFree);
+#endif
             hypre_initialized = true;
             amrex::ExecOnFinalize(hypreFinalize);
         }
@@ -192,6 +233,19 @@ void HypreIJ::getVecVal(void *x, int nrows, CellNumber *row_id, amrex::Real *val
     HYPRE_IJVectorGetValues(static_cast<HYPRE_IJVector>(x), nrows, row_id, values);
 }
 
+void HypreIJ::getLocalValues(void *x, int n, amrex::Real *values)
+{
+    //! no list of rows: hypre returns its first n local values
+#if defined(AMREX_USE_GPU) && !defined(INCFSI_HYPRE_ON_GPU)
+    //! the program on the GPU, hypre on the CPU: through an array of the CPU
+    amrex::Gpu::HostVector<amrex::Real> host(n);
+    HYPRE_IJVectorGetValues(static_cast<HYPRE_IJVector>(x), n, NULL, host.data());
+    amrex::Gpu::copy(amrex::Gpu::hostToDevice, host.begin(), host.end(), values);
+#else
+    HYPRE_IJVectorGetValues(static_cast<HYPRE_IJVector>(x), n, NULL, values);
+#endif
+}
+
 void HypreIJ::preAssembleSystem()
 {
     hypreInitOnce();
@@ -227,6 +281,30 @@ void HypreIJ::assembleSystem()
     //! (need_aux) as without it, so the assembled matrix is identical.
     const CellNumber ilower = tridx->getProcBegin();
     const int nlocal = static_cast<int>(tridx->getProcEnd() - ilower);
+#ifdef INCFSI_HYPRE_ON_GPU
+    amrex::ignore_unused(ilower, nlocal);
+    //! hypre reads the rows from GPU memory and sorts them itself: it takes no row sizes. (The entries of a row then stand
+    //! in another order than on the CPU, so sums over a row differ at round-off.)
+    HYPRE_IJMatrixInitialize(HYPREMat_A);
+    {
+        const std::size_t nr = static_cast<std::size_t>(rows_.nRows()), ne = rows_.nEntries();
+        amrex::Gpu::DeviceVector<HYPRE_Int> ncols(nr);
+        amrex::Gpu::DeviceVector<HYPRE_BigInt> rows(nr), cols(ne);
+        amrex::Gpu::DeviceVector<HYPRE_Complex> vals(ne), xvals(nr), bvals(nr);
+        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.ncols(), rows_.ncols() + nr, ncols.begin());
+        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.rows(), rows_.rows() + nr, rows.begin());
+        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.cols(), rows_.cols() + ne, cols.begin());
+        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.vals(), rows_.vals() + ne, vals.begin());
+        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.xvals(), rows_.xvals() + nr, xvals.begin());
+        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.bvals(), rows_.bvals() + nr, bvals.begin());
+        amrex::Gpu::streamSynchronize();
+        rows_.release();
+        const HYPRE_Int n = static_cast<HYPRE_Int>(nr);
+        HYPRE_IJMatrixSetValues(HYPREMat_A, n, ncols.data(), rows.data(), cols.data(), vals.data());
+        HYPRE_IJVectorSetValues(HYPREVec_x, n, rows.data(), xvals.data());
+        HYPRE_IJVectorSetValues(HYPREVec_b, n, rows.data(), bvals.data());
+    }
+#else
     //! hypre.diag_offd_sizes = 1 (default): give HYPRE the on-rank (diag) and off-rank (offd) size of every row, so
     //! SetValues writes straight into the ParCSR arrays instead of an auxiliary matrix that Assemble converts.
     //! Every row is set once, with its diagonal first, so both paths give the same rows (same order, diagonal first).
@@ -266,6 +344,7 @@ void HypreIJ::assembleSystem()
 
     //! HYPRE now holds its own copy: free ours before the solve, which needs the memory
     rows_.release();
+#endif
 
     HYPRE_IJMatrixAssemble(HYPREMat_A);
     HYPRE_IJVectorAssemble(HYPREVec_x);

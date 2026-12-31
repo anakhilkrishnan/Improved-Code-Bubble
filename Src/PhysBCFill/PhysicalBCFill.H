@@ -53,7 +53,7 @@ public:
 
 /**************************** operators *********************************/
 
-    AMREX_GPU_DEVICE
+    //! a CPU function: it calls the boundary functions of main.cpp (HostBndryFuncFab.H)
 	void operator()(const amrex::IntVect &iv, amrex::Array4<amrex::Real> const &f,
 					const int /*dcomp*/, const int /*numcomp*/,
 					amrex::GeometryData const &geom, const amrex::Real Time,

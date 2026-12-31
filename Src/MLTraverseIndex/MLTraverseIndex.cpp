@@ -1,5 +1,9 @@
 #include <MLTraverseIndex.H>
 #include <FineCover.H>
+#include <KernelTools.H>
+#include <ThreadFor.H>
+#include <AMReX_MFParallelFor.H>
+#include <AMReX_Scan.H>
 #include <AMReX_ParmParse.H>
 #include <limits>
 #include <string>
@@ -95,103 +99,73 @@ void MLTraverseIndex::define
         cell_id_[lev].define(grid[lev], dmap[lev], 1, nghost); // index for cells over all boxes
     }
 
-    int nCells_proc = 0; // no of cells per processor
+    //! Round 3, GPU step 2 (docs/r3-gpu-port.md, section 4.4): mark, count, fill.
+    //! mark: 1 where a cell gets a number, 0 where not (in the array that holds the numbers afterwards)
     for (int lev = 0; lev < nlevels; lev++)
     {
-#ifdef _OPENMP
-#pragma omp parallel reduction(+:nCells_proc)
-#endif
-    {
-        amrex::BaseFab<CellNumber> ifab; // index in a box
-        amrex::BaseFab<int> fcov; // 1 where the cell is covered by the next finer level
-        for (amrex::MFIter mfi(cell_id_[lev]); mfi.isValid(); ++mfi)
+        cell_id_[lev].setVal(std::numeric_limits<CellNumber>::lowest());
+        const auto id_all = cell_id_[lev].arrays();
+        const bool all = (Pmask[lev] == nullptr) || number_all;
+        const auto mask_all = all ? amrex::MultiArray4<int const>{} : Pmask[lev]->const_arrays();
+        amrex::ParallelFor(cell_id_[lev], [=] AMREX_GPU_DEVICE(int b, int i, int j, int k) noexcept
         {
-            const amrex::Box &bx = mfi.validbox();
-
-            //! covered(i,j,k) == grid[lev+1].contains(2*(i,j,k)), built from box intersections
-            amrex::Array4<int const> covered;
-            if (lev < finest_lev)
+            id_all[b](i, j, k) = (all || mask_all[b](i, j, k) == 1) ? 1 : 0;
+        });
+        if (lev < finest_lev)
+        {
+            //! not solving on cells covered by fine cells: grid[lev+1].contains(2*(i,j,k)), built from box intersections
+            for (amrex::MFIter mfi(cell_id_[lev]); mfi.isValid(); ++mfi)
             {
-                fcov.resize(bx);
-                fcov.setVal(0);
-                amrex::Array4<int> const &fc = fcov.array();
-                forEachFineCovered(grid[lev + 1], bx, [&](int i, int j, int k) { fc(i, j, k) = 1; });
-                covered = fcov.const_array();
-            }
-            amrex::BaseFab<CellNumber> &cellid_fab = cell_id_[lev][mfi];
-            cellid_fab.setVal(std::numeric_limits<CellNumber>::lowest());
-            {
-                ifab.resize(bx);
-                CellNumber *p = ifab.dataPtr();
-                int npts = 0;
-
-                if (Pmask[lev] != nullptr)
+                amrex::Array4<CellNumber> const &id = cell_id_[lev].array(mfi);
+                for (const amrex::Box &cb : fineCoveredBoxes(grid[lev + 1], mfi.validbox()))
                 {
-                    amrex::Array4<int const> const &mask = Pmask[lev]->const_array(mfi);
-                    if (lev < finest_lev)
-                    {
-                        amrex::ParallelFor(bx,
-                        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-                        {
-                            //! not solving on cells covered by fine cells
-                            if ((mask(i, j, k) == 1 || number_all) && !covered(i, j, k))
-                            {
-                                *p = npts;
-                                npts++;
-                            }
-                            p++;
-                        });
-                    }
-                    else
-                    {
-                        amrex::ParallelFor(bx,
-                        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-                        {
-                            if (mask(i, j, k) == 1 || number_all)
-                            {
-                                *p = npts;
-                                npts++;
-                            }
-                            p++;
-                        });
-                    }
+                    threadBoxFor(cb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { id(i, j, k) = 0; });
                 }
-                else
-                {
-                    if (lev < finest_lev)
-                    {
-                        amrex::ParallelFor(bx,
-                        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-                        {
-                            //! not solving on cells covered by fine cells
-                            if (!covered(i, j, k))
-                            {
-                                *p = npts;
-                                npts++;
-                            }
-                            p++;
-                        });
-                    }
-                    else
-                    {
-                        amrex::ParallelFor(bx,
-                        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
-                        {
-                            *p = npts;
-                            npts++;
-                            p++;
-                        });
-                    }
-                }
-                cellid_fab.copy(ifab, bx);
-                nCells_grid[lev][mfi] = npts;
-                nCells_proc += npts;
             }
         }
+        amrex::Gpu::streamSynchronize();
     }
 
+    //! count: the numbered cells of each slab (some planes of a box; in a GPU build: a box), then of each box
+    int nCells_proc = 0; // no of cells per processor
+    std::vector<std::vector<Slab>> slabs(nlevels);
+    std::vector<std::vector<int>> count(nlevels);
+    for (int lev = 0; lev < nlevels; lev++)
+    {
+        const std::vector<amrex::Box> boxes = validBoxes(cell_id_[lev]);
+        const auto &index = cell_id_[lev].IndexArray();
+#ifdef AMREX_USE_GPU
+        for (int b = 0; b < static_cast<int>(boxes.size()); b++) slabs[lev].push_back({b, boxes[b]});
+#else
+        slabs[lev] = makeSlabs(boxes);
+#endif
+        const int ns = static_cast<int>(slabs[lev].size());
+        count[lev].assign(ns, 0);
+        for (const int g : index) nCells_grid[lev][g] = 0;
+#ifdef AMREX_USE_GPU
+        for (int s = 0; s < ns; s++)
+        {
+            const Slab &sl = slabs[lev][s];
+            amrex::Array4<CellNumber const> const &id = cell_id_[lev][index[sl.b]].const_array();
+            amrex::ReduceOps<amrex::ReduceOpSum> op;
+            amrex::ReduceData<int> data(op);
+            using T = typename decltype(data)::Type;
+            op.eval(sl.bx, data, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept -> T { return {static_cast<int>(id(i, j, k))}; });
+            count[lev][s] = amrex::get<0>(data.value(op));
+        }
+#else
+        threadEach(ns, [&](int s)
+        {
+            const Slab &sl = slabs[lev][s];
+            amrex::Array4<CellNumber const> const id = cell_id_[lev][index[sl.b]].const_array();
+            CellNumber n = 0;
+            amrex::LoopOnCpu(sl.bx, [&](int i, int j, int k) { n += id(i, j, k); });
+            count[lev][s] = static_cast<int>(n);
+        });
+#endif
+        for (int s = 0; s < ns; s++) nCells_grid[lev][index[slabs[lev][s].b]] += count[lev][s];
+        for (const int g : index) nCells_proc += nCells_grid[lev][g];
     }
-    
 
     amrex::Vector<int> nNodes_allprocs(num_procs);
     MPI_Allgather(&nCells_proc, sizeof(int), MPI_CHAR,
@@ -248,18 +222,58 @@ void MLTraverseIndex::define
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(proc_end_ == proc_begin_+nCells_proc,
                                      "MLTraverseIndex::define: how did this happen?");
 
+    //! fill: the numbers, box after box and cell after cell (i fastest). A cell without a number keeps the lowest number
+    //! that there is, plus its box's offset
+    constexpr CellNumber none = std::numeric_limits<CellNumber>::lowest();
     for (int lev = 0; lev < nlevels; lev++)
     {
-
-#ifdef _OPENMP
-#pragma omp parallel
+        const auto &index = cell_id_[lev].IndexArray();
+        const int ns = static_cast<int>(slabs[lev].size());
+#ifdef AMREX_USE_GPU
+        for (int s = 0; s < ns; s++)
+        {
+            const amrex::Box bx = slabs[lev][s].bx;
+            const int g = index[slabs[lev][s].b];
+            const CellNumber offset = offset_[lev][g];
+            amrex::Array4<CellNumber> const id = cell_id_[lev][g].array();
+            //! the number of marked cells before each cell
+            amrex::Gpu::DeviceVector<int> before(bx.numPts());
+            int *const before_p = before.data();
+            amrex::Scan::PrefixSum<int>(static_cast<int>(bx.numPts()),
+                [=] AMREX_GPU_DEVICE(int n) -> int
+                {
+                    const auto iv = bx.atOffset3d(n);
+                    return static_cast<int>(id(iv[0], iv[1], iv[2]));
+                },
+                [=] AMREX_GPU_DEVICE(int n, int const &x) { before_p[n] = x; },
+                amrex::Scan::Type::exclusive, amrex::Scan::noRetSum);
+            amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            {
+                const amrex::Long n = bx.index(amrex::IntVect(i, j, k));
+                id(i, j, k) = (id(i, j, k) == 1) ? offset + before_p[n] : none + offset;
+            });
+            amrex::Gpu::streamSynchronize();
+        }
+#else
+        std::vector<CellNumber> first(ns);   //! the first number of each slab
+        for (int s = 0; s < ns; s++)
+        {
+            const bool same_box = s > 0 && slabs[lev][s].b == slabs[lev][s - 1].b;
+            first[s] = same_box ? first[s - 1] + count[lev][s - 1] : offset_[lev][index[slabs[lev][s].b]];
+        }
+        threadEach(ns, [&](int s)
+        {
+            const Slab &sl = slabs[lev][s];
+            const CellNumber offset = offset_[lev][index[sl.b]];
+            amrex::Array4<CellNumber> const id = cell_id_[lev][index[sl.b]].array();
+            CellNumber next = first[s];
+            amrex::LoopOnCpu(sl.bx, [&](int i, int j, int k)
+            {
+                id(i, j, k) = (id(i, j, k) == 1) ? next++ : none + offset;
+            });
+        });
 #endif
-    for (amrex::MFIter mfi(cell_id_[lev],true); mfi.isValid(); ++mfi)
-    {
-        cell_id_[lev][mfi].plus(offset_[lev][mfi], mfi.tilebox());
-    }
-    cell_id_[lev].FillBoundary(geom[lev].periodicity());
-    
+        cell_id_[lev].FillBoundary(geom[lev].periodicity());
     }
 }
 

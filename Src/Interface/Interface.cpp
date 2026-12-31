@@ -2,6 +2,7 @@
 #include <AMReX_ParmParse.H>
 #include <AMReX_Reduce.H>
 #include <LevelSetKernels.H>
+#include <KernelTools.H>
 
 namespace mycode
 {
@@ -97,7 +98,7 @@ void Interface::PhaseFieldBC(int ng)
             amrex::Box fb(gbx);
             fb.setRange(0, lo.x - ngrow, ngrow);
             const int m = 2 * lo.x - 1;
-            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(m - i, j, k); });
+            threadBoxFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(m - i, j, k); });
         }
 
         /// bottom
@@ -106,7 +107,7 @@ void Interface::PhaseFieldBC(int ng)
             amrex::Box fb(gbx);
             fb.setRange(1, lo.y - ngrow, ngrow);
             const int m = 2 * lo.y - 1;
-            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, m - j, k); });
+            threadBoxFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, m - j, k); });
         }
 
         /// front
@@ -115,7 +116,7 @@ void Interface::PhaseFieldBC(int ng)
             amrex::Box fb(gbx);
             fb.setRange(2, lo.z - ngrow, ngrow);
             const int m = 2 * lo.z - 1;
-            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, j, m - k); });
+            threadBoxFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, j, m - k); });
         }
 
         /// right
@@ -124,7 +125,7 @@ void Interface::PhaseFieldBC(int ng)
             amrex::Box fb(gbx);
             fb.setRange(0, hi.x + 1, ngrow);
             const int m = 2 * hi.x + 1;
-            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(m - i, j, k); });
+            threadBoxFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(m - i, j, k); });
         }
 
         /// top
@@ -133,7 +134,7 @@ void Interface::PhaseFieldBC(int ng)
             amrex::Box fb(gbx);
             fb.setRange(1, hi.y + 1, ngrow);
             const int m = 2 * hi.y + 1;
-            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, m - j, k); });
+            threadBoxFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, m - j, k); });
         }
 
         /// back
@@ -142,7 +143,7 @@ void Interface::PhaseFieldBC(int ng)
             amrex::Box fb(gbx);
             fb.setRange(2, hi.z + 1, ngrow);
             const int m = 2 * hi.z + 1;
-            amrex::ParallelFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, j, m - k); });
+            threadBoxFor(fb, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { f(i, j, k) = f(i, j, m - k); });
         }
     }
 }
@@ -172,42 +173,19 @@ void Interface::ComputeVolume(bool init)
     Vol_Diff_ = Volume_ = 0.0;
 
     //! R1-9: the cell volume and 2 eps are computed once per call. The order of the additions is part of the result (the
-    //! bubble's pressure follows from its volume), so on the CPU the cells are added into one running sum, box after box
-    //! and cell after cell, as before, with plain loops. ReduceOps does not promise an order: from AMReX 26 (checked with
-    //! 26.04) its CPU box form sums each box into a subtotal of its own, which changed the last bits (0026). GPU builds
-    //! use ReduceOps, whose order differs from the CPU's (round-off, the agreed Round 3 bar).
+    //! bubble's pressure follows from its volume): on the CPU the cells are added into one running sum, box after box and
+    //! cell after cell, for any number of threads (orderedReduce, KernelTools.H; before 0058 one thread did it all). AMReX's
+    //! own reductions do not promise an order. On a GPU the order differs from the CPU's (round-off, the agreed Round 3 bar)
     const amrex::Real vol = dx[0] * dx[1] * dx[2];
     const amrex::Real two_eps = 2.0 * (0.75 * std::min({dx[0], dx[1], dx[2]}));
-#ifdef AMREX_USE_GPU
-    amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
-    amrex::ReduceData<amrex::Real> reduce_data(reduce_op);
-    using ReduceTuple = typename decltype(reduce_data)::Type;
-    for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
+    const auto &f = psi.const_arrays();
+    const auto r = orderedReduce(amrex::TypeList<amrex::ReduceOpSum>{}, amrex::TypeList<amrex::Real>{}, psi,
+                                 amrex::GpuTuple<amrex::Real>{0.0},
+    [=] AMREX_GPU_DEVICE(int b, int i, int j, int k) noexcept -> amrex::GpuTuple<amrex::Real>
     {
-        const amrex::Box &bx = mfi.validbox();
-        amrex::Array4<amrex::Real const> const &f = psi.const_array(mfi);
-
-        reduce_op.eval(bx, reduce_data, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept -> ReduceTuple
-        {
-            return {vol * lsk::phiFromPsi(f(i, j, k), two_eps)};
-        });
-    }
-    Vol_Diff_ = amrex::get<0>(reduce_data.value(reduce_op));
-#else
-    amrex::Real sum = 0.0;
-    for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
-    {
-        const auto lo = amrex::lbound(mfi.validbox());
-        const auto hi = amrex::ubound(mfi.validbox());
-        amrex::Array4<amrex::Real const> const &f = psi.const_array(mfi);
-
-        for (int k = lo.z; k <= hi.z; ++k)
-            for (int j = lo.y; j <= hi.y; ++j)
-                for (int i = lo.x; i <= hi.x; ++i)
-                    sum += vol * lsk::phiFromPsi(f(i, j, k), two_eps);
-    }
-    Vol_Diff_ = sum;
-#endif
+        return {vol * lsk::phiFromPsi(f[b](i, j, k), two_eps)};
+    });
+    Vol_Diff_ = amrex::get<0>(r);
 
     amrex::ParallelDescriptor::ReduceRealSum(Vol_Diff_);
 
@@ -464,41 +442,18 @@ void Interface::ComputeVolume(const CFMask &cfmask, bool init)
 
     Vol_Diff_ = Volume_ = 0.0;
 
-    //! as ComputeVolume(bool): one running sum on the CPU, covered cells skipped as before; ReduceOps on GPU builds
+    //! as ComputeVolume(bool); a covered cell adds nothing
     const amrex::Real vol = dx[0] * dx[1] * dx[2];
     const amrex::Real two_eps = 2.0 * (0.75 * std::min({dx[0], dx[1], dx[2]}));
-#ifdef AMREX_USE_GPU
-    amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
-    amrex::ReduceData<amrex::Real> reduce_data(reduce_op);
-    using ReduceTuple = typename decltype(reduce_data)::Type;
-    for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
+    const auto &f = psi.const_arrays();
+    const auto &cfmask_ = cfmask.Mask().const_arrays();
+    const auto r = orderedReduce(amrex::TypeList<amrex::ReduceOpSum>{}, amrex::TypeList<amrex::Real>{}, psi,
+                                 amrex::GpuTuple<amrex::Real>{0.0},
+    [=] AMREX_GPU_DEVICE(int b, int i, int j, int k) noexcept -> amrex::GpuTuple<amrex::Real>
     {
-        const amrex::Box &bx = mfi.validbox();
-        amrex::Array4<amrex::Real const> const &f = psi.const_array(mfi);
-        amrex::Array4<int const> const &cfmask_ = cfmask.Mask().const_array(mfi);
-
-        reduce_op.eval(bx, reduce_data, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept -> ReduceTuple
-        {
-            return {(cfmask_(i, j, k) != CFMask::covered) ? vol * lsk::phiFromPsi(f(i, j, k), two_eps) : amrex::Real(0.0)};
-        });
-    }
-    Vol_Diff_ = amrex::get<0>(reduce_data.value(reduce_op));
-#else
-    amrex::Real sum = 0.0;
-    for (amrex::MFIter mfi(psi); mfi.isValid(); ++mfi)
-    {
-        const auto lo = amrex::lbound(mfi.validbox());
-        const auto hi = amrex::ubound(mfi.validbox());
-        amrex::Array4<amrex::Real const> const &f = psi.const_array(mfi);
-        amrex::Array4<int const> const &cfmask_ = cfmask.Mask().const_array(mfi);
-
-        for (int k = lo.z; k <= hi.z; ++k)
-            for (int j = lo.y; j <= hi.y; ++j)
-                for (int i = lo.x; i <= hi.x; ++i)
-                    if (cfmask_(i, j, k) != CFMask::covered) { sum += vol * lsk::phiFromPsi(f(i, j, k), two_eps); }
-    }
-    Vol_Diff_ = sum;
-#endif
+        return {(cfmask_[b](i, j, k) != CFMask::covered) ? vol * lsk::phiFromPsi(f[b](i, j, k), two_eps) : amrex::Real(0.0)};
+    });
+    Vol_Diff_ = amrex::get<0>(r);
 
     amrex::ParallelDescriptor::ReduceRealSum(Vol_Diff_);
 

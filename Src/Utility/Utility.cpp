@@ -25,8 +25,9 @@ std::pair<double, double> queryMinMax
             const auto &mask = PMask[lev].const_array(mfi);
             const auto &cfmask = cfmask_vec[lev].Mask().const_array(mfi);
 
-            amrex::ParallelFor(bx,
-            [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+            //! on the CPU in every build: no part of the solver calls this function (docs/r3-gpu-port.md, section 8)
+            amrex::LoopOnCpu(bx,
+            [&](int i, int j, int k) noexcept
             {
                 if (mask(i,j,k) == 1 && cfmask(i,j,k) != CFMask::covered)
                 {

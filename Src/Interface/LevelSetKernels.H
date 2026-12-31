@@ -20,6 +20,7 @@
 #include <AMReX_Box.H>
 #include <AMReX_GpuContainers.H>
 #include <AMReX_GpuQualifiers.H>
+#include "ThreadFor.H"
 #include <AMReX_Loop.H>
 #include <AMReX_REAL.H>
 #include <AMReX_Reduce.H>
@@ -270,7 +271,7 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE Real phiFromPsi(Real Ps, Real two_eps) 
 }
 
 //! Appends the cells of bx for which pred(i, j, k) is true to list, in the box's cell order (x fastest), the order of the
-//! loops it replaces. CPU: one ordered pass. GPU builds (Round 3, convention C8): a count, then an exclusive scan over
+//! loops it replaces. CPU: one ordered pass, or one per slab of planes shared among threads. GPU builds (Round 3, convention C8): a count, then an exclusive scan over
 //! the box's cells, which keeps that order; INCFSI_LIST_SCAN selects the scan on a CPU build (used to test it)
 template <class P>
 void appendCells(const amrex::Box &bx, P const &pred, amrex::Gpu::DeviceVector<amrex::IntVect> &list)
@@ -302,6 +303,29 @@ void appendCells(const amrex::Box &bx, P const &pred, amrex::Gpu::DeviceVector<a
         },
         amrex::Scan::Type::exclusive, amrex::Scan::noRetSum);
 #else
+    if (threadBoxActive(bx))
+    {
+        //! threads: each takes a slab of planes and lists its cells; the slabs' lists follow one another in the list
+        const std::vector<Slab> slabs = makeSlabs({bx});
+        const int ns = static_cast<int>(slabs.size());
+        std::vector<std::vector<amrex::IntVect>> found(ns);
+        threadEach(ns, [&](int s)
+        {
+            amrex::LoopOnCpu(slabs[s].bx, [&](int i, int j, int k)
+            {
+                if (pred(i, j, k)) { found[s].push_back(amrex::IntVect(AMREX_D_DECL(i, j, k))); }
+            });
+        });
+        std::size_t n = list.size(), to = n;
+        for (const auto &f : found) { n += f.size(); }
+        list.resize(n);
+        for (const auto &f : found)
+        {
+            std::copy(f.begin(), f.end(), list.begin() + static_cast<std::ptrdiff_t>(to));
+            to += f.size();
+        }
+        return;
+    }
     amrex::LoopOnCpu(bx, [&](int i, int j, int k)
     {
         if (pred(i, j, k)) { list.push_back(amrex::IntVect(AMREX_D_DECL(i, j, k))); }

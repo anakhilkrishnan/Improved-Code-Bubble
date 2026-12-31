@@ -1,5 +1,6 @@
 #include "Sphere.H"
 #include <AMReX_ParmParse.H>
+#include <ThreadFor.H>
 
 namespace mycode
 {
@@ -83,8 +84,14 @@ void Sphere::ComputeLevelSetMotion(const amrex::Real &t, const amrex::Real &dt, 
 
 void Sphere::ComputePsi()
 {
-    const amrex::Real *prob_lo = mesh_.geometry().ProbLo();
-    const amrex::Real *dx = mesh_.geometry().CellSize();
+    //! constants of the kernel: a GPU kernel cannot read members of this object or CPU pointers, so they are copied to local
+    //! constants of the same name
+    const auto prob_lo = mesh_.geometry().ProbLoArray();
+    const auto dx = mesh_.geometry().CellSizeArray();
+    const auto xcp = this->xcp;
+    const auto ycp = this->ycp;
+    const auto zcp = this->zcp;
+    const auto radius = this->radius;
 
 	int m_sign(is_fluid_in ? 1.0 : -1.0);
     
@@ -93,8 +100,8 @@ void Sphere::ComputePsi()
         const amrex::Box &bx = mfi.growntilebox();
         amrex::Array4<amrex::Real> const &f = psi.array(mfi);
 
-        amrex::ParallelFor(bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept 
+        threadBoxFor(bx,
+        [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
         {
             amrex::Real x = prob_lo[0] + dx[0] * (i + 0.5);
             amrex::Real y = prob_lo[1] + dx[1] * (j + 0.5);

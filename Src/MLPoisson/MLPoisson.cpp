@@ -4,6 +4,8 @@
 #include <AMReX_ParmParse.H>
 #include <LagrangeInterpolation.H>
 #include <ProfileCells.H>
+#include <KernelTools.H>
+#include <ThreadFor.H>
 
 namespace mycode
 {
@@ -73,12 +75,17 @@ const amrex::BoxArray &MLPoisson::coarsenedGrid(const amrex::BoxArray &fgrid)
     return it->second;
 }
 
-//! R1-8: one c/f ghost cell filled by fillBoundaryFine: the ghost cell g, the fine cells a (next to g) and b (next to
-//! a) of the quadratic, and g's coarse weights (an entry of the weight cache below, which does not move)
+//! R1-8: one c/f ghost cell filled by fillBoundaryFine: the ghost cell g and the fine cells a (next to g) and b (next to
+//! a) of the quadratic. Round 3, GPU step 2 (docs/r3-gpu-port.md, section 4.2): the coarse part is three lines of three
+//! cells each, starting at c[0..2] and running in direction d, with their nine weights w (copied from the weight cache
+//! below), so that the list is plain data that a GPU kernel can read
 struct MLPoisson::FbfCell
 {
+    int box;            //!< local number of the box that owns the ghost cell
+    int d;
     amrex::IntVect g, a, b;
-    const amrex::Vector<amrex::FArrayBox> *w;
+    amrex::IntVect c[3];
+    amrex::Real w[9];
 };
 
 namespace
@@ -97,10 +104,8 @@ namespace
     std::map<int, CoarseWtsCache> coarse_wts_cache;
     long coarse_wts_generation = 0;
 
-    //! R1-8: the c/f ghost cells that fillBoundaryFine fills on one fine level. Per local box (in MFIter order): the
-    //! ghost cell g, the fine cells a (next to g) and b (next to a) of the quadratic, and g's coarse weights (an entry
-    //! of coarse_wts_cache, which does not move). Valid for one fine grid and distribution map and one generation of
-    //! the weight cache, that is until the next regrid.
+    //! R1-8: the c/f ghost cells that fillBoundaryFine fills on one fine level, box after box (in MFIter order). Valid
+    //! for one fine grid and distribution map and one generation of the weight cache, that is until the next regrid.
     using FbfCell = MLPoisson::FbfCell;
     struct FbfList
     {
@@ -108,7 +113,7 @@ namespace
         amrex::BoxArray::RefID grid_id, soln_grid_id;
         amrex::DistributionMapping dm;
         long wts_gen = -1;
-        std::vector<std::vector<FbfCell>> cells;
+        amrex::Gpu::DeviceVector<FbfCell> cells;
     };
     std::map<int, FbfList> fbf_lists;
 
@@ -117,6 +122,25 @@ namespace
     //! program exit would free into a dead arena)
     bool coarse_wts_cache_registered = false;
     void clearCoarseWtsCache() { fbf_lists.clear(); coarse_wts_cache.clear(); coarse_wts_cache_registered = false; }
+
+    //! the cache of fine level flev, emptied first if its grid is no longer fgrid
+    CoarseWtsCache &coarseWtsCache(int flev, const amrex::BoxArray &fgrid)
+    {
+        if (!coarse_wts_cache_registered)
+        {
+            amrex::ExecOnFinalize(clearCoarseWtsCache);
+            coarse_wts_cache_registered = true;
+        }
+        CoarseWtsCache &c = coarse_wts_cache[flev];
+        if (!(c.grid_id == fgrid.getRefID()))
+        {
+            c.wts.clear();
+            c.grid = fgrid;
+            c.grid_id = fgrid.getRefID();
+            c.gen = ++coarse_wts_generation;
+        }
+        return c;
+    }
 
     inline std::uint64_t cwtsKey(const amrex::IntVect &iv, int dir)
     {
@@ -136,19 +160,7 @@ const amrex::Vector<amrex::FArrayBox> &MLPoisson::getCoarseWts
     const amrex::Box &fdomain
 )
 {
-    if (!coarse_wts_cache_registered)
-    {
-        amrex::ExecOnFinalize(clearCoarseWtsCache);
-        coarse_wts_cache_registered = true;
-    }
-    CoarseWtsCache &c = coarse_wts_cache[flev];
-    if (!(c.grid_id == fgrid.getRefID()))
-    {
-        c.wts.clear();
-        c.grid = fgrid;
-        c.grid_id = fgrid.getRefID();
-        c.gen = ++coarse_wts_generation;
-    }
+    CoarseWtsCache &c = coarseWtsCache(flev, fgrid);
     const std::uint64_t key = cwtsKey(gcell, dir);
     auto it = c.wts.find(key);
     if (it == c.wts.end())
@@ -487,8 +499,8 @@ mycode::Stencil MLPoisson::getGhostStencil
     {
         auto crse_bx = cwts[ni].box();
         amrex::Array4<amrex::Real const> const &f = cwts[ni].const_array();
-        amrex::ParallelFor(crse_bx,
-        [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+        //! three cells, for the assembly on the CPU: no kernel
+        amrex::LoopOnCpu(crse_bx, [&](int i, int j, int k) noexcept
         {
             st.addToColEntry(cell_id_c(i, j, k), (8.0 / 15.0) * f(i, j, k));
         });
@@ -548,39 +560,40 @@ void MLPoisson::fillBoundaryFine()
         const amrex::Box &domain = (*geom_)[ilev].Domain();
         const auto &cells = fbfCells(ilev, domain);
 
-        for (amrex::MFIter mfi(*soln_[ilev]); mfi.isValid(); ++mfi)
+        const FbfCell *const cells_p = cells.data();
+        const auto phif_all = soln_[ilev]->arrays();
+        const auto phic_all = crse_soln.const_arrays();
+
+        //! one loop over the ghost cells of all boxes. A ghost cell reads cells inside its own box and coarse cells, and
+        //! writes itself: the cells are independent of each other
+        threadFor(static_cast<int>(cells.size()), [=] AMREX_GPU_DEVICE(int m) noexcept
         {
-            amrex::Array4<amrex::Real> const &phif = soln_[ilev]->array(mfi);
-            amrex::Array4<amrex::Real> const &phic = crse_soln.array(mfi);
+            const FbfCell &c = cells_p[m];
+            const amrex::Array4<amrex::Real> &phif = phif_all[c.box];
+            const amrex::Array4<amrex::Real const> &phic = phic_all[c.box];
 
-            //! the ghost cells of this box, in the order of the faces xlo, ylo, zlo, xhi, yhi, zhi
-            for (const FbfCell &c : cells[mfi.LocalIndex()])
+            amrex::Real val = 0.0;
+            for (int ni = 0; ni < 3; ni++)
             {
-                const amrex::Vector<amrex::FArrayBox> &crse_wts = *c.w;
-
-                amrex::Real val = 0.0;
-                for (int ni = 0; ni < 3; ni++)
+                amrex::IntVect iv(c.c[ni]);
+                for (int q = 0; q < 3; q++)
                 {
-                    auto crse_bx = crse_wts[ni].box();
-                    amrex::Array4<amrex::Real const> const &f = crse_wts[ni].const_array();
-                    amrex::ParallelFor(crse_bx,
-                                       [&] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
-                                       {
-                                           val += phic(i, j, k) * (8.0 / 15.0) * f(i, j, k);
-                                       });
+                    val += phic(iv) * (8.0 / 15.0) * c.w[3 * ni + q];
+                    iv[c.d]++;
                 }
-
-                val += (10.0 / 15.0) * phif(c.a) - (3.0 / 15.0) * phif(c.b);
-                phif(c.g) = val;
             }
-        }
+
+            val += (10.0 / 15.0) * phif(c.a) - (3.0 / 15.0) * phif(c.b);
+            phif(c.g) = val;
+        });
+        amrex::Gpu::streamSynchronize();
     }
 }
 
-//! R1-8: the c/f ghost cells of fine level ilev that fillBoundaryFine fills, per local box. Built by the scan that
-//! fillBoundaryFine made at every call before R1-8 (same cells, same order, same weights), then kept until the grid,
-//! the distribution map or the weight cache changes.
-const std::vector<std::vector<MLPoisson::FbfCell>> &MLPoisson::fbfCells(int ilev, const amrex::Box &domain)
+//! R1-8: the c/f ghost cells of fine level ilev that fillBoundaryFine fills. Built by the scan that fillBoundaryFine made
+//! at every call before R1-8 (same cells, same order, same weights), then kept until the grid, the distribution map or the
+//! weight cache changes. Round 3, GPU step 2: the scan, the missing weights and the list are made by threads.
+const amrex::Gpu::DeviceVector<MLPoisson::FbfCell> &MLPoisson::fbfCells(int ilev, const amrex::Box &domain)
 {
     FbfList &L = fbf_lists[ilev];
     const amrex::BoxArray &grid = (*grid_)[ilev];
@@ -597,65 +610,103 @@ const std::vector<std::vector<MLPoisson::FbfCell>> &MLPoisson::fbfCells(int ilev
     if (valid) return L.cells;
 
     BL_PROFILE("MLPoisson::fbfCells()_build");
-    L.cells.assign(soln_[ilev]->local_size(), {});
-    for (amrex::MFIter mfi(*soln_[ilev]); mfi.isValid(); ++mfi)
+    const std::vector<amrex::Box> boxes = validBoxes(*soln_[ilev]);
+    const int nb = static_cast<int>(boxes.size());
+
+    //! 1. the ghost cells of each face of each box, faces in the order xlo, ylo, zlo, xhi, yhi, zhi: the cells next to the
+    //! box, over its extent in the other two directions (outer loop over the higher one), that lie inside the domain and
+    //! outside the level's grids (c/f boundary only)
+    struct Ghost { amrex::IntVect g; int dir, sign; };
+    std::vector<std::vector<Ghost>> found(6 * nb);
+    threadEach(6 * nb, [&](int task)
     {
-        const amrex::Box &bx = mfi.validbox();
-        auto &cells = L.cells[mfi.LocalIndex()];
-        //! the boxes of the level's grid that touch the box grown by 1: a ghost cell next to the box is in the grid
-        //! exactly when one of them contains it (grid.contains without a hashed search per cell)
+        const amrex::Box &bx = boxes[task / 6];
+        const int dir = (task % 6) % 3, sign = (task % 6 < 3) ? -1 : 1;
+        const int at = (sign < 0) ? bx.smallEnd(dir) : bx.bigEnd(dir);
+        const bool inside = (sign < 0) ? (at > domain.smallEnd(dir)) : (at < domain.bigEnd(dir));
+        if (!inside) return;
+        amrex::Box layer(bx);
+        layer.setRange(dir, at + sign);
+        //! the boxes of the level's grid that touch this layer: a ghost cell is in the grid exactly when one of them
+        //! contains it (grid.contains without a hashed search per cell)
         std::vector<std::pair<int, amrex::Box>> near_boxes;
-        grid.intersections(amrex::grow(bx, 1), near_boxes);
-        auto in_grid = [&](const amrex::IntVect &iv) -> bool
+        grid.intersections(layer, near_boxes);
+        amrex::LoopOnCpu(layer, [&](int i, int j, int k)
         {
+            const amrex::IntVect g(i, j, k);
             for (const auto &nb : near_boxes)
             {
-                if (nb.second.contains(iv)) return true;
+                if (nb.second.contains(g)) return;
             }
-            return false;
-        };
-
-        //! one face: the ghost cells next to the box at index `at` in direction dir (sign -1: low side, +1: high
-        //! side), over the box's extent in the other two directions (outer loop over the higher one); only
-        //! inside the domain and outside the level's grids (c/f boundary only)
-        auto face = [&](int dir, int sign)
-        {
-            const int at = (sign < 0) ? bx.smallEnd(dir) : bx.bigEnd(dir);
-            const bool inside = (sign < 0) ? (at > domain.smallEnd(dir)) : (at < domain.bigEnd(dir));
-            const int d1 = (dir == 0) ? 1 : 0;           //! inner loop
-            const int d2 = (dir == 2) ? 1 : 2;           //! outer loop
-            for (int o = bx.smallEnd(d2); o <= bx.bigEnd(d2); o++)
-            {
-                for (int n = bx.smallEnd(d1); n <= bx.bigEnd(d1); n++)
-                {
-                    amrex::IntVect a;
-                    a[dir] = at;
-                    a[d1] = n;
-                    a[d2] = o;
-                    amrex::IntVect g(a), b(a);
-                    g.shift(dir, sign);
-                    b.shift(dir, -sign);
-                    if (inside && !in_grid(g))
-                    {
-                        const amrex::Vector<amrex::FArrayBox> &w = getCoarseWts(ilev, ilev - 1, dir, g, grid, domain);
-                        cells.push_back(FbfCell{g, a, b, &w});
-                    }
-                }
-            }
-        };
-        face(0, -1);
-        face(1, -1);
-        face(2, -1);
-        face(0, 1);
-        face(1, 1);
-        face(2, 1);
+            found[task].push_back({g, dir, sign});
+        });
+    });
+    std::vector<Ghost> ghosts;
+    std::vector<int> box_of;
+    for (int task = 0; task < 6 * nb; task++)
+    {
+        ghosts.insert(ghosts.end(), found[task].begin(), found[task].end());
+        box_of.insert(box_of.end(), found[task].size(), task / 6);
     }
+    const int n = static_cast<int>(ghosts.size());
+
+    //! 2. their weights: those that the cache lacks are computed by threads and then put into it one by one
+    if (n > 0)
+    {
+        CoarseWtsCache &cache = coarseWtsCache(ilev, grid);
+        coarsenedGrid(grid);   //! made before the threads need it
+        std::vector<int> missing;
+        for (int m = 0; m < n; m++)
+        {
+            if (cache.wts.find(cwtsKey(ghosts[m].g, ghosts[m].dir)) == cache.wts.end()) missing.push_back(m);
+        }
+        std::vector<amrex::Vector<amrex::FArrayBox>> wts(missing.size());
+        cpuFor(static_cast<int>(missing.size()), [&](int q)
+        {
+            const Ghost &gh = ghosts[missing[q]];
+            wts[q] = computeCoarseWts(ilev, ilev - 1, gh.dir, gh.g, grid, domain);
+        });
+        for (std::size_t q = 0; q < missing.size(); q++)
+        {
+            const Ghost &gh = ghosts[missing[q]];
+            cache.wts.emplace(cwtsKey(gh.g, gh.dir), std::move(wts[q]));
+        }
+    }
+
+    //! 3. the list
+    amrex::Gpu::HostVector<FbfCell> list(n);
+    cpuFor(n, [&](int m)
+    {
+        const Ghost &gh = ghosts[m];
+        FbfCell c;
+        c.box = box_of[m];
+        c.g = gh.g;
+        c.a = gh.g;
+        c.a.shift(gh.dir, -gh.sign);
+        c.b = gh.g;
+        c.b.shift(gh.dir, -2 * gh.sign);
+        const amrex::Vector<amrex::FArrayBox> &w = coarse_wts_cache.find(ilev)->second.wts.find(cwtsKey(gh.g, gh.dir))->second;
+        c.d = 0;
+        for (int ni = 0; ni < 3; ni++)
+        {
+            const amrex::Box &line = w[ni].box();
+            AMREX_ALWAYS_ASSERT(line.numPts() == 3);
+            c.d = (line.length(2) > 1) ? 2 : ((line.length(1) > 1) ? 1 : 0);
+            c.c[ni] = line.smallEnd();
+            for (int q = 0; q < 3; q++) c.w[3 * ni + q] = w[ni].dataPtr()[q];
+        }
+        list[m] = c;
+    });
+    L.cells.resize(n);
+    amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, list.begin(), list.end(), L.cells.begin());
+    amrex::Gpu::streamSynchronize();
+
     L.grid = grid;
     L.grid_id = grid.getRefID();
     L.soln_grid = sgrid;
     L.soln_grid_id = sgrid.getRefID();
     L.dm = dm;
-    L.wts_gen = wtsGen();   //! the weights the list points to (unchanged during the scan: one grid throughout)
+    L.wts_gen = wtsGen();   //! the weights the list was made from (unchanged during the scan: one grid throughout)
     return L.cells;
 }
 

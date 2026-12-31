@@ -94,15 +94,18 @@ public:
 	int getNIterations() { return num_iterations; }
 	amrex::Real getResidue() { return res; }
 
+	//! the solution vector back into the cells (public: the CUDA compiler wants that of a function with a kernel in it)
+	void getSolution(amrex::Vector<amrex::MultiFab*> &soln);
+
 	/************************************************************************/
 
 	// protected members
 protected:
 	/**************************** functions *********************************/
 
-	void getSolution(amrex::Vector<amrex::MultiFab*> &soln);
-
 	virtual void getVecVal(void *x, int nrows, CellNumber *row_id, amrex::Real *values) = 0;
+	//! the values of all n rows of this rank, in the order of their numbers (GPU build: device memory)
+	virtual void getLocalValues(void *x, int n, amrex::Real *values) = 0;
 	virtual void preAssembleSystem() = 0;
 	virtual void solverSetupAndSolve() = 0;
 

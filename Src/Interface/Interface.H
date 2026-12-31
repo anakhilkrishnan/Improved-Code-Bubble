@@ -220,8 +220,8 @@ public:
 
 	bool is_use_fmm() { return use_FMM; }
 
-private:
 	/**************************** functions *********************************/
+	//! (public since 0058: NVIDIA's compiler does not allow a GPU kernel in a private member function)
 
 	//! the tube cells' start values of a reinitialisation: sign, psi, interface directions and ratio (R1-9: was
 	//! LSGammaIdentification, LSSIdentification and the source fill over whole boxes)
@@ -235,6 +235,7 @@ private:
 	//! at most split_box cells, only the boxes with tube cells, distributed by tube-cell count; psi is copied in and back
 	void LSReinitSplit();
 
+private:
 	/****************************   data    *********************************/
 
 	int LS_Iter, LS_MAXITER;

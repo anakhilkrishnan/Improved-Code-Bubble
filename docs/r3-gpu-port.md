@@ -1,0 +1,237 @@
+# The GPU port: what was changed, why, and how it was checked
+
+This note goes with entries 0058 and later of `CHANGES.md`. The plan behind it is `docs/r3-gpu-scan.md`, section 8. The steps have the same numbers here.
+
+## 1. Where it stands
+
+| step | what | state |
+|---|---|---|
+| 1 | the loops that were "pretty much ready" (section 5) | done |
+| 2 | boundary conditions, coarse/fine ghost cells, solution, cell numbers (section 4) | done |
+| 3 | `gpu` flavour in the toolkit, hypre on the GPU, first runs (section 6) | written; waits for the first run on a real GPU |
+| 4 | the cut-cell record as flat arrays, then the fits | see section 7 |
+
+**On the CPU nothing changes in the results:** bit for bit the same as before, with and without threads (section 9).
+
+**On a GPU the results agree with the CPU's to round-off.** I have no GPU here. I ran the GPU version of the code on a CPU instead, through another of AMReX's GPU backends (section 9.2). That tests the logic of every kernel. It does not test NVIDIA's compiler at run time, the memory of a real GPU, or speed.
+
+## 2. One source for CPU, threads and GPU
+
+A loop over cells is written once, as a *kernel*: a small function of `(i, j, k)` that is given to a loop function. What the loop function does depends on the build:
+
+| loop function | CPU build | CPU build with OpenMP | GPU build |
+|---|---|---|---|
+| `amrex::ParallelFor(box, f)` | plain loop | plain loop (threads come from tiling in `MFIter`) | kernel on the GPU |
+| `amrex::ParallelFor(multifab, f)` | all boxes, one after the other | threads share the boxes, cut into tiles | one kernel for all boxes |
+| `threadBoxFor(box, f)`, `threadFor(n, f)` (`Src/Utility/ThreadFor.H`) | plain loop | threads share this one box, or list | kernel on the GPU |
+| `cpuBoxFor(box, f)`, `cpuFor(n, f)` (new) | plain loop | threads share it | still a CPU loop, with threads if the build has OpenMP |
+| `amrex::ParReduce(...)` | sum, maximum, minimum | per thread, then combined | on the GPU |
+| `orderedReduce(...)` (new, `Src/Utility/KernelTools.H`) | the same sum as the plain loop | the same, bit for bit, for any number of threads | `amrex::ParReduce` |
+
+- **AMReX's own functions are used wherever they do the job.** `threadBoxFor` exists because one box often holds all the work (the box with the interface), and AMReX shares boxes or tiles of a standard shape, not one box of our choice.
+- **`orderedReduce` exists because of your rule that results must not depend on the number of threads.** A sum of floating-point numbers changes in the last digits when the order of the additions changes, and `ParReduce` adds per thread. `orderedReduce` lets threads compute the values of the cells and then adds them in the order of the plain loop. Maxima and minima do not depend on the order, so they use `ParReduce`.
+- **`cpuFor` and `cpuBoxFor` are for what is not a kernel yet.** In a GPU build these loops keep running on the CPU.
+
+## 3. Rules for a kernel
+
+These are the "mechanical edits" of the scan. Whoever adds a loop should follow them; the CUDA compiler, as `Tools/nvcc_as_cxx.sh` calls it, refuses a kernel that breaks rule 1, 2 or 4.
+
+1. **`[=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept`, not `[&]`.** `[=]` copies what the kernel uses. `[&]` would hand the GPU addresses of CPU memory.
+2. **No class members inside.** Using `Mu` in a kernel really means `this->Mu`, and `this` is a CPU address. So the function first copies what it needs into constants of the same name, and the formulas stay as they were:
+
+   ```cpp
+   const amrex::Real Mu = this->Mu, dt = this->dt;
+   const auto dx = geom[lev].CellSizeArray();      // not CellSize(), which is a pointer
+   threadBoxFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept { ... Mu ... dx[0] ... });
+   ```
+3. **No pointers to CPU arrays.** `CellSizeArray()`, `ProbLoArray()` and `ProbHiArray()` give small arrays that are copied along. A `std::vector` goes over as `amrex::Gpu::AsyncArray`: it copies the numbers to the GPU and frees the copy once the kernels that read it are done. The compiler does *not* notice a CPU pointer; the program would crash or read nonsense.
+4. **The function that contains the kernel must be public.** A rule of the CUDA compiler. This is why the functions of `incFSI` and of the level-set part of `Interface` now stand under `public:`; their data stays private.
+5. **No `exit`, `Abort` or `Print` inside.** The kernel raises a `KernelFlag`, and the CPU looks at it after the loop and stops with the same message as before.
+6. **A cell writes only what is its own.** Sums, maxima and counters over cells are reductions. A list of cells is made by *mark, count, fill* (`docs/r3-gpu-scan.md`, section 4).
+7. **The CPU waits before it reads what a kernel wrote.** Kernels run while the CPU goes on. The end of an `MFIter` loop waits by itself, and so do AMReX's own functions (`setVal`, `FillBoundary`, `ParallelCopy`, reductions). Elsewhere: `amrex::Gpu::streamSynchronize()`. In a CPU build it does nothing.
+
+## 4. Step 2: the loops that needed a new form
+
+### 4.1 Boundary conditions on the domain faces
+
+**Before.** `incFSI_BCs.cpp` had, for each velocity component, for the pressure and for the cell-centred velocity, six hand-written loops, one per face: 1,325 lines. Each cell called the boundary function given in `main.cpp`. No threads. In your runs at 4 ranks × 24 threads they took 4.0 s (drop) and 1.4 s (wall).
+
+**The obstacle.** Those boundary functions are C++ functions of `(x, y, z, t)` that live on the CPU. A kernel cannot call them.
+
+**Now** (`Src/PhysBCFill/BoundaryTable.H`):
+
+- **`BoundaryTable`** calls the functions on the CPU, once per point of the domain faces that a rank's boxes touch, and keeps the values. A kernel reads them from there. A table belongs to one field on one level. It is made again when the time, the grid or the boundary functions change. The boundary conditions are applied many times at the same time level, so this also saves calls.
+- **`applyDomainBC`** has the formulas once, for every field and face. With `q` the value inside, `g` the function's value and `h` the cell size:
+
+  | | value given (Dirichlet) | gradient given (Neumann) |
+  |---|---|---|
+  | the unknown lies on the face (a velocity normal to it) | `q_face = g` | ghost `= q ∓ 2 h g`, with `q` one cell inside |
+  | the unknown lies half a cell inside | ghost `= 2 g − q` | ghost `= q ∓ h g` |
+
+  (− on the low side, + on the high side.)
+- **The order of the faces is kept:** xlo, ylo, zlo, xhi, yhi, zhi. It matters at the domain's edges, where a later face reads ghost cells that an earlier one has set. Within a face the cells are independent, so they run in parallel.
+- **`ghost.bc_fill_beside_box`** and the number of ghost layers work as before.
+- **`PMaskBC`,** which mirrors the mask across the domain's faces, is one kernel per face.
+
+What to keep in mind: a boundary function may depend on `(x, y, z, t)` only. That was already required for the results not to depend on the order of the calls. A function that reads other, changing data would now be called less often than before.
+
+### 4.2 Ghost cells between levels: `MLPoisson::fillBoundaryFine`
+
+A fine ghost cell next to a coarser level gets its pressure from 2 fine and 9 coarse cells. The list of these ghost cells was already kept between regrids (0022), but for each of them the loop started three tiny loops of three cells, through pointers to small AMReX arrays.
+
+Now the list is flat: each entry has the ghost cell, the two fine cells, where the three lines of three coarse cells begin, and the nine weights: 152 bytes. One loop runs over the entries of all boxes. The additions keep their order.
+
+**Making the list** after a regrid (`fbfCells`) runs on threads as well: the ghost cells per box and face, then the weights that are missing. Putting them into the table of weights stays serial, because it is a C++ map.
+
+### 4.3 The solution back into the cells: `LinearSolver::getSolution`
+
+**Before,** per box: a list of its rows, one call to hypre for these rows, and a second loop in the same order that wrote the values.
+
+**Now** one call fetches the values of all rows of the rank, and each cell looks up its own: its row number minus the rank's first one. This works because the rows of a rank are numbered without a gap. No list is needed at all.
+
+hypre returns all its local values when it is given no list of rows (`indices = NULL`). I read this in its source for 2.23, 2.30, 2.32 and 3.1.
+
+### 4.4 The cell numbers: `MLTraverseIndex::define`
+
+The unknowns of the pressure system are numbered box by box, cell by cell. The old loop carried a counter from cell to cell, which neither threads nor a GPU can do.
+
+Now it is mark, count, fill:
+
+1. **mark:** 1 where the cell gets a number, 0 where not (solid, or covered by a finer level). The marks go into the array that will hold the numbers, so no extra memory is needed;
+2. **count** the marked cells of each slab (a few planes of a box);
+3. add the counts up: the first number of each slab;
+4. **fill:** each slab numbers its cells from there.
+
+The numbers are the same as before, also the placeholder in cells without a number. On a GPU steps 2 to 4 are a prefix sum per box (`amrex::Scan::PrefixSum`).
+
+### 4.5 Boundary values during interpolation between levels
+
+When AMReX fills a fine level from a coarser one, it asks for the ghost cells outside the domain. `PhysicalBCFill` sets them cell by cell and calls the boundary functions, so it cannot run on a GPU. In a GPU build `HostBndryFuncFab` (`Src/PhysBCFill/HostBndryFuncFab.H`) now runs the same loops on the CPU, in the same order as AMReX's CPU version. CPU builds use AMReX's class as before.
+
+This is the simple solution, not the fast one. These are few cells, but the CPU reads and writes a field for them. Moving it to a table like 4.1 is possible; it needs care, because with more than one ghost layer a cell reads its neighbour further in, which may not be set yet (section 8).
+
+## 5. Step 1: file by file
+
+Loops marked *threads* had no threads before and have them now.
+
+| file | what changed |
+|---|---|
+| `incFSI_PredictVel.cpp` | predictor (x, y, z), collocated and staggered velocity: rules 1 to 3; the three "Problem computing collocated …" stops are flags now. The second one named the wrong component (z for y); corrected |
+| `incFSI_CorrectVel.cpp` | right-hand side, pressure inside the bubbles, corrected velocity: rules 1 to 3; the list of interface pressures goes over as `AsyncArray`; the stops for "merger" and "no bubble" are flags |
+| `incFSI.cpp` | `ComputeDt`: three maxima with `ParReduce`; `RK2Avg`, `RK2Avg_Psi`: one shared function; `IsSteady`: a maximum |
+| `incFSI_AMR.cpp` | tagging cells for refinement (*threads*); the band around the interface is found by widening in x, then y, then z, instead of searching a cube around every cell. Same cells |
+| `incFSI_io.cpp` | plot-file fields, vorticity, kinetic energy, the maxima in `Data.dat`: kernels and reductions (*threads*) |
+| `incFSI_interface.cpp` | face masks, nodal mask, `ComputeMasks`, `ComputeBubbleDetails`, the norms in `ErrorFile`, the coverage mask (`gridCover`) (*threads*) |
+| `Interface.cpp` | ghost cells of the level sets at the domain faces; both `ComputeVolume` through `orderedReduce` (their separate GPU version is gone) |
+| `InterfaceAdvect.cpp`, `LevelSetKernels.H` | finding the tube cells (*threads*); the list of cells in one box is made by slabs |
+| `Bubble.cpp`, `Sphere.cpp`, `Cylinder.cpp`, `Foil.cpp` | the initial level set: kernels, except for the perturbed bubble (it calls Boost), which stays on the CPU |
+| `CFMask.cpp`, `FineCover.H` | the coarse/fine mask: one small kernel per overlap of two boxes (*threads*) |
+| `incFSI.H`, `Interface.H` | functions public, data private (rule 4) |
+| `Utility.cpp` | `queryMinMax` stays a CPU loop: nothing calls it |
+
+## 6. Step 3: building and running on GPUs
+
+### 6.1 The commands
+
+```
+Tools/check.sh gpu                      what is there; also what Slurm says about the GPU nodes
+Tools/build.sh gpu prof                 AMReX, hypre and our code with CUDA, plus AMReX's profilers
+Tools/build.sh gpu-omp prof             the same, with OpenMP for the loops that are left on the CPU
+
+cd Exec/Bubble-Drop
+../../Tools/submit_test.sh --runs 1 tests/inputs.drop-small gpu1          one job on the GPU nodes, one rank per GPU
+Tools/submit_list.sh Tools/lists/gpu-1-first.txt                          the first tests as one job
+```
+
+The first build takes long: nvcc needs several times as long as g++, and AMReX and hypre are built once per compiler and CUDA version.
+
+### 6.2 What the toolkit does differently
+
+- **Environment.** `load_env_gpu` in `Tools/machines/parampravega.sh` and `rudra.sh` has the modules and paths of your two files `env-pravega.sh` and `env-rudra.sh`. FFTW and cmake are left out, because nothing here uses them. Jobs load it by themselves; you do not have to source anything.
+- **Versions.** AMReX 26.12, the latest release (you run the development branch; a release has a fixed commit, which the toolkit checks), and hypre 3.1.0. CUDA 12.2 with GCC 11.2 on Pravega, CUDA 13 with GCC 13.4 on Rudra.
+- **`GPU_ARCH`** is the generation of the GPUs: 80 for the A100. For Pravega I put `"70 80"`, because I am not sure which GPUs its nodes have (70 is the V100). Leaving out the one that is not there halves the time to compile.
+- **AMReX** is built with `USE_GPU_RDC = FALSE`: the GPU code of each file is complete by itself, so the program links with the ordinary linker.
+- **hypre** is built with `--with-cuda --enable-mixedint` (64-bit row numbers).
+- **`Tools/nvcc_as_cxx.sh`** stands in for the compiler. Our `GNUmakefile` has one variable for the compiler; CUDA needs nvcc to compile and mpicxx to link. The script does the one or the other, so the `GNUmakefile` stays as it is.
+- **Only our own GPU builds of the libraries are used,** those in `bubble-deps/`. An install does not show all of its GPU options.
+
+### 6.3 Settings that every GPU run gets
+
+The job scripts add them to the run's copy of the inputs file (`gpu_settings` in `Tools/common.sh`):
+
+| setting | why |
+|---|---|
+| `amrex.the_arena_is_managed = 1` | fields lie in memory that CPU and GPU can both read. **Needed** as long as some loops run on the CPU |
+| `amrex.the_arena_init_size = 0` | AMReX normally takes 3/4 of the GPU's memory at the start; hypre needs room too |
+| `tiny_profiler.device_synchronize_around_region = 1` (`prof` only) | the profiler waits for the GPU at the start and end of each region. Without it a region shows only the time to *start* its kernels |
+
+### 6.4 hypre on the GPU
+
+- The matrix, both vectors, the setup and the solve are on the GPU. The rows are still built on the CPU and then copied (step 5 of the plan).
+- hypre sorts the entries of each row in its own way, so sums over a row are added in another order than on the CPU. Results agree to round-off, not bit for bit.
+- Your settings (coarsening 8, interpolation 18, smoother 6) run on GPUs as the same methods.
+- For the sparse products of the setup it uses its own kernels, not NVIDIA's (`HYPRE_SetSpGemmUseVendor(0)`), which need much more memory. AMReX does the same.
+
+### 6.5 What still runs on the CPU in a GPU build
+
+Everything of category 3 in `docs/r3-gpu-scan.md`: finding cut cells and filling their record, the fits, the outer layers, the matrix rows, the modal analysis, `Algoim`; and section 4.5. These loops read fields that the GPU has just written. The memory pages travel to the CPU and back each time, which is slow. **So the first GPU runs will be correct, not fast.** `gpu-omp` gives these loops threads.
+
+## 7. Step 4: the cut cells
+
+*(written with the entry that does it)*
+
+## 8. Noticed on the way, left as it is
+
+None of these was changed, because each would change results or is not ours to decide.
+
+- **`ComputeMasks` builds the mask of the z faces with the cell below in y:** `pmask(i,j-1,k)` where the x and y versions suggest `pmask(i,j,k-1)`. This function is only used for some restarts and set-ups.
+- **The kinetic energy** in `Data.dat` uses `dx[0]*dx[1]*dx[1]` as the volume of a cell. The same number as long as cells are cubes.
+- **`queryMinMax`** computes its maximum from the minimum found so far. Nothing calls it.
+- **Two or more ghost layers outside the domain** (`PhysicalBCFill`): on the low side the outer layer is computed from the inner one before that is set. The interpolation that asks for them uses one layer only.
+
+## 9. How it was checked
+
+### 9.1 On the CPU
+
+Compared with `fae452a`, the commit before entry 0057, byte by byte: checkpoints with ghost cells, plot files, `Data.dat`, modal amplitudes.
+
+| case | MPI only, 2 ranks (AMReX 24.11, hypre 2.32) | OpenMP, 2 ranks × 2 threads (AMReX 26.04, hypre 2.30) |
+|---|---|---|
+| `drop-film` (all steps) | identical | identical |
+| `drop-small`, 3 steps, with plot files | identical | identical |
+| `wall-small`, 3 steps, with plot files | identical | identical |
+
+### 9.2 The GPU version, run on a CPU
+
+AMReX can also produce GPU code for Intel's GPUs (its SYCL backend), and Intel's compiler can run such code on an ordinary CPU. I built AMReX and our code that way in a scratch folder, not in the repository, with one change to AMReX: it accepts the CPU as "the GPU". Then all kernels run through the GPU branches of AMReX and of our code: `ParallelFor` on a device queue, prefix sums, reductions, copies to and from the device, while the CPU goes on without waiting. hypre was a CPU build.
+
+The largest difference in the last checkpoint, relative to the field's largest value (all fields, all levels):
+
+| case | ranks | GPU version against CPU version, same ranks | for comparison: CPU version, 1 against 2 ranks |
+|---|---|---|---|
+| `drop-film`, all steps | 1 | 1.9 × 10⁻⁹ | 2.0 × 10⁻⁹ |
+| `drop-small`, 3 steps, 2 levels, modal analysis | 1 | 1.6 × 10⁻¹² | 2.6 × 10⁻¹¹ |
+| `drop-small`, the same | 2 | 7.1 × 10⁻¹³ | |
+| `wall-small`, 3 steps, 6 levels | 1 | 1.8 × 10⁻¹² | 9.0 × 10⁻¹⁰ |
+
+So the GPU version differs from the CPU version no more, and mostly far less, than two CPU runs with different numbers of ranks differ from each other. hypre took the same number of iterations in every solve that I compared.
+
+**What this cannot show:** CPU and "GPU" share one memory here, so a kernel that reads a CPU pointer works in this test and would crash on a real GPU. Against that there are the CUDA compiler's two strict checks, which are on in our build, and a search through all kernels by eye. If the first real run crashes with *"Segfault in kernel"* or *"illegal memory access"*, this is the first suspect; please send me the `Backtrace` file.
+
+### 9.3 With NVIDIA's compiler
+
+nvcc 12.9 for the A100 compiles all source files with the strict checks of section 3. What the kernels take along was also listed automatically, by type, for all 84 kernels: numbers, boxes, small arrays, array descriptors, and pointers of 15 names, which all point to GPU memory. No kernel takes a pointer to the grid's geometry, a `std::vector`, or `this`. (The few kernels that exist only in GPU builds are not in this list; those I checked by eye.)
+
+### 9.4 Time on the CPU
+
+One core, MPI-only build, 4 steps, the smaller time of two runs. "Before" is 0057. The machine's own noise is about 5 %.
+
+| | drop-small before | now | wall-small before | now |
+|---|---|---|---|---|
+| whole run, s | 89.8 | 90.2 | 104.2 | 97.1 |
+| the same without hypre, s | 59.3 | 59.2 | 48.0 | 45.0 |
+| `ErrorEst` (tagging) | 0.32 | 0.00 | 0.20 | 0.00 |
+| `CollocatedVelBoundaryConditions` | 1.08 | 0.77 | – | – |
+| `fillBoundaryFine` | – | – | 0.30 | 0.05 |
+
+No region is slower beyond the noise. With one core this was not the aim: the gain is in the runs with many threads per rank, where the boundary conditions, the masks and the reductions had none. The list `Tools/lists/openmp-4-after-0057.txt` measures the state before this change; the same list with a new program will show the difference.
