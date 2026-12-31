@@ -1,0 +1,12 @@
+# CPU runs whose checkpoints are kept, for gpu-1-first.txt to compare with. About 10 minutes on 2 nodes, 10 GB.
+# Needs:  Tools/build.sh prof
+nodes 2
+
+case Bubble-Drop tests/inputs.drop-small PlotInt=-100000
+run   mpi-prof    8 x 1   ref
+case Bubble-wall tests/inputs.wall-small PlotInt=-100000
+run   mpi-prof    8 x 1   ref
+case Bubble-Drop tests/inputs.drop-medium PlotInt=-100000
+run   mpi-prof   96 x 1   ref
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000
+run   mpi-prof   96 x 1   ref

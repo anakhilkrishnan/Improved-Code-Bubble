@@ -18,9 +18,12 @@ Plain `make` in `Exec/<case>` works as before. `build.sh` calls the same `GNUmak
 | `Tools/build.sh` | no | no |
 | `Tools/build.sh omp` | yes | no |
 | `Tools/build.sh omp-hypre` | yes | yes |
+| `Tools/build.sh gpu` | no; NVIDIA GPUs | GPUs |
+| `Tools/build.sh gpu-omp` | for the loops that are left on the CPU; NVIDIA GPUs | GPUs |
 
 - **`omp` to test a change of the code:** results do not depend on the number of threads.
 - **`omp-hypre` for timings, and for production where it pays:** results change at round-off with the number of threads, as with the number of ranks. From 3 threads on, two runs of the same program also differ in the last digits.
+- **`gpu`, `gpu-omp`:** results agree with the CPU's to round-off. Use `gpu-omp` for now, because several loops still run on the CPU (`docs/r3-gpu-port.md`, section 6).
 - **`prof`** can be added to each, for example `Tools/build.sh omp-hypre prof`. `profile.txt` and `memlog` need it.
 
 `Tools/build.sh --help` lists the options.
@@ -42,7 +45,7 @@ Tools/submit_list.sh --dry-run Tools/lists/openmp-1-check.txt      check it firs
 Tools/submit_list.sh Tools/lists/openmp-1-check.txt
 ```
 
-All runs use the same nodes, one after the other. The comparisons need no Python: `Tools/compare_checkpoints.cpp` is compiled when needed. By hand: `build/<machine>/compare_checkpoints <run A> <run B>`, in a job. After a time limit, submit the list again: finished runs are skipped. Tables, logs and comparisons end up in `Exec/results-<list>-<machine>/`. `Tools/run_table.sh <run folders>` prints the table for any runs.
+All runs use the same nodes, one after the other. Runs with `gpu` or `gpu-omp` go to the GPU nodes, so a list has only these or none; a comparison may name a finished run of an earlier list. The comparisons need no Python: `Tools/compare_checkpoints.cpp` is compiled when needed. By hand: `build/<machine>/compare_checkpoints <run A> <run B>`, in a job. After a time limit, submit the list again: finished runs are skipped. Tables, logs and comparisons end up in `Exec/results-<list>-<machine>/`. `Tools/run_table.sh <run folders>` prints the table for any runs.
 
 ## How it finds the libraries
 
@@ -59,6 +62,17 @@ All runs use the same nodes, one after the other. The comparisons need no Python
 | any other | 24.11 | 2.32.0 | `$HOME/softwares` | the same |
 
 hypre always has 64-bit cell numbers, with and without threads.
+
+**GPU nodes.** The machine file has a second part for them: `load_env_gpu` (modules), `GPU_ARCH` (the generation of the GPUs) and the job options. It is used for the flavours `gpu` and `gpu-omp`, and for jobs with a program `run-gpu*`; the CPU flavours do not see it. AMReX and hypre for GPUs are always built by `build.sh`, in `bubble-deps/`.
+
+| Machine | CUDA, GCC | AMReX | hypre | GPUs |
+|---|---|---|---|---|
+| Param Pravega | 12.2 (HPC SDK 23.9), 11.2 | 26.12 | 3.1.0 | code for V100 and A100 |
+| Rudra | 13 (HPC SDK 25.11), 13.4 | 26.12 | 3.1.0 | A100 |
+| Threadripper, with `nvcc` in the PATH | as found | 26.12 | 3.1.0 | RTX Ada (a guess) |
+| any other with `nvcc` in the PATH | as found | as its machine file says | the same | A100, or `GPU_ARCH` in the machine file |
+
+`Tools/check.sh gpu` shows what it finds, and beside our settings what Slurm says about the GPU nodes.
 
 **A new machine:** copy `machines/generic.sh` to `machines/<name>.sh` and change what differs.
 

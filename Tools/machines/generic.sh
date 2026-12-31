@@ -24,3 +24,11 @@ CORES_PER_NODE=$(nproc 2>/dev/null || echo 4)
 SOCKETS_PER_NODE=1
 LAUNCHER=mpirun
 TEST_INPUTS=small                   # size of the case for build.sh --test-run
+
+# GPUs, for the flavours gpu and gpu-omp. Without GPU_ARCH these flavours are refused. On a cluster the GPU nodes
+# usually need other modules and job options than the CPU nodes; what is not set here is taken from above.
+if command -v nvcc > /dev/null; then GPU_ARCH=80; fi      # generation: 70 V100, 80 A100, 89 RTX Ada, 90 H100; several: "70 80"
+# load_env_gpu() { module load cuda gcc openmpi; }         # nvcc, GCC and MPI; CUDA_HOME if nvcc is a link or a script
+# GPU_AMREX_VERSION=26.12  GPU_HYPRE_VERSION=3.1.0
+# GPU_PARTITION=gpu  GPU_NODES=1  GPU_CORES_PER_NODE=48  GPU_JOB_OPTIONS="--gres=gpu:2"  GPU_LAUNCHER=mpirun
+GPUS_PER_NODE=1

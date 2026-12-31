@@ -1022,3 +1022,23 @@ Each entry gives:
   - GCC 8.5 with AMReX 24.11 accepts all changed files.
 - **Time, one core, MPI only:** cut-cell fits 5.6 → 4.8 s in the drop's 4 steps and 1.9 → 1.6 s in the wall's; outer layers and their patterns unchanged.
 - **Not tested:** a real GPU; more than 2 cores.
+
+## 0060: GPU port, step 3: the flavours gpu and gpu-omp of the toolkit (2027-01-01)
+
+- **Commit:** "Toolkit: flavours gpu and gpu-omp for Param Pravega and Rudra", on `main`
+- **Item:** your request of 2026-12-31, step 3 of `docs/r3-gpu-scan.md`, section 8; R3-15.
+- **Read first:** `docs/r3-gpu-port.md`, section 6, and `Tools/README.md`.
+- **Files:** `Tools/nvcc_as_cxx.sh`, `Tools/lists/gpu-0-reference.txt`, `Tools/lists/gpu-1-first.txt` (new); `Tools/needs.sh`, `common.sh`, `build.sh`, `check.sh`, `submit_test.sh`, `submit_list.sh`, `job_test.sh`, `job_list.sh`, `README.md`; `Tools/machines/parampravega.sh`, `rudra.sh`, `threadripper.sh`, `generic.sh`; `docs/r3-gpu-port.md`; `PROGRESS.md`; `CHANGES.md`.
+- **What:**
+  - `Tools/build.sh gpu` and `gpu-omp` (each also with `prof`) build AMReX 26.12, hypre 3.1.0 and our code with CUDA. The modules are those of your files `env-pravega.sh` and `env-rudra.sh`.
+  - Programs named `run-gpu*` run on the GPU nodes, one rank per GPU, with the settings that a GPU run needs.
+  - A comparison in a list may name a finished run of an earlier list. So the GPU runs can be compared with CPU runs from another job.
+  - Two lists for the first tests: 4 CPU runs whose checkpoints are kept, then 8 GPU runs compared with them.
+- **Unchanged:** plain `make`, the `GNUmakefile`s, and what the CPU flavours build.
+- **Effect on results:** none (no solver code).
+- **Checked by Claude,** with CUDA 12.9 and GCC 13.3 on a machine without a GPU:
+  - The toolkit downloaded and built hypre 3.1.0 and AMReX 26.12 with CUDA, and linked both cases with `gpu prof` and with `gpu-omp prof`.
+  - The program starts, finds all its libraries, and stops with AMReX's message that there is no CUDA driver. That is as far as it can get here.
+  - `submit_test.sh --dry-run` and `submit_list.sh --dry-run` with both clusters' machine files; the `sbatch` line of a CPU program is the same as before.
+  - A small list from start to end with 1 and 2 ranks, with the GPU version that runs on a CPU (0058) in place of the CUDA program: runs, settings, table and comparison work.
+- **Not tested:** the modules and paths on the two clusters; a job on a GPU node; hypre on a GPU. **Please check in the machine files:** `GPU_PARTITION=gpu`, `GPU_JOB_OPTIONS`, `GPU_CORES_PER_NODE`. I do not know these for your clusters. `Tools/check.sh gpu` prints what Slurm says about the GPU nodes.

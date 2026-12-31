@@ -16,9 +16,11 @@
 #   run omp-prof 24 x 4 tag [name=value ...]                      flavour, ranks x threads -> runs/medium-np24-t4-tag-a
 #   identical np24-t4-tag np24-tag                                compare two runs of the case: must be bitwise equal
 #   roundoff np24-t4-tag np96-tag                                 ... largest difference, for other ranks or boxes
+#                                                                 (either may also be a finished run of an earlier list)
 #   delete-fields                                                 remove checkpoints and plot files of the case's runs above
 #                                                                 (3 to 5 GB each for a medium case; logs and tables stay).
 #                                                                 Not done if a run failed or could not be compared
+# Runs with the flavours gpu and gpu-omp use the GPU nodes, so a list has only these or none of them.
 # The program of a flavour is the newest Exec/<case>/run-<flavour>-<commit>.exe at the time of this command;
 # programs built while the job waits do not matter.
 
@@ -39,6 +41,11 @@ done
 [ -f "$1" ] || die "no list $1"
 list=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 load_machine
+flavours=$(awk '$1 == "run" {print $2}' "$list" | sort -u)
+if grep -q '^gpu' <<< "$flavours"; then
+    ! grep -qv '^gpu' <<< "$flavours" || die "a list has runs for GPU nodes or for CPU nodes, not both ($(echo $flavours))"
+    use_gpu_nodes
+fi
 nodes=${nodes:-$(awk '$1 == "nodes" {print $2}' "$list")}
 nodes=${nodes:-$JOB_NODES}
 [[ $nodes =~ ^[1-9][0-9]*$ ]] || die "--nodes $nodes is not a number"
@@ -59,7 +66,9 @@ while read -r word a b c d e rest; do
               [[ " ${programs[*]} " == *" $exe "* ]] || programs+=("$exe")
               state=new; finished "$dir/runs/$(case_name "$inputs")-$name-a" && state="done, will be skipped"
               printf '%-12s %-18s %4s x %-3s %-22s %-34s %s\n' "$(basename "$dir")" "$a" "$b" "$d" "$name" "$rest" "$(basename "$exe"), $state" ;;
-        identical|roundoff) for r in "$a" "$b"; do [[ $names == *" $r "* ]] || die "'$word $a $b': no run $r before it in this case"; done ;;
+        identical|roundoff) for r in "$a" "$b"; do
+                  [[ $names == *" $r "* ]] || finished "$dir/runs/$(case_name "$inputs")-$r-a" || die "'$word $a $b': no run $r before it in this case, and none from an earlier list"
+              done ;;
         *) die "unknown line: $word $a $b" ;;
     esac
 done < "$list"

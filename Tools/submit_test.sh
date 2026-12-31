@@ -15,7 +15,8 @@
 #   --nodes N        --ranks N (per node)        --threads N (per rank)
 #   --time H:MM:SS   --partition NAME            --runs 1|2
 #   --dry-run        only show the command
-# By default ranks x threads fills the cores of each node. Uses tests/run_test.sh and compare_checkpoints.cpp.
+# By default ranks x threads fills the cores of each node. A program for GPUs (run-gpu*) runs on the GPU nodes,
+# one rank per GPU. Uses tests/run_test.sh and compare_checkpoints.cpp.
 
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
@@ -44,6 +45,11 @@ fi
 exe=$(cd "$(dirname "$exe")" && pwd)/$(basename "$exe")
 if [ $threads -gt 1 ] && ! readelf -d "$exe" 2>/dev/null | grep -qE 'libgomp|libomp|libiomp'; then
     die "$(basename "$exe") has no OpenMP, so --threads $threads would leave cores idle. Build with: Tools/build.sh omp"
+fi
+if gpu_program "$exe"; then
+    use_gpu_nodes
+    ranks=${ranks:-$GPUS_PER_NODE}
+    [ $((ranks % GPUS_PER_NODE)) = 0 ] || [ "$ranks" -lt "$GPUS_PER_NODE" ] || say "note: $ranks ranks share $GPUS_PER_NODE GPUs unevenly"
 fi
 nodes=${nodes:-$JOB_NODES}
 ranks=${ranks:-$((CORES_PER_NODE / threads))}

@@ -181,7 +181,8 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~Step 1: the mechanical edits of the kernels that are pretty much ready~~ (0058, `docs/r3-gpu-port.md`, section 5): identical on the CPU, with threads too
     - [x] ~~Step 2: boundary conditions, `fillBoundaryFine`, `getSolution` and the cell numbers in the new loop form~~ (0058, `docs/r3-gpu-port.md`, section 4): identical on the CPU. The GPU version of the code agrees to round-off, run on a CPU through AMReX's backend for Intel GPUs
     - [ ] Later: the ghost cells outside the domain while a fine level is filled (`PhysicalBCFill`) still run on the CPU in a GPU build (note, section 4.5)
-    - [ ] Step 3: the toolkit's flavour `gpu`; first runs on GPUs
+    - [x] ~~Step 3: the toolkit's flavours `gpu` and `gpu-omp`~~ (0060, `docs/r3-gpu-port.md`, section 6): built and linked here with CUDA 12.9
+    - [ ] **Your first runs on GPUs:** `Tools/check.sh gpu`, `Tools/build.sh gpu prof`, `Tools/build.sh gpu-omp prof`, then the lists `gpu-0-reference.txt` (CPU) and `gpu-1-first.txt`
     - [x] ~~Step 4, first part: the passes of the cut-cell fits and of the outer layers, and their stencils~~ (0059, `docs/r3-gpu-port.md`, section 7): flat arrays and kernels; identical on the CPU
     - [ ] Step 4, second part: finding the cut cells and computing the fits on the GPU
     - [ ] Step 5: the matrix on the GPU. Step 6: modal analysis, `Data.dat` sums, box sizes, memory, GPU-aware MPI
@@ -194,7 +195,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [x] ~~**Build toolkit**~~ (0052, `Tools/README.md`): one command per machine, plain `make` unchanged
   - [ ] **Your first builds** with `Tools/build.sh` on Param Pravega, Rudra and the Threadripper, and one test job on each (`Tools/submit_test.sh`)
   - [x] ~~An OpenMP hypre as a further flavour~~ (your decision, 2026-12-31; 0053): `Tools/build.sh omp-hypre`, with 64-bit cell numbers like the others. `omp` stays the one for testing changes of the code
-  - [ ] The flavour `gpu`, with the GPU port
+  - [x] ~~The flavours `gpu` and `gpu-omp`~~ (0060)
   - [ ] **Your decision: `ghost.fallback_avg_fix = 1` as the default** (after the tests; on in the small test inputs since 0041) (0037; note, section 9.1). The fallback average of a cut-cell fit with too few points ran over the whole scratch vectors, stale entries and uninitialised memory included; with threads its value would depend on the schedule. No test case uses it; a threaded run now says when it happens
 - [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small
 - [ ] **Step 4, ranks × threads per node and larger boxes** (`max_grid_size` 32 and 64): memory and halo traffic measured. Changes results at round-off (box layout), within the Round 3 bar

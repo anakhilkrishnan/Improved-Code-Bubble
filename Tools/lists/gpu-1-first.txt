@@ -1,0 +1,28 @@
+# First runs on GPUs: are the results those of the CPU, to round-off? (docs/r3-gpu-port.md, section 6)
+# On one GPU node with 2 GPUs. Speed comes later: several loops still run on the CPU.
+# Needs:  Tools/build.sh gpu prof ; Tools/build.sh gpu-omp prof
+#         and, before it, the list gpu-0-reference.txt, for the comparisons
+nodes 1
+
+case Bubble-Drop tests/inputs.drop-small PlotInt=-100000
+run        gpu-prof       1 x 1    gpu
+run        gpu-prof       2 x 1    gpu
+run        gpu-omp-prof   2 x 16   gpu
+roundoff   np1-gpu      np8-ref
+roundoff   np2-gpu      np8-ref
+roundoff   np2-t16-gpu  np8-ref
+
+case Bubble-wall tests/inputs.wall-small PlotInt=-100000
+run        gpu-prof       1 x 1    gpu
+run        gpu-omp-prof   2 x 16   gpu
+roundoff   np1-gpu      np8-ref
+roundoff   np2-t16-gpu  np8-ref
+
+case Bubble-Drop tests/inputs.drop-medium PlotInt=-100000
+run        gpu-omp-prof   2 x 16   gpu
+run        gpu-omp-prof   2 x 16   b64gpu  amr.max_grid_size=64  ChkInt=-100000
+roundoff   np2-t16-gpu  np96-ref
+
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000
+run        gpu-omp-prof   2 x 16   gpu
+roundoff   np2-t16-gpu  np96-ref

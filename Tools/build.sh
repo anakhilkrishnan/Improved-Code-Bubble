@@ -5,6 +5,8 @@
 #   Tools/build.sh prof            with AMReX's time and memory profilers
 #   Tools/build.sh omp             with OpenMP in our code and AMReX; hypre without
 #   Tools/build.sh omp-hypre       with OpenMP in hypre too
+#   Tools/build.sh gpu             for NVIDIA GPUs, hypre too
+#   Tools/build.sh gpu-omp         ... with OpenMP for the loops that are left on the CPU
 #   Tools/build.sh omp-hypre prof  'prof' goes with each of them
 #
 # Options:
@@ -55,7 +57,7 @@ jobs=${jobs:-$BUILD_JOBS}
 load_compiler
 check_external
 code_version
-say "$machine: GCC $gcc_version, $mpi_name; flavour $flavour; code $code_id"
+say "$machine: GCC $gcc_version, $mpi_name$([ $want_gpu = no ] || echo ", CUDA $cuda_version for GPU generation $GPU_ARCH"); flavour $flavour; code $code_id"
 
 # The only folders that this script ever removes are its own: inside bubble-deps/ or the build/ of this copy.
 remove() {
@@ -121,7 +123,7 @@ build_library() {       # $1: hypre or amrex.  Builds it in bubble-deps and sets
     remove "$work"
     {   echo "$lib $version, commit $commit, from $url"
         echo "built by $(id -un) on $(hostname), $(date '+%F %H:%M'), with Tools/build.sh of the bubble code ($code_id)"
-        echo "GCC $gcc_version, $mpi_name; flavour $flavour"
+        echo "GCC $gcc_version, $mpi_name$([ $want_gpu = no ] || echo ", CUDA $cuda_version ($CUDA_HOME), GPU generation $GPU_ARCH"); flavour $flavour"
         echo "mpi folder: $mpi_bin"
         echo "files: $(count_files "$built")"
     } > "$built/manifest.txt"
@@ -159,7 +161,7 @@ done
 
 # ---- our code ----------------------------------------------------------------------------------
 
-bdir=$top/build/$machine/${flavour}_gcc${gcc_version}_${mpi_name}_amrex${AMREX_VERSION}_hypre${HYPRE_VERSION}
+bdir=$top/build/$machine/${flavour}_gcc${gcc_version}_${mpi_name}_amrex${AMREX_VERSION}_hypre${HYPRE_VERSION}$([ $want_gpu = no ] || echo "_$gpu_name")
 mkdir -p "$bdir" || die "cannot make $bdir"
 lock "$bdir"
 
@@ -168,6 +170,7 @@ lock "$bdir"
     md5sum < "$amrex_dir/lib/libamrex.a"; md5sum < "$hypre_lib/libHYPRE.a"
     md5sum < "$amrex_dir/include/AMReX_Config.H"; md5sum < "$hypre_dir/include/HYPRE_config.h"
     md5sum < "$ext/SHA256SUMS"
+    [ $want_gpu = no ] || { echo "$CUDA_HOME $CUDA_LIBS_FOLDERS"; md5sum < "$top/Tools/nvcc_as_cxx.sh"; }
     for c in "$top"/Exec/*/GNUmakefile; do no_paths < "$c" | md5sum; done
 } > "$bdir/libraries.new"
 if [ $clean = yes ] || ! cmp -s "$bdir/libraries.new" "$bdir/libraries.last"; then
@@ -186,6 +189,12 @@ for c in "${cases[@]}"; do
            "AMREX_HOME=$amrex_dir" "HYPRE_DIR=$hypre_dir" "LIB_DIRS=$amrex_dir/lib $hypre_lib" \
            "EIGEN_DIR=$ext/eigen" "BOOST_DIR=$ext/boost-math" "ALGOIM_DIR=$ext/algoim/algoim" \
            "SBUILD_DIR=$bdir/obj/Src" "EBUILD_DIR=$bdir/obj/$c" "TARGET=$bdir/bin/$c.exe"
+    if [ $want_gpu = yes ]; then
+        # nvcc compiles, mpicxx links (Tools/nvcc_as_cxx.sh, which also has the flags that AMReX would pass on)
+        NVCC_STD=$(sed -n 's/^Cflags:.*-std=\(c++[0-9a-z]*\).*/\1/p' "$amrex_dir/lib/pkgconfig/amrex.pc")
+        export NVCC_STD NVCC_OPENMP=$want_omp
+        set -- "$@" "CXX=$top/Tools/nvcc_as_cxx.sh -DBOOST_MATH_STANDALONE" "COMPILE_CPP_FLAGS=-I$amrex_dir/include" "COMPILE_LIB_FLAGS=-lamrex"
+    fi
     t0=$(date +%s)
     ( cd "$top/Exec/$c" && make -j "$jobs" "$@" ) > "$log" 2>&1 || { first_errors "$log"; die "$c did not compile or link, see $log"; }
 
@@ -213,6 +222,7 @@ for c in "${cases[@]}"; do
             echo "Code: $code_id. Flavour: $flavour."
             [ -z "$code_changes" ] || { echo "Files that differ from that commit:"; echo "$code_changes" | sed 's/^/    /'; }
             echo "Compiler: GCC $gcc_version. MPI: $mpi_name in $mpi_bin."
+            [ $want_gpu = no ] || echo "CUDA: $cuda_version in $CUDA_HOME, for GPU generation $GPU_ARCH."
             echo "AMReX: $amrex_what"
             echo "    in $amrex_dir"
             echo "hypre: $hypre_what"

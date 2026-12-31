@@ -28,6 +28,32 @@ load_machine() {        # finds the machine file and reads it; MACHINE=<name> ov
     [ -f "$top/Tools/machines/$machine.sh" ] || die "no Tools/machines/$machine.sh"
     load_env() { :; }; run_env() { :; }     # both optional in a machine file
     . "$top/Tools/machines/$machine.sh"
+    [ $want_gpu = no ] || use_gpu_nodes
+}
+
+want_gpu=no
+gpu_program() { [[ $(basename "$1") == run-gpu* ]]; }       # a program of the flavours gpu, gpu-omp?
+use_gpu_nodes() {       # from here on, what the machine file says about its GPU nodes instead of its CPU nodes
+    [ -n "${GPU_ARCH:-}" ] || die "Tools/machines/$machine.sh says nothing about GPU nodes (GPU_ARCH and what follows it in Tools/machines/generic.sh)"
+    want_gpu=yes
+    if type load_env_gpu > /dev/null 2>&1; then load_env() { load_env_gpu; }; fi
+    if type run_env_gpu  > /dev/null 2>&1; then run_env()  { run_env_gpu; }; fi
+    AMREX_VERSION=${GPU_AMREX_VERSION:-$AMREX_VERSION} HYPRE_VERSION=${GPU_HYPRE_VERSION:-$HYPRE_VERSION}
+    JOB_PARTITION=${GPU_PARTITION:-$JOB_PARTITION} JOB_NODES=${GPU_NODES:-1} JOB_OPTIONS=${GPU_JOB_OPTIONS-$JOB_OPTIONS}
+    CORES_PER_NODE=${GPU_CORES_PER_NODE:-$CORES_PER_NODE} SOCKETS_PER_NODE=${GPU_SOCKETS_PER_NODE:-$SOCKETS_PER_NODE}
+    LAUNCHER=${GPU_LAUNCHER:-$LAUNCHER} GPUS_PER_NODE=${GPUS_PER_NODE:-1}
+}
+need_module() {         # a script's shell may not know the 'module' command yet; login shells get it from here
+    type module > /dev/null 2>&1 || . /etc/profile > /dev/null 2>&1
+    type module > /dev/null 2>&1 || { echo "no 'module' command here" >&2; return 1; }
+}
+# Settings that every GPU run needs, given to tests/run_test.sh as name=value:
+#   the_arena_is_managed    fields can be read by the CPU: some loops still run there
+#   the_arena_init_size     AMReX takes memory as it needs it, not 3/4 of the GPU at the start: hypre needs some too
+#   device_synchronize_...  the profiler waits for the GPU at the start and end of each region
+gpu_settings() {
+    echo "amrex.the_arena_is_managed=1 amrex.the_arena_init_size=0"
+    case $1 in *-prof*) echo "tiny_profiler.device_synchronize_around_region=1" ;; esac
 }
 
 load_compiler() {       # the machine's modules, then what the compiler and MPI say about themselves
@@ -45,6 +71,48 @@ load_compiler() {       # the machine's modules, then what the compiler and MPI 
     mpi_name=$(mpicxx --showme:version 2>/dev/null | sed -n 's/.*Open MPI \([0-9.a-z]*\).*/openmpi\1/p')
     mpi_libs=$(mpicxx --showme:libdirs 2>/dev/null)
     [ -n "$mpi_name" ] || { mpi_name=mpi; mpi_libs=$(mpicxx -show 2>/dev/null | tr ' ' '\n' | sed -n 's/^-L//p'); }
+    [ $want_gpu = no ] || load_cuda
+}
+load_cuda() {           # the CUDA toolkit of the nvcc in the PATH
+    command -v nvcc > /dev/null || die "nvcc not found. Load a CUDA toolkit in load_env_gpu of Tools/machines/$machine.sh"
+    cuda_version=$(nvcc --version 2>/dev/null | sed -n 's/.*release \([0-9.]*\),.*/\1/p')
+    [[ $cuda_version =~ ^[0-9]+\.[0-9]+$ ]] || die "nvcc does not tell its version"
+    # nvcc names its own folder in the commands that it would run; CUDA_HOME of the machine file comes first
+    [ -n "${CUDA_HOME:-}" ] || CUDA_HOME=$(nvcc --dryrun -c -x cu /dev/null -o /dev/null 2>&1 | sed -n 's/^#\$ TOP=//p' | head -1)
+    [ -d "${CUDA_HOME:-}" ] || die "the folder of the CUDA toolkit was not found; set CUDA_HOME in load_env_gpu of Tools/machines/$machine.sh"
+    CUDA_HOME=$(cd "$CUDA_HOME" && pwd -P)
+    [ -x "$CUDA_HOME/bin/nvcc" ] || die "no bin/nvcc in CUDA_HOME=$CUDA_HOME"
+    if [ -z "${CUDA_LIBS_FOLDERS:-}" ]; then
+        CUDA_LIBS_FOLDERS=$CUDA_HOME/lib64
+        # NVIDIA's HPC SDK keeps cuBLAS, cuSPARSE and the like in a folder of their own beside the toolkit
+        local m=$CUDA_HOME/../../math_libs/$cuda_version
+        if [ -d "$m/include" ]; then
+            m=$(cd "$m" && pwd -P)
+            CUDA_LIBS_FOLDERS="$CUDA_LIBS_FOLDERS $m/lib64"
+            export CPATH=$m/include${CPATH:+:$CPATH}
+        fi
+    fi
+    export CUDA_HOME GPU_ARCH CUDA_LIBS_FOLDERS
+    gpu_name=cuda${cuda_version}_sm${GPU_ARCH// /+}
+}
+cuda_in_one_folder() {  # hypre's configure wants cuda.h, cusparse.h, cublas.h and cusolverDn.h in one folder. Where the
+                        # toolkit is split up, this makes a folder of links, $1, and prints it
+    local h all=yes view=$1 d f
+    for h in cuda cusparse cublas cusolverDn; do [ -f "$CUDA_HOME/include/$h.h" ] || all=no; done
+    if [ $all = yes ]; then echo "$CUDA_HOME"; return; fi
+    remove "$view"
+    mkdir -p "$view/include" "$view/lib64" || return 1
+    ln -s "$CUDA_HOME/bin" "$view/bin"
+    for d in "$CUDA_HOME/include" "$CUDA_HOME/targets/$(uname -m)-linux/include" ${CPATH//:/ }; do
+        for f in "$d"/*; do [ ! -e "$f" ] || [ -e "$view/include/$(basename "$f")" ] || ln -s "$f" "$view/include/"; done
+    done
+    for d in $CUDA_LIBS_FOLDERS; do
+        for f in "$d"/*; do [ ! -e "$f" ] || [ -e "$view/lib64/$(basename "$f")" ] || ln -s "$f" "$view/lib64/"; done
+    done
+    for h in cuda cusparse cublas cusolverDn; do
+        [ -f "$view/include/$h.h" ] || { echo "error: $h.h of CUDA $cuda_version not found (CUDA_HOME=$CUDA_HOME)" >&2; return 1; }
+    done
+    echo "$view"
 }
 
 # ---- reading what an installed library says about itself ---------------------------------------
@@ -59,6 +127,10 @@ major()    { echo "${1%%.*}"; }
 # reasons against it. An install fits when 'why' is empty. Nothing is compiled or run.
 no() { why="${why:+$why; }$*"; }
 
+judge_gpu() {           # a GPU build's options do not all show in its files, so only our own are taken
+    if [ $l_gpu != $want_gpu ]; then no "$([ $l_gpu = yes ] && echo "built for GPUs" || echo "not built for GPUs")"
+    elif [ $want_gpu = yes ] && [[ $1 != */bubble-deps/*_${gpu_name}* ]]; then no "not one of our own GPU builds for $gpu_name"; fi
+}
 judge_common() {        # $1: folder, $2: library file
     [ "$(major "$l_gcc")" = "$(major "$gcc_version")" ] || no "built with GCC ${l_gcc:-?}"
     case $l_mpi in same) ;; other) no "built with another MPI" ;; *) no "does not show which MPI it was built with" ;; esac
@@ -104,7 +176,7 @@ judge_hypre() {
     [ "$l_version" = "$HYPRE_VERSION" ] || no "version ${l_version:-?}, not $HYPRE_VERSION"
     [ $l_64 = yes ]     || no "32-bit cell numbers"
     [ $l_omp = $want_hypre_omp ] || no "$([ $l_omp = yes ] && echo with || echo without) OpenMP"
-    [ $l_gpu = no ]     || no "built for GPUs"
+    judge_gpu "$1"
     [ $l_static = yes ] || { no "no libHYPRE.a"; return; }
     [ $l_loops = $l_omp ] || no "$([ $l_omp = yes ] && echo "configured with OpenMP but compiled without -fopenmp" || echo "compiled with -fopenmp but not configured for it")"
     [ $l_stale = no ]   || no "configured again after it was built"
@@ -141,7 +213,7 @@ judge_amrex() {
     [ $l_omp = $want_omp ]     || no "$([ $l_omp = yes ] && echo with || echo without) OpenMP"
     [ $l_tiny = $want_prof ]   || no "$([ $l_tiny = yes ] && echo with || echo without) the time profiler"
     [ $l_mem = $want_prof ]    || no "$([ $l_mem = yes ] && echo with || echo without) the memory profiler"
-    [ $l_gpu = no ]            || no "built for GPUs"
+    judge_gpu "$1"
     [ $l_float = no ]          || no "single precision"
     [ $l_debug = no ]          || no "debug build"
     [ $l_static = yes ]        || { no "no libamrex.a"; return; }
@@ -183,9 +255,11 @@ deps_folder() {         # where our own builds go: the first folder in which we 
     return 1
 }
 own_name() {            # the name of our own build says how it was made
+    local gpu=""
+    [ $want_gpu = no ] || gpu=_$gpu_name
     case $1 in
-        hypre) echo "hypre-${HYPRE_VERSION}_gcc${gcc_version}_${mpi_name}_64bit$([ $want_hypre_omp = yes ] && echo _omp)" ;;
-        amrex) echo "amrex-${AMREX_VERSION}_gcc${gcc_version}_${mpi_name}_$amrex_flavour" ;;
+        hypre) echo "hypre-${HYPRE_VERSION}_gcc${gcc_version}_${mpi_name}_64bit$([ $want_hypre_omp = yes ] && echo _omp)$gpu" ;;
+        amrex) echo "amrex-${AMREX_VERSION}_gcc${gcc_version}_${mpi_name}_$amrex_flavour$gpu" ;;
     esac
 }
 
@@ -223,6 +297,8 @@ code_version() {        # sets code_id (a commit, with "-changed" if files diffe
 # cores: neighbouring ranks side by side, $2 cores each. -x hands the settings to the other nodes.
 placement() {           # $1: ranks in all, $2: threads per rank, $3: nodes.  Empty if it does not divide evenly
     local places=$(( $3 * ${SOCKETS_PER_NODE:-0} ))
+    # fewer ranks than sockets, as with one GPU: nothing to spread, leave the cores free
+    if [ $want_gpu = yes ] && [ "$1" -lt $places ]; then echo "--bind-to none -x OMP_NUM_THREADS"; return; fi
     [ $places -gt 0 ] && [ $(( $1 % places )) = 0 ] || return 1
     [ $(( $1 / places * $2 )) -le $(( CORES_PER_NODE / SOCKETS_PER_NODE )) ] || return 1
     echo "--map-by ppr:$(( $1 / places )):socket:PE=$2 --bind-to core --report-bindings -x OMP_NUM_THREADS -x OMP_PLACES -x OMP_PROC_BIND"

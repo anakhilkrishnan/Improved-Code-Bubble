@@ -2,7 +2,7 @@
 # Show what build.sh would use on this machine, and why. Changes nothing and runs no program of ours.
 #
 #   Tools/check.sh              for the MPI-only build
-#   Tools/check.sh omp prof     for another flavour (words: mpi, omp, omp-hypre, prof)
+#   Tools/check.sh omp prof     for another flavour (words: mpi, omp, omp-hypre, gpu, gpu-omp, prof)
 #
 # MACHINE=<name> reads Tools/machines/<name>.sh instead of finding the machine by itself.
 
@@ -17,6 +17,11 @@ code_version
 say "machine       $machine ($(hostname))"
 say "compiler      GCC $gcc_version"
 say "MPI           $mpi_name in $mpi_bin"
+[ $want_gpu = no ] || {
+    say "CUDA          $cuda_version in $CUDA_HOME, for GPU generation $GPU_ARCH"
+    say "GPU jobs      partition ${JOB_PARTITION:-?}, $GPUS_PER_NODE GPUs and $CORES_PER_NODE cores per node, options: ${JOB_OPTIONS:-none}"
+    # what Slurm says, to compare with the line above
+    if command -v sinfo > /dev/null; then sinfo -h -o "%P  %D nodes  %c cores  %G" 2>/dev/null | grep -i gpu | sort -u | sed 's/^/              Slurm: /'; fi; }
 say "code          $code_id"
 say "flavour       $flavour"
 say "needs         AMReX $AMREX_VERSION, hypre $HYPRE_VERSION"

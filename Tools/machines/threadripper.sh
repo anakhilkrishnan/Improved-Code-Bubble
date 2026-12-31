@@ -18,3 +18,9 @@ CORES_PER_NODE=32
 SOCKETS_PER_NODE=1
 LAUNCHER=mpirun
 TEST_INPUTS=small       # size of the case for build.sh --test-run
+
+# ---- GPU: flavours gpu and gpu-omp, if nvcc is in the PATH ----
+if command -v nvcc > /dev/null; then GPU_ARCH=89; fi    # 89: RTX Ada, guessed from the computer's name (86: RTX A, 80: A100)
+GPU_AMREX_VERSION=26.12
+GPU_HYPRE_VERSION=3.1.0
+GPUS_PER_NODE=1

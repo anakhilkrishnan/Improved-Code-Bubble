@@ -8,6 +8,7 @@ MACHINE=$2; nodes=$3 list=$4
 shift 4
 programs=("$@")
 load_machine
+if gpu_program "${programs[0]}"; then use_gpu_nodes; fi
 load_env || die "load_env of $machine failed"
 run_env
 export NPFLAG=-n OMP_PLACES=cores OMP_PROC_BIND=close
@@ -17,6 +18,7 @@ results=$top/Exec/results-$listname-$machine
 mkdir -p "$results" || die "cannot make $results"
 cp "$list" "$results/list.txt"
 touch "$results/compare.txt"
+[ $want_gpu = no ] || nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader | tee "$results/gpus.txt"
 rows=() caseruns=()
 summary() { "$top/Tools/run_table.sh" "${rows[@]}" > "$results/summary.txt"; }
 
@@ -40,9 +42,10 @@ while read -r word a b c d e rest; do
                 EXE=$(printf '%s\n' "${programs[@]}" | grep -F "$dir/" | grep -E "$(program_pattern "$a")") OMP_NUM_THREADS=$d
                 MPIRUN="$LAUNCHER $(placement "$b" "$d" "$nodes")"
                 export EXE OMP_NUM_THREADS MPIRUN
+                gpu=""; [ $want_gpu = no ] || gpu=$(gpu_settings "$a")
                 # stdin: mpirun must not read the rest of the list
                 # shellcheck disable=SC2086
-                tests/run_test.sh "$inputs" "$b" "$name" $settings $rest < /dev/null || {
+                tests/run_test.sh "$inputs" "$b" "$name" $gpu $settings $rest < /dev/null || {
                     failed=$((failed + 1)); tail -5 "$run/stdout.txt" 2>/dev/null; }
                 cp "${EXE%.exe}.build.txt" "$run/" 2>/dev/null
             fi

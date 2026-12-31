@@ -185,6 +185,17 @@ The job scripts add them to the run's copy of the inputs file (`gpu_settings` in
 
 Of category 3 in `docs/r3-gpu-scan.md`: finding cut cells and filling their record, computing the fits (not applying them, section 7), the matrix rows, the forces, the modal analysis, `Algoim`; and section 4.5. Most of these loops read fields that the GPU has just written. The memory pages travel to the CPU and back each time, which is slow. **So the first GPU runs will be correct, not fast.** `gpu-omp` gives these loops threads.
 
+### 6.6 If the first runs fail
+
+| what you see | likely cause | what to do |
+|---|---|---|
+| `Tools/check.sh gpu` stops with "the environment … could not be loaded" | a module or path in `load_env_gpu` | compare with your `env-*.sh`; correct `Tools/machines/<name>.sh` |
+| `sbatch` refuses the job | partition or options | `Tools/check.sh gpu` shows Slurm's GPU partitions; correct `GPU_PARTITION`, `GPU_JOB_OPTIONS`, `GPU_CORES_PER_NODE` |
+| `mpirun` cannot start on the nodes | NVIDIA's Open MPI and Slurm | `GPU_LAUNCHER` in the machine file; how do your present GPU jobs start their ranks? |
+| `Segfault in kernel`, `illegal memory access`, or a crash with a `Backtrace` file | a kernel reads CPU memory (section 9.2), or a CPU loop runs before the GPU has finished | send me the run's folder |
+| `Out of gpu memory`, `cudaMalloc` or `cudaErrorMemoryAllocation` | fields and hypre together do not fit | more GPUs, or a smaller case first |
+| hypre needs more iterations than on the CPU, or does not converge | the coarsening uses the GPU's random numbers, so the coarse grids differ a little | a few iterations are normal; many are not: send me `log` |
+
 ## 7. Step 4: the fits near the interface
 
 ### 7.1 The idea
@@ -281,7 +292,7 @@ So the GPU version differs from the CPU version no more, and mostly far less, th
 
 ### 9.3 With NVIDIA's compiler
 
-nvcc 12.9 for the A100 compiles all source files with the strict checks of section 3. With the toolkit's `gpu prof` flavour the program also links, with AMReX 26.12 and hypre 3.1.0, both built with CUDA. Started here, it finds all its libraries and stops with AMReX's message that there is no CUDA driver.
+nvcc 12.9 for the A100 compiles all source files with the strict checks of section 3. With the toolkit's flavours `gpu prof` and `gpu-omp prof` both programs also link, with AMReX 26.12 and hypre 3.1.0, both built with CUDA. Started here, it finds all its libraries and stops with AMReX's message that there is no CUDA driver.
 
 (One exception, corrected in 0059: commit `9d647b8`, entry 0058, does not compile for CUDA. `gridCover` had become a kernel after my last check, in a private function.)
 
