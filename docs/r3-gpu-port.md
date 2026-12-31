@@ -253,14 +253,14 @@ The arithmetic of the passes is the old one, operation by operation, so the CPU'
 
 None of these was changed, because each would change results or is not ours to decide.
 
-- **`ComputeMasks` builds the mask of the z faces with the cell below in y:** `pmask(i,j-1,k)` where the x and y versions suggest `pmask(i,j,k-1)`. This function is only used for some restarts and set-ups.
+- **`ComputeMasks` builds the mask of the z faces with the cell below in y:** `pmask(i,j-1,k)` where the x and y versions suggest `pmask(i,j,k-1)`. It is so in the authors' original code too (`Original_Src/incFSI/incFSI_interface.cpp`, line 3554), and looks like a copy of the y version. The function sets the masks of the levels below the finest, in every step, and those of a new grid; on the finest level `GhostCellIdentification` sets the right ones. The interface lies on the finest level, so the faces concerned are under finer cells, whose averages replace their values. I therefore expect no effect on results, but have not tested it. A question for the authors.
 - **The kinetic energy** in `Data.dat` uses `dx[0]*dx[1]*dx[1]` as the volume of a cell. The same number as long as cells are cubes.
 - **`queryMinMax`** computes its maximum from the minimum found so far. Nothing calls it.
 - **Two or more ghost layers outside the domain** (`PhysicalBCFill`): on the low side the outer layer is computed from the inner one before that is set. The interpolation that asks for them uses one layer only.
 
 ## 9. How it was checked
 
-All of this was done after steps 1 and 2 (0058) and again after step 4 (0059).
+The three cases below were run after steps 1 and 2 (0058) and again after step 4 (0059), both on the CPU and as the GPU version. The other settings of the fits were run after step 4.
 
 ### 9.1 On the CPU
 
@@ -288,11 +288,11 @@ The largest difference in the last checkpoint, relative to the field's largest v
 
 So the GPU version differs from the CPU version no more, and mostly far less, than two CPU runs with different numbers of ranks differ from each other. hypre took the same number of iterations in every solve that I compared.
 
-**What this cannot show:** CPU and "GPU" share one memory here, so a kernel that reads a CPU pointer works in this test and would crash on a real GPU. Against that there are the CUDA compiler's two strict checks, which are on in our build, and a search through all kernels by eye. If the first real run crashes with *"Segfault in kernel"* or *"illegal memory access"*, this is the first suspect; please send me the `Backtrace` file.
+**What this cannot show:** CPU and "GPU" share one memory here, so a kernel that reads a CPU pointer works in this test and would crash on a real GPU. Against that there are the CUDA compiler's two strict checks, which are on in our build, and the list of everything that the kernels take along (section 9.3). If the first real run crashes with *"Segfault in kernel"* or *"illegal memory access"*, this is the first suspect; please send me the `Backtrace` file.
 
 ### 9.3 With NVIDIA's compiler
 
-nvcc 12.9 for the A100 compiles all source files with the strict checks of section 3. With the toolkit's flavours `gpu prof` and `gpu-omp prof` both programs also link, with AMReX 26.12 and hypre 3.1.0, both built with CUDA. Started here, it finds all its libraries and stops with AMReX's message that there is no CUDA driver.
+nvcc 12.9 for the A100 compiles all source files with the strict checks of section 3. With the toolkit's flavours `gpu prof` and `gpu-omp prof` both cases also link, with AMReX 26.12 and hypre 3.1.0, both built with CUDA. Started here, the program finds all its libraries and stops with AMReX's message that there is no CUDA driver.
 
 (One exception, corrected in 0059: commit `9d647b8`, entry 0058, does not compile for CUDA. `gridCover` had become a kernel after my last check, in a private function.)
 
