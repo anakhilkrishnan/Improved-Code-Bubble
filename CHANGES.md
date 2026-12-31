@@ -906,9 +906,10 @@ Each entry gives:
 - **The check looks into the library:** a hypre configured with OpenMP but compiled without `-fopenmp` has no threaded loop and gives no warning (`docs/r3-openmp.md`, 12.1). It is refused now.
 - **`Tools/submit_test.sh`** says so when it compares two runs of such a program at more than 2 threads: they differ in the last digits.
 - **Effect on results:** none for the other flavours. With this one, results change at round-off with the number of threads, and from 3 threads on from run to run, as noted in `docs/r3-openmp.md`, 12.2.
-- **Checked by Claude** (local, 2 cores, 1 rank):
+- **Checked by Claude** (local, 2 cores, 1 rank unless noted):
   - All three version pairs build: 24.11 / 2.32.0, 26.04 / 2.30.0, 26.09 / 3.1.0.
   - `drop-small` at 1 thread: identical to a build with hypre without OpenMP, all three pairs.
   - `drop-small`, 2 threads against 1 (26.04 and 26.09): at most 4e-11 in the pressure. `wall-small` (26.04), both hypres at 2 threads: at most 4e-7 in pressures of about 100.
   - 64-bit numbers with threads (26.04): rows from 3,000,000,000 (`hypre.first_row`) and from 0 identical at 2 threads.
-- **Not tested:** the clusters and the Threadripper; more than 1 rank with this hypre; speed (no change expected against the OpenMP hypre you built by hand).
+  - 2 ranks (24.11 / 2.32.0), `drop-small`: identical at 1 thread; 2 × 2 against 2 × 1 at most 4e-11 in the pressure; 2 × 2 with rows from 3,000,000,000 and from 0 identical.
+- **Not tested:** the clusters and the Threadripper; more than 2 ranks with this hypre; speed (no change expected against the OpenMP hypre you built by hand).
