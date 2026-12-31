@@ -497,6 +497,10 @@ private:
 	amrex::Real PB_0, PB = 0.0, R_o0, R_i0, p_inf, R_i = 0.0, R_o = 0.0;
 	amrex::Real P_Max_Error = 0.0, P_L2_Error = 0.0, U_Max_Error = 0.0, U_L2_Error = 0.0,
 	            V_Max_Error = 0.0, V_L2_Error = 0.0, W_Max_Error = 0.0, W_L2_Error = 0.0;
+	//! how far ErrorFile has solved the Rayleigh-Plesset equation in this run: the time, the radius and its rate, and
+	//! the outer radius in the last stage. The first call of a run starts at t = 0, later calls go on from here.
+	//! Not in the checkpoints: a restart solves from t = 0 once
+	amrex::Real RP_t = 0.0, RP_R = 0.0, RP_y = 0.0, RP_R_outer = 0.0;
 
 	//! time varying pressure condition on drop
 	//! default values zeros => const pressure

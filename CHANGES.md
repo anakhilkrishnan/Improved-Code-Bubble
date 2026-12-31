@@ -938,3 +938,20 @@ Each entry gives:
 - **Effect on results:** none (no change in `Src/`).
 - **Checked by Claude** (local): the same numbers as `chk_diff.py` (same boxes) and `chk_layout_diff.py` (other boxes, 6 levels); a single flipped bit in a valid cell and in a ghost cell, a shortened file and missing checkpoints are reported as such; a list with all outcomes, submitted twice.
 - **Not tested:** GCC 8.3, checkpoints of the `-medium` size.
+
+## 0056: `ErrorFile` continues its Rayleigh–Plesset solve instead of starting at t = 0 in every step (2026-12-31)
+
+- **Commit:** "ErrorFile: continue the Rayleigh-Plesset solve", on `main`
+- **Item:** your request of 2026-12-31; part of R1-6.
+- **Files:** `Src/incFSI/incFSI_interface.cpp` (`ErrorFile`), `Src/incFSI/incFSI.H`; `PROGRESS.md`; `CHANGES.md`.
+- **Before:** every call solved the equation from t = 0 to the present time with steps of 1e-5, on every rank. At t = 2.45 that is 245,000 steps of seven stages, of which about 12 are new.
+- **Now:** four variables of the class (`RP_t`, `RP_R`, `RP_y`, `RP_R_outer`) keep where the last call stopped, for as long as the run lives. The first call starts at t = 0, later ones continue. They are not in the checkpoints: a restarted run solves from t = 0 once.
+- **`do ... while` became `while`:** the last call may already have passed the present time (time steps shorter than 1e-5). The old loop would then take one step too many. `RP_R_outer` is kept because the lines after the loop use its last value.
+- **Nothing else changed:** the coefficients, the step of 1e-5, where the solve stops, and when `Data.dat` is written.
+- **Effect on results:** none, bit for bit. The steps are the same ones, each done once.
+- **Expected gain:** `ErrorFile` was 87 s of 2,853 s (3 %) in case 1 from t = 2.44 to 2.47, equal on all 768 ranks. Its share grew with the simulated time; now it does not.
+- **Checked by Claude:**
+  - The solve alone, old and new code cut from the source files, 5 parameter sets (those of the tests, of two of your input files, an oscillating pressure), 33,000 calls with time steps from 1e-8 to 1e-2, also starting late as after a restart: all eight values identical in every call. With `do ... while` kept, 2,903 of 3,000 calls with short steps would differ.
+  - The solver (2 ranks, AMReX 24.11): `drop-small`; `drop-small` restarted at step 5; `drop-film` with 30 time steps below 1e-5. Checkpoints with ghost cells, `Data.dat` and modes identical to the version before.
+  - Time of one solve at t = 2.456: 0.13 s before, 8e-7 s now.
+- **Not tested:** a long production run; the total gain there is an expectation.

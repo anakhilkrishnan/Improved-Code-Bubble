@@ -113,7 +113,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [ ] **R1-2** FillPatch: persistent temporaries, no redundant exchanges, in-place fill on level 0 (1 % at test size; larger at production size; needs a verify run)
 - [ ] **R1-4** Mask sweeps: label the layers from the band only; recompute coarse-level masks only where needed (list order kept)
 - [ ] **R1-7** Remove halo exchanges whose result is never used (exchanges 1.3 % at test size)
-- [ ] **R1-6** Per-step diagnostics: fuse the sweeps; continue the `ErrorFile` ODE from its last state (0.1 % at test size)
+- [ ] **R1-6** Per-step diagnostics: fuse the sweeps; ~~continue the `ErrorFile` ODE from its last state~~ (0056)
 - [ ] **R1-5** Cache the coarse/fine mask per level, rebuilt only at regrid (`makeFineMask`) (< 0.1 % at test size). The Poisson solve's masks are kept since 0022 (R1-8); the other call sites still rebuild theirs
 - [ ] Hygiene: apply the conventions C1–C18 (`docs/round-0.5-portability-conventions.md`) in every function a Round 1 patch touches
 - [x] **R1-10** ~~Spherical-harmonic modal analysis~~ (0017, records in 0018): 2.4 % on one rank, 29 % at np = 8 and 60 % at np = 96 after 0014 (133 s on one rank while the other ranks wait); after 0017, 1.3 s on the slowest rank at np = 96 and the run 221.6 s → 90.6 s. Your decisions: bitwise identical output (2026-12-09), relaxed for the modes files by your decision of 2026-12-15 (distributed QR); `write_modes_i` is up to the user. Taken up on 2026-12-13, before R1-1b. Design note: `docs/r1-10-modal-analysis.md`.
@@ -179,7 +179,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~**Case 1** from a checkpoint before the NaN, with the check at 1~~ (2026-12-30, `Exec/results-case1/`): 210 steps without a NaN; the dropped cells lie beside the cells where the old runs stopped; the needles come back on the finer grid
     - [x] ~~The same restart with three levels, check at 0 and at 1~~ (2026-12-30): with 0 it stops in the authors' cell at step 5027, with 1 it finishes
     - [ ] `ghost.singular_check = 1` as the code's default: not yet (your decision, 2026-12-31). The code keeps 0; our tests run with 1. To be changed once other tests have shown repeatedly that it behaves
-- [ ] **`ErrorFile` solves the bubble equation from t = 0 in every step** (3 % of case 1, growing with time). Continuing from the last step would give the same numbers. On hold: you are looking into it (2026-12-31)
+- [x] ~~**`ErrorFile` solves the bubble equation from t = 0 in every step** (3 % of case 1, growing with time)~~ (your decision, 2026-12-31; 0056): a run solves from t = 0 once, then continues; same numbers. Left as they are, your decision: the solve stops at its first own step at or after the solver's time, and `Data.dat` shows the previous step's values
 - [x] ~~**Build toolkit**~~ (0052, `Tools/README.md`): one command per machine, plain `make` unchanged
   - [ ] **Your first builds** with `Tools/build.sh` on Param Pravega, Rudra and the Threadripper, and one test job on each (`Tools/submit_test.sh`)
   - [x] ~~An OpenMP hypre as a further flavour~~ (your decision, 2026-12-31; 0053): `Tools/build.sh omp-hypre`, with 64-bit cell numbers like the others. `omp` stays the one for testing changes of the code

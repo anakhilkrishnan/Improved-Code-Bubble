@@ -5372,13 +5372,15 @@ void incFSI::ErrorFile()
     double R, y_;
     // double R_dot, y_dot, fac1, fac2, fac3, fac4, P_i, P_o, MU;
     double R_dot, y_dot, fac1, fac4, MU;
-    t_ = 0.0;
-    R = R_i0;
-    y_ = 0.0;
-    double R_outer;
+    //! continue from where the last call of this run stopped (the first one starts at t = 0)
+    t_ = RP_t;
+    R = (RP_t > 0.0) ? RP_R : R_i0;
+    y_ = RP_y;
+    double R_outer = RP_R_outer;
     // double log_fac;
     MU = Mu;
-    do
+    //! not do ... while: the last call may already have passed this time, then no step is needed
+    while (t_ < F_T)
     {
         // copy initial data
         RK[0] = y_;
@@ -5422,7 +5424,11 @@ void incFSI::ErrorFile()
             R_dot_dot_i += B_RK[stage] * ERK[0][stage] / dt_;
         }
         t_ = Initial_t_ + dt_;
-    } while (t_ < F_T);
+    }
+    RP_t = t_;
+    RP_R = R;
+    RP_y = y_;
+    RP_R_outer = R_outer;
 
     R_i = R;
     R_o = pow((R * R * R + R_o0 * R_o0 * R_o0 - R_i0 * R_i0 * R_i0), 1.0 / 3.0);
