@@ -1184,3 +1184,21 @@ Each entry gives:
 - **Checked by Claude:**
   - `drop-small`, 2 steps, 1, 2 and 3 threads with blocks of 1,024: the same files `Output/modes`, byte for byte.
   - The step takes 0.44 instead of 0.74 s on one core, and 0.34 s with two threads.
+
+## 0070: hypre keeps its transposes on GPUs; the third list of GPU runs (2027-01-02)
+
+- **Commit:** "hypre on GPUs: keep the transposes of the interpolation; list gpu-3", on `main`
+- **Item:** your second GPU runs, 2027-01-02; R3-15.
+- **Read first:** `docs/r3-gpu-port.md`, sections 8.13 to 8.15, and 8.9 for the smoother.
+- **Files:** `Src/LinearSolver/HypreIJ.cpp`; new list `Tools/lists/gpu-3-after-0070.txt`; `docs/r3-gpu-port.md`, `docs/r3-gpu-scan.md`, `PROGRESS.md`, `CHANGES.md`.
+- **What:**
+  - In GPU builds hypre keeps the transposes of its interpolation matrices, as its manual advises (`hypre.bamg_keep_transpose`, default 1 there). CPU builds are as before.
+  - **The third list of GPU runs:** the medium cases with this program and smoother 18, with boxes of up to 32³, 64³ and 128³, and two runs that switch 0069 and 0070 off.
+- **Effect on results:** none in CPU builds; round-off on GPUs.
+- **Checked by Claude** (0068 to 0070 together):
+  - **The three test cases against the program before 0057** (`fae452a`), 3 steps, MPI only with 2 ranks and OpenMP with 2 × 2: checkpoints with ghost cells, plot files, `Data.dat` and modes bitwise identical.
+  - **`drop-film` with six other settings** (`ghost.cut_fit_cache` 0 and 2; `poisson.grid_cover = 0`; `poisson.index_cache = 0`; `ghost.outer_fit_patterns = 0`; `ghost.outer_fit_cache_verify = 1`), both builds: bitwise identical.
+  - **The GPU version, run on a CPU:** it agrees with the CPU version as closely as before (`drop-film` 1.9e-9, `drop-small` 1.6e-12 on 1 rank and 7.1e-13 on 2, `wall-small` 1.8e-12).
+  - **CUDA:** the toolkit builds and links both cases with CUDA 13.0 and the strict checks (`gpu-omp prof`).
+  - **Time on one core,** MPI only: no slower (note, section 10.4).
+- **Not tested:** a real GPU, so the gain is still to be measured.

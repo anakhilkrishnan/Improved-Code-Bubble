@@ -186,8 +186,12 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~Step 3: the toolkit's flavours `gpu` and `gpu-omp`~~ (0060, `docs/r3-gpu-port.md`, section 6): built and linked here with CUDA 12.9
     - [x] ~~GPU partitions and GPU types of the clusters~~ (your messages, 2027-01-01; 0062, 0063): Rudra `gpu-debug` with up to 8 GPUs, 2 A100 and 48 cores per node; Pravega V100. Pravega's partition name and cores per node are still my guess
     - [x] ~~**Your first runs on GPUs, on Rudra first**~~ (2027-01-01, note, sections 8.1 and 8.2): all 8 runs right, to round-off; 3 to 5 times slower than 96 cores, because loops on the CPU made the fields travel back and forth
-    - [ ] **Your second GPU runs,** `Tools/lists/gpu-2-after-0067.txt`: one job on one node of Rudra, about half an hour; what 0064 to 0067 bring, and four smoothers of hypre (note, section 8.8)
-    - [ ] **Your decision: hypre's smoother on GPUs** (note, section 8.9): 6, today's, is slow there; 18 (l1-Jacobi) is made for GPUs and needs about 1.6 times as many iterations. Same equations and tolerance. To be decided with the numbers of the second runs
+    - [x] ~~**Your second GPU runs**~~ (2027-01-02, note, section 8.8): all 10 runs right; 2 GPUs take 56 s (drop, as 96 cores) and 77 s (wall, 96 cores: 91 s) with hypre's smoother 18, 90 and 126 s with 6
+    - [ ] **Your decision: hypre's smoother on GPUs** (note, section 8.9): measured, 18 (l1-Jacobi) solves 4 times as fast as 6. Same equations and tolerance. My recommendation for GPU runs: 18
+    - [x] ~~Arrays that change sides go over in one piece; special rows in order; less work for one thread~~ (0068, note, sections 8.10 and 8.11): identical on the CPU
+    - [x] ~~Modal analysis: the QR in blocks, shared among threads~~ (0069, note, section 8.12): on in GPU builds, off in CPU builds
+    - [ ] **Your decision: the same in CPU builds?** (`sph_qr_block = 1024`): faster with few ranks; changes the mode coefficients by round-off
+    - [ ] **Your third GPU runs,** `Tools/lists/gpu-3-after-0070.txt`: one job on one node of Rudra, about 20 minutes; what 0068 to 0070 bring, and boxes of 64³ and 128³ (note, sections 8.14 and 8.15)
     - [x] ~~Step 4, first part: the passes of the cut-cell fits and of the outer layers, and their stencils~~ (0059, `docs/r3-gpu-port.md`, section 7): flat arrays and kernels; identical on the CPU
     - [x] ~~Step 4, second part: finding the cut cells, labelling the layers; the fits' arrays no longer move~~ (0065, note, sections 8.5 and 8.6)
     - [x] ~~Step 5: the matrix on the GPU~~ (0066, note, section 8.7): all but the rows next to the interface or another level

@@ -665,6 +665,14 @@ void HypreIJ::BoomerAMGPreconditioner()
     if (pp.query("bamg_max_coarse_size", iv)) HYPRE_BoomerAMGSetMaxCoarseSize(HYPREprecond, iv);
     if (pp.query("bamg_coarse_relax", iv)) HYPRE_BoomerAMGSetCycleRelaxType(HYPREprecond, iv, 3);
     if (pp.query("bamg_num_sweeps", iv)) HYPRE_BoomerAMGSetNumSweeps(HYPREprecond, iv);
+#ifdef INCFSI_HYPRE_ON_GPU
+    //! keep the transposes of the interpolation matrices, for the way down the levels: a product with a stored transpose
+    //! instead of a transposed product, which is slow on a GPU. hypre's manual sets this for GPUs. The same numbers, added
+    //! up in another order; some more memory
+    iv = 1;
+    pp.query("bamg_keep_transpose", iv);
+    HYPRE_BoomerAMGSetKeepTranspose(HYPREprecond, iv);
+#endif
 }
 
 } /*End namespace mycode */

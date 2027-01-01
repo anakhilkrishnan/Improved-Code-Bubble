@@ -1,0 +1,29 @@
+# Third runs on GPUs: what 0068 to 0070 bring, and larger boxes (docs/r3-gpu-port.md, sections 8.10 to 8.15). On one GPU
+# node with 2 GPUs, all with hypre's smoother 18. Compared with the CPU runs of gpu-0-reference.txt, which must still be there.
+# Needs:  Tools/build.sh gpu-omp prof
+# About 20 minutes, 25 GB while it runs; the checkpoints of the medium runs are deleted after the comparison.
+# g3: boxes of up to 32^3, as in the inputs files. b64, b128: of up to 64^3 and 128^3.
+# kt0: 32^3, without hypre's stored transposes. qr0: 32^3, the modal analysis on one thread per rank, as before
+nodes 1
+
+case Bubble-Drop tests/inputs.drop-medium PlotInt=-100000 hypre.bamg_smoother=18
+run        gpu-omp-prof   2 x 16   g3
+run        gpu-omp-prof   2 x 16   g3b64    amr.max_grid_size=64
+run        gpu-omp-prof   2 x 16   g3b128   amr.max_grid_size=128
+run        gpu-omp-prof   2 x 16   g3kt0    hypre.bamg_keep_transpose=0
+run        gpu-omp-prof   2 x 16   g3qr0    sph_qr_block=0
+roundoff   np2-t16-g3       np96-ref
+roundoff   np2-t16-g3b64    np96-ref
+roundoff   np2-t16-g3b128   np96-ref
+roundoff   np2-t16-g3kt0    np96-ref
+roundoff   np2-t16-g3qr0    np2-t16-g3
+delete-fields
+
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000 hypre.bamg_smoother=18
+run        gpu-omp-prof   2 x 16   g3
+run        gpu-omp-prof   2 x 16   g3b64    amr.max_grid_size=64
+run        gpu-omp-prof   2 x 16   g3b128   amr.max_grid_size=128
+roundoff   np2-t16-g3       np96-ref
+roundoff   np2-t16-g3b64    np96-ref
+roundoff   np2-t16-g3b128   np96-ref
+delete-fields
