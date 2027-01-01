@@ -194,7 +194,7 @@ struct OuterFitPattern
 
 #ifdef AMREX_USE_GPU
 //! The patterns' stencils and weights in GPU memory. A moving interface brings new patterns with every geometry and leaves
-//! old ones behind: several 100,000 of them, 10 KB each. The new ones of a geometry are copied over together, into one piece
+//! old ones behind: several 100,000 during a run, a few KB each. The new ones of a geometry are copied over together, into one piece
 //! of memory. A piece whose patterns have mostly been dropped is given back, and what is left of it moves to the newest
 //! piece. So at least half of the memory held is in use, and a geometry costs a transfer of its new patterns only
 class PatternStore

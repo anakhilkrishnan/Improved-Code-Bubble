@@ -10,7 +10,7 @@ This note goes with entries 0058 and later of `CHANGES.md`. The plan behind it i
 | 2 | boundary conditions, coarse/fine ghost cells, solution, cell numbers (section 4) | done |
 | 3 | `gpu` flavours in the toolkit, hypre on the GPU, first runs (section 6) | done: first runs on Rudra on 2027-01-01 (section 8.1) |
 | 4 | the fits near the interface as flat arrays; their passes as kernels (section 7); finding the cut cells (section 8.5) | done, except that the fits themselves are still computed on the CPU |
-| 5 | the matrix rows on the GPU (section 8.7) | done; the few per cent of rows next to the interface or to another level are made by the CPU |
+| 5 | the matrix rows on the GPU (section 8.7) | done; the rows next to the interface or to another level are made by the CPU |
 | 6 | the rest: modal analysis, box sizes, memory, GPU-aware MPI | open |
 
 **On the CPU nothing changes in the results:** bit for bit the same as before, with and without threads (section 10).
@@ -298,7 +298,7 @@ The arithmetic of the passes is the old one, operation by operation, so the CPU'
 
 **Computing the fits on the GPU.** The functions for it (`cutFitPoly.H`) are written so that they can run there. They need about 8 KB of scratch space per cell. The patterns of the outer layers need the direct fit's solver (`constraintLeastSquares.H`), which cannot run on a GPU as it is.
 
-## 8. The first runs on GPUs, and what was done about them (0064 to 0066)
+## 8. The first runs on GPUs, and what was done about them (0064 to 0067)
 
 ### 8.1 The results are right
 
@@ -309,7 +309,7 @@ Program `cb6d6df` (entry 0062), one node of Rudra with 2 A100 (80 GB), 2027-01-0
 | drop, small and medium | 1 GPU; 2 GPUs; 2 GPUs with 16 threads each | 7.0 × 10⁻¹¹ or less |
 | wall, small and medium | 1 GPU; 2 GPUs with 16 threads each | 2.0 × 10⁻⁸ or less |
 
-Two CPU runs with different numbers of ranks differ by as much (`docs/r3-openmp.md`): the pressure equation is solved to a relative residual of 10⁻¹² (drop) and 10⁻¹⁰ (wall), not exactly.
+Two CPU runs with different numbers of ranks differ by as much, for instance `wall-medium` with 96 × 1 against 4 × 24 by 4.7 × 10⁻⁸ (`Exec/results-openmp-2-mixes-parampravega-2026-12-31`): the pressure equation is solved to a relative residual of 10⁻¹² (drop) and 10⁻¹⁰ (wall), not exactly.
 
 ### 8.2 The time, and where it went
 
@@ -339,7 +339,7 @@ The medium cases by kind of work, in seconds:
 
 **What is a kernel already is fast.** The advection of the level set, the predictor, the passes of the fits and hypre's setup take less time on two GPUs than on 96 cores.
 
-**What runs on the CPU takes 100 times as long as on the CPU alone.** The arithmetic is the same, so it is not that. It is the memory. The fields lie in *managed* memory: GPU and CPU can both use the same address, and the driver moves the *page* (4 KB to 2 MB) that is touched to the side that touches it. Each time it stops the program, looks up the page, copies it and goes on. Labelling the layers reads the whole mask, so the whole mask moved to the CPU, and at the next kernel all of it moved back, 156 times in this run. The ghost cells outside the domain are few, but they lie in nearly every page of the boxes at the boundary, and the fills ask for them 531 times.
+**What still runs on the CPU takes 10 to 200 times as long as on 96 cores.** With 32 threads it should take 3 times as long. The arithmetic is the same, so it is not that. It is the memory. The fields lie in *managed* memory: GPU and CPU can both use the same address, and the driver moves the *page* (4 KB to 2 MB) that is touched to the side that touches it. Each time it stops the program, looks up the page, copies it and goes on. Labelling the layers reads the whole mask, so the whole mask moved to the CPU, and at the next kernel all of it moved back, 156 times in this run. The ghost cells outside the domain are few, but they lie in nearly every page of the boxes at the boundary, and the fills ask for them 531 times.
 
 **hypre's solve is the exception.** It runs on the GPU and is still slower than on 96 cores. Section 8.9.
 
@@ -364,7 +364,7 @@ Section 4.5.
 `GhostCellIdentification` is in the form *mark, count, fill* since 0057. The two marks are now small structs with an operator (`CutCellMark`, `LayerMark` in `Src/incFSI/CutCellKernels.H`), which the CPU build calls from its loop and the GPU build from a kernel. They are the old tests, word for word.
 
 - **In a GPU build** one kernel goes over the cells of all boxes (AMReX's `ParallelFor` over a list of boxes). A cell that is marked takes the next free place in a list. If the list turns out too short, the kernel runs again with a longer one; that is allowed because a mark writes the same values when it runs twice. The CPU gets the list and sorts it, box by box, into the order of the old loop. So the lists are those of the CPU build, and everything that follows from their order too.
-- **The crossings** (where the interface cuts the cell's edges, normals, curvature) are still computed on the CPU: 500 lines with many cases. They read the level set within two cells of the cut cell. In a GPU build a kernel copies these 5 × 5 × 5 values for every cut cell, 1 KB each, into pinned memory, and the 500 lines read them there, unchanged (`PsiBlocks`).
+- **The crossings** (where the interface crosses the lines to the neighbouring cells, with its normal and curvature there) are still computed on the CPU: 500 lines with many cases. They read the level set within two cells of the cut cell. In a GPU build a kernel copies these 5 × 5 × 5 values for every cut cell, 1 KB each, into pinned memory, and the 500 lines read them there, unchanged (`PsiBlocks`).
 
 ### 8.6 The arrays of the fits (0065)
 
@@ -374,11 +374,11 @@ Section 4.5.
 | bits of the stencils, interface pressure, normal stress, moments | `Pinned` | written by one side and read by the other, once |
 | the patterns of the outer layers | host arrays, and `PatternStore` in GPU memory | see below |
 
-**The patterns.** The medium drop has 440,000 different stencil patterns in use, 10 KB each. Each had two small arrays of its own in managed memory, 1.25 GB in all, and moved to the GPU page by page. Now a pattern's numbers are ordinary CPU arrays, and a new geometry's *new* patterns are copied to the GPU together, into one piece of memory. Patterns that were not used for 8 geometries are dropped as before. When more than half of a piece has been dropped, the rest of it moves to the newest piece and the memory is given back. So at most twice the memory in use is held.
+**The patterns.** During the medium drop each rank met about 220,000 different stencil patterns. Each had two small arrays of its own in managed memory, together up to 1.25 GB at a time, and they moved to the GPU page by page. Now a pattern's numbers are ordinary CPU arrays, and a new geometry's *new* patterns are copied to the GPU together, into one piece of memory. Patterns that were not used for 8 geometries are dropped as before. When more than half of a piece has been dropped, the rest of it moves to the newest piece and the memory is given back. So at most twice the memory in use is held.
 
 ### 8.7 The matrix (0066)
 
-Step 5 of the plan. On the CPU, `MLPoisson::solve` marks each cell's kind of row, counts, and fills (0057). A *regular* row is seven numbers that follow from the cell alone. An *identity* row belongs to a cell that is not fluid. A *special* row, a few per cent, lies next to a cut cell, to another level or to the domain's boundary.
+Step 5 of the plan. On the CPU, `MLPoisson::solve` marks each cell's kind of row, counts, and fills (0057). A *regular* row is seven numbers that follow from the cell alone. An *identity* row belongs to a cell that is not fluid. A *special* row lies next to a cut cell, to another level or to the domain's boundary; in the small cases these are 5 to 10 % of the rows, with up to half of all entries.
 
 The test for the kind of row is now one struct, `RowKind` (`Src/LinearSolver/DeviceRows.H`), for the CPU loop and the kernel alike. In a GPU build:
 
@@ -387,7 +387,7 @@ The test for the kind of row is now one struct, `RowKind` (`Src/LinearSolver/Dev
 3. a prefix sum over the lengths gives every row its place;
 4. kernels write the regular and identity rows, and copy the special ones to their places.
 
-hypre then gets the arrays where they are. Before, all rows were built in CPU memory and copied over, 2 GB per GPU and solve in the medium case.
+hypre then gets the arrays where they are. Before, all rows were built in CPU memory and copied over: 0.8 GB (drop) and 1.7 GB (wall) per GPU and solve in the medium cases.
 
 **The place of a row follows from its number,** so the order in which the cells come does not matter. In the CPU build the rows stand in the order of the cells. hypre sorts them by number in both cases.
 
@@ -413,7 +413,7 @@ hypre's manual lists the smoothers that it supports on GPUs: 3, 4, 6, 7, 11, 12,
 
 | `hypre.bamg_smoother` | name |
 |---|---|
-| 18 | l1-Jacobi: divide the residual by a sum over the row, which always converges |
+| 18 | l1-Jacobi: the residual divided by a sum over the row, chosen so that it needs no tuning to converge |
 | 11, 12 | two-stage Gauss–Seidel: the sweep replaced by one or two products with the lower part of the matrix |
 | 16 | Chebyshev polynomial |
 
