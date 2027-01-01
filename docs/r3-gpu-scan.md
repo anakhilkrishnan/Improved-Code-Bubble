@@ -127,7 +127,7 @@ This is the ground-up part. The cut-cell record comes first, because the fits, t
 
 Steps 1, 2 and the first half of 4 need no GPU and serve the CPU runs too.
 
-**Needed from you for step 3:** which machine has the GPUs we will use, and its CUDA, compiler and MPI modules (`module avail` is enough).
+*(Step 3 asked for the machine and its modules; you gave both, and the GPU partitions of Rudra on 2027-01-01: `docs/r3-gpu-port.md`, section 6.)*
 
 ## 9. The loops that still need threading
 

@@ -50,7 +50,7 @@ load_env_gpu() {        # from env-pravega.sh: NVIDIA's HPC SDK 23.9 (CUDA 12.2 
     export OMPI_CC=gcc OMPI_CXX=g++     # this MPI's own choice is nvc++
 }
 run_env_gpu() { ulimit -s unlimited; }
-GPU_ARCH="70 80"            # 70: V100, 80: A100. Leaving out the one that is not there halves the compile time
+GPU_ARCH=70                 # V100
 GPU_AMREX_VERSION=26.12
 GPU_HYPRE_VERSION=3.1.0
 GPU_PARTITION=gpu           # Tools/check.sh gpu shows what Slurm says about the GPU nodes

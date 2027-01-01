@@ -81,6 +81,8 @@ load_cuda() {           # the CUDA toolkit of the nvcc in the PATH
     [ -n "${CUDA_HOME:-}" ] || CUDA_HOME=$(nvcc --dryrun -c -x cu /dev/null -o /dev/null 2>&1 | sed -n 's/^#\$ TOP=//p' | head -1)
     [ -d "${CUDA_HOME:-}" ] || die "the folder of the CUDA toolkit was not found; set CUDA_HOME in load_env_gpu of Tools/machines/$machine.sh"
     CUDA_HOME=$(cd "$CUDA_HOME" && pwd -P)
+    # NVIDIA's HPC SDK has an nvcc in compilers/bin too; the toolkit is beside it, in cuda/<version>
+    [ ! -x "$CUDA_HOME/../cuda/$cuda_version/bin/nvcc" ] || CUDA_HOME=$(cd "$CUDA_HOME/../cuda/$cuda_version" && pwd -P)
     [ -x "$CUDA_HOME/bin/nvcc" ] || die "no bin/nvcc in CUDA_HOME=$CUDA_HOME"
     if [ -z "${CUDA_LIBS_FOLDERS:-}" ]; then
         CUDA_LIBS_FOLDERS=$CUDA_HOME/lib64

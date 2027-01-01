@@ -18,7 +18,10 @@ results=$top/Exec/results-$listname-$machine
 mkdir -p "$results" || die "cannot make $results"
 cp "$list" "$results/list.txt"
 touch "$results/compare.txt"
-[ $want_gpu = no ] || nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader | tee "$results/gpus.txt"
+if [ $want_gpu = yes ]; then
+    nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader | tee "$results/gpus.txt"
+    nvidia-smi topo -m >> "$results/gpus.txt"       # which cores are near which GPU
+fi
 rows=() caseruns=()
 summary() { "$top/Tools/run_table.sh" "${rows[@]}" > "$results/summary.txt"; }
 

@@ -152,11 +152,42 @@ Tools/submit_list.sh Tools/lists/gpu-1-first.txt         8 runs on one GPU node,
 
 The first build takes long: nvcc needs several times as long as g++, and AMReX and hypre are built once per compiler and CUDA version.
 
+**On Rudra, the first time.** One small run first; the rest only if that one works:
+
+```
+cd <folder of the code> && git pull
+Tools/check.sh gpu                                       must name CUDA 13.0, GCC 13.4 and partition gpu-debug
+Tools/build.sh gpu-omp prof                              the first program; downloads and builds hypre and AMReX too
+
+cd Exec/Bubble-Drop                                      one short run on one node, both GPUs, 24 cores each
+../../Tools/submit_test.sh --runs 1 --threads 24 tests/inputs.drop-small first
+```
+
+It worked if `runs/small-np2-t24-first-a/run_info.txt` says `exit: 0`. Then, from the top folder:
+
+```
+Tools/build.sh gpu prof
+Tools/build.sh prof                                      the CPU program for the comparison
+Tools/submit_list.sh Tools/lists/gpu-0-reference.txt     on CPU nodes
+Tools/submit_list.sh Tools/lists/gpu-1-first.txt         on a GPU node, when the first job has finished
+```
+
+What a GPU job may ask for on Rudra (your `sinfo` and `scontrol`, 2027-01-01). A node has 2 GPUs, 48 cores in 2 sockets, and gives at most 180 GB of memory to a job (20 GB if it does not ask):
+
+| partition | GPUs | time | |
+|---|---|---|---|
+| `gpu-debug` | 1–4 | 1 h | the default of `Tools/`: 1 or 2 nodes |
+| `gpu-small` | 10–50 | 24 h | `--partition gpu-small --nodes 5 --time 2:00:00` and more |
+| `gpu-large` | 52–200 | 12 h | |
+| `gpu-massive` | 202–400 | 6 h | |
+
+3 or 4 nodes (6 or 8 GPUs) fit none of them. A list that the hour of `gpu-debug` ends can be submitted again: finished runs are skipped.
+
 ### 6.2 What the toolkit does differently
 
 - **Environment.** `load_env_gpu` in `Tools/machines/parampravega.sh` and `rudra.sh` has the modules and paths of your two files `env-pravega.sh` and `env-rudra.sh`. FFTW and cmake are left out, because nothing here uses them. Jobs load it by themselves; you do not have to source anything.
 - **Versions.** AMReX 26.12, the latest release (you run the development branch; a release has a fixed commit, which the toolkit checks), and hypre 3.1.0. CUDA 12.2 with GCC 11.2 on Pravega, CUDA 13 with GCC 13.4 on Rudra.
-- **`GPU_ARCH`** is the generation of the GPUs: 80 for the A100. For Pravega I put `"70 80"`, because I am not sure which GPUs its nodes have (70 is the V100). Leaving out the one that is not there halves the time to compile.
+- **`GPU_ARCH`** is the generation of the GPUs: 80 for Rudra's A100, 70 for Pravega's V100. CUDA 13 no longer knows the V100, so Pravega stays with CUDA 12.
 - **AMReX** is built with `USE_GPU_RDC = FALSE`: the GPU code of each file is complete by itself, so the program links with the ordinary linker.
 - **hypre** is built with `--with-cuda --enable-mixedint` (64-bit row numbers).
 - **`Tools/nvcc_as_cxx.sh`** stands in for the compiler. Our `GNUmakefile` has one variable for the compiler; CUDA needs nvcc to compile and mpicxx to link. The script does the one or the other, so the `GNUmakefile` stays as it is.
@@ -190,8 +221,10 @@ Of category 3 in `docs/r3-gpu-scan.md`: finding cut cells and filling their reco
 | what you see | likely cause | what to do |
 |---|---|---|
 | `Tools/check.sh gpu` stops with "the environment … could not be loaded" | a module or path in `load_env_gpu` | compare with your `env-*.sh`; correct `Tools/machines/<name>.sh` |
+| a compiler process is killed on the login node | nvcc needs much memory | `Tools/build.sh --jobs 2 gpu-omp prof`; what is finished is kept |
 | `sbatch` refuses the job | partition or options | `Tools/check.sh gpu` shows Slurm's GPU partitions; correct `GPU_PARTITION`, `GPU_JOB_OPTIONS`, `GPU_CORES_PER_NODE` |
 | `mpirun` cannot start on the nodes | NVIDIA's Open MPI and Slurm | `GPU_LAUNCHER` in the machine file; how do your present GPU jobs start their ranks? |
+| `CUDA driver version is insufficient for CUDA runtime version` | the node's driver is older than CUDA 13 asks for (580), or the job got no GPU | send me the first lines of `job.<number>.out`: `nvidia-smi` prints the driver there |
 | `Segfault in kernel`, `illegal memory access`, or a crash with a `Backtrace` file | a kernel reads CPU memory (section 9.2), or a CPU loop runs before the GPU has finished | send me the run's folder |
 | `Out of gpu memory`, `cudaMalloc` or `cudaErrorMemoryAllocation` | fields and hypre together do not fit | more GPUs, or a smaller case first |
 | hypre needs more iterations than on the CPU, or does not converge | the coarsening uses the GPU's random numbers, so the coarse grids differ a little | a few iterations are normal; many are not: send me `log` |
@@ -293,6 +326,8 @@ So the GPU version differs from the CPU version no more, and mostly far less, th
 ### 9.3 With NVIDIA's compiler
 
 nvcc 12.9 for the A100 compiles all source files with the strict checks of section 3. With the toolkit's flavours `gpu prof` and `gpu-omp prof` both cases also link, with AMReX 26.12 and hypre 3.1.0, both built with CUDA. Started here, the program finds all its libraries and stops with AMReX's message that there is no CUDA driver.
+
+**With CUDA 13.0, the version on Rudra** (2027-01-01): the toolkit built hypre 3.1.0, AMReX 26.12 and both cases with `gpu-omp prof`, for the A100, with GCC 13.3. Nothing had to be changed in the code. On two cores hypre took about 11 minutes, AMReX 10 and our code 7.
 
 (One exception, corrected in 0059: commit `9d647b8`, entry 0058, does not compile for CUDA. `gridCover` had become a kernel after my last check, in a private function.)
 

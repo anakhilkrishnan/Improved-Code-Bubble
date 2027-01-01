@@ -67,8 +67,8 @@ hypre always has 64-bit cell numbers, with and without threads.
 
 | Machine | CUDA, GCC | AMReX | hypre | GPUs |
 |---|---|---|---|---|
-| Param Pravega | 12.2 (HPC SDK 23.9), 11.2 | 26.12 | 3.1.0 | code for V100 and A100 |
-| Rudra | 13 (HPC SDK 25.11), 13.4 | 26.12 | 3.1.0 | A100 |
+| Param Pravega | 12.2 (HPC SDK 23.9), 11.2 | 26.12 | 3.1.0 | V100 |
+| Rudra | 13 (HPC SDK 25.11), 13.4 | 26.12 | 3.1.0 | 2 × A100 per node; partition `gpu-debug` (at most 2 nodes, 1 hour) |
 | Threadripper, with `nvcc` in the PATH | as found | 26.12 | 3.1.0 | RTX Ada (a guess) |
 | any other with `nvcc` in the PATH | as found | as its machine file says | the same | A100, or `GPU_ARCH` in the machine file |
 

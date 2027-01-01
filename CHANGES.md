@@ -1062,3 +1062,21 @@ Each entry gives:
   - hypre built with threads, 2 threads: its threaded copy on against off, `drop-small` and `wall-small`.
   - nvcc 12.9 for the A100 and GCC 8.5 accept the changed files.
 - **Not tested:** more than 2 cores; a GPU.
+
+## 0062: GPU jobs on Rudra: partition, limits and first steps; Pravega compiles for the V100 (2027-01-01)
+
+- **Commit:** "Toolkit: Rudra's GPU partitions, Pravega's V100", on `main`
+- **Item:** your message of 2027-01-01 (Rudra first; `sinfo`, `scontrol`; Pravega has V100); R3-15.
+- **Read first:** `docs/r3-gpu-port.md`, section 6.1: the first runs on Rudra, step by step.
+- **Files:** `Tools/machines/rudra.sh`, `Tools/machines/parampravega.sh`, `Tools/common.sh`, `Tools/job_list.sh`, `Tools/README.md`; `docs/r3-gpu-port.md`, `docs/r3-gpu-scan.md`; `PROGRESS.md`; `CHANGES.md`.
+- **What:**
+  - **Rudra:** GPU jobs go to `gpu-debug` (1 to 4 GPUs, 1 hour), not to my guess `gpu`, which does not exist there. Two GPUs, all 48 cores and 180 GB of memory per node. The limits of the other partitions stand in the machine file as a comment.
+  - **Param Pravega:** code for the V100 only (`GPU_ARCH=70`), which halves nvcc's work. The partition `gpu` and 40 cores per node are still my guess there.
+  - **NVIDIA's HPC SDK** (Rudra's `nvhpc-hpcx-cuda13/25.11`) has an `nvcc` in `compilers/bin` as well. If that one names `compilers/` as its home, the toolkit is now taken from `cuda/<version>` beside it.
+  - A list on GPU nodes also records which cores are near which GPU (`nvidia-smi topo -m`, in `gpus.txt`).
+- **Effect on results:** none (no solver code).
+- **Checked by Claude:**
+  - The toolkit built hypre 3.1.0, AMReX 26.12 and both cases with CUDA 13.0 (`gpu-omp prof`, GCC 13.3). So far I had tested CUDA 12.9 only. The program starts and stops at the missing CUDA driver.
+  - The `sbatch` commands for Rudra, by `--dry-run`: both GPU lists, one small run, and 5 nodes in `gpu-small`.
+  - Both ways in which the SDK's `nvcc` may name its folder, with a mock-up of the SDK's folders.
+- **Not tested:** anything on Rudra itself; a GPU.
