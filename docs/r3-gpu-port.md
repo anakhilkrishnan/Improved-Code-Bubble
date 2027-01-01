@@ -81,7 +81,7 @@ A fine ghost cell next to a coarser level gets its pressure from 2 fine and 9 co
 
 Now the list is flat: each entry has the ghost cell, the two fine cells, where the three lines of three coarse cells begin, and the nine weights: 152 bytes. One loop runs over the entries of all boxes. The additions keep their order.
 
-**Making the list** after a regrid (`fbfCells`) runs on threads as well: the ghost cells per box and face, then the weights that are missing. Putting them into the table of weights stays serial, because it is a C++ map.
+**Making the list** after a regrid (`fbfCells`) runs on threads as well: the ghost cells per box and face, then the weights that are missing. Putting them into the table of weights stays serial, because it is a C++ map. *(Since 0061 the table holds the same plain numbers as the list, `CoarseWts`, no longer small AMReX arrays; `docs/r3-openmp.md`, section 9.3.)*
 
 ### 4.3 The solution back into the cells: `LinearSolver::getSolution`
 

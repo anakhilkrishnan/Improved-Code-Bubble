@@ -75,6 +75,15 @@ const amrex::BoxArray &MLPoisson::coarsenedGrid(const amrex::BoxArray &fgrid)
     return it->second;
 }
 
+//! the quadratic's coarse part at one c/f ghost cell: three lines of three coarse cells each. Line n starts at c[n] and runs
+//! in direction d; w[3 n + q] is the weight of its cell q. Plain numbers: no memory of their own to ask for (entry 0061)
+struct MLPoisson::CoarseWts
+{
+    int d;
+    amrex::IntVect c[3];
+    amrex::Real w[9];
+};
+
 //! R1-8: one c/f ghost cell filled by fillBoundaryFine: the ghost cell g and the fine cells a (next to g) and b (next to
 //! a) of the quadratic. Round 3, GPU step 2 (docs/r3-gpu-port.md, section 4.2): the coarse part is three lines of three
 //! cells each, starting at c[0..2] and running in direction d, with their nine weights w (copied from the weight cache
@@ -98,11 +107,13 @@ namespace
         //! reused by a new BoxArray while the entry exists
         amrex::BoxArray grid;
         amrex::BoxArray::RefID grid_id;
-        std::unordered_map<std::uint64_t, amrex::Vector<amrex::FArrayBox>> wts;
+        std::unordered_map<std::uint64_t, MLPoisson::CoarseWts> wts;
         long gen = -1;   //! R1-8: changes whenever the weights are dropped (fill lists that point to them are then rebuilt)
     };
     std::map<int, CoarseWtsCache> coarse_wts_cache;
     long coarse_wts_generation = 0;
+    //! the weights that getCoarseWts has computed since the last keepNewCoarseWts: [thread][fine level]
+    std::vector<std::vector<std::unordered_map<std::uint64_t, MLPoisson::CoarseWts>>> new_coarse_wts;
 
     //! R1-8: the c/f ghost cells that fillBoundaryFine fills on one fine level, box after box (in MFIter order). Valid
     //! for one fine grid and distribution map and one generation of the weight cache, that is until the next regrid.
@@ -117,11 +128,17 @@ namespace
     };
     std::map<int, FbfList> fbf_lists;
 
-    //! the cache holds AMReX objects (FArrayBox, BoxArray): it must be emptied inside
+    //! the caches hold AMReX objects (BoxArray, device memory): they must be emptied inside
     //! amrex::Finalize, before AMReX's memory arenas are destroyed (a static destroyed at
     //! program exit would free into a dead arena)
     bool coarse_wts_cache_registered = false;
-    void clearCoarseWtsCache() { fbf_lists.clear(); coarse_wts_cache.clear(); coarse_wts_cache_registered = false; }
+    void clearCoarseWtsCache()
+    {
+        fbf_lists.clear();
+        new_coarse_wts.clear();
+        coarse_wts_cache.clear();
+        coarse_wts_cache_registered = false;
+    }
 
     //! the cache of fine level flev, emptied first if its grid is no longer fgrid
     CoarseWtsCache &coarseWtsCache(int flev, const amrex::BoxArray &fgrid)
@@ -150,7 +167,7 @@ namespace
     }
 }
 
-const amrex::Vector<amrex::FArrayBox> &MLPoisson::getCoarseWts
+const MLPoisson::CoarseWts &MLPoisson::getCoarseWts
 (
     int flev,
     int clev,
@@ -160,17 +177,46 @@ const amrex::Vector<amrex::FArrayBox> &MLPoisson::getCoarseWts
     const amrex::Box &fdomain
 )
 {
-    CoarseWtsCache &c = coarseWtsCache(flev, fgrid);
+    //! no thread changes the cache here; an entry of these maps keeps its address when its map grows
+    const auto &known = coarse_wts_cache.find(flev)->second.wts;
     const std::uint64_t key = cwtsKey(gcell, dir);
-    auto it = c.wts.find(key);
-    if (it == c.wts.end())
+    const auto it = known.find(key);
+    if (it != known.end()) return it->second;
+    auto &own = new_coarse_wts[amrex::OpenMP::get_thread_num()][flev];
+    auto jt = own.find(key);
+    if (jt == own.end())
     {
-        it = c.wts.emplace(key, computeCoarseWts(flev, clev, dir, gcell, fgrid, fdomain)).first;
+        jt = own.emplace(key, computeCoarseWts(flev, clev, dir, gcell, fgrid, fdomain)).first;
     }
-    return it->second;
+    return jt->second;
 }
 
-amrex::Vector<amrex::FArrayBox> MLPoisson::computeCoarseWts
+void MLPoisson::prepareCoarseWts()
+{
+    const int nlevels = static_cast<int>(geom_->size());
+    for (int flev = 1; flev < nlevels; flev++)
+    {
+        coarseWtsCache(flev, (*grid_)[flev]);
+        coarsenedGrid((*grid_)[flev]);
+    }
+    new_coarse_wts.resize(std::max(1, amrex::OpenMP::get_max_threads()));
+    for (auto &own : new_coarse_wts) own.resize(nlevels);
+}
+
+void MLPoisson::keepNewCoarseWts()
+{
+    threadEach(static_cast<int>(geom_->size()), [&](int flev)
+    {
+        for (auto &own : new_coarse_wts)
+        {
+            if (own[flev].empty()) continue;
+            coarse_wts_cache.find(flev)->second.wts.merge(own[flev]);
+            own[flev].clear();
+        }
+    });
+}
+
+MLPoisson::CoarseWts MLPoisson::computeCoarseWts
 (
     int flev, // fine level
     int clev, // coarse level
@@ -217,9 +263,7 @@ amrex::Vector<amrex::FArrayBox> MLPoisson::computeCoarseWts
         return false;
     };
 
-    amrex::Vector<amrex::FArrayBox> crse_wts_vec; // The final wts
-    crse_wts_vec.reserve(3);
-    amrex::Array<amrex::Box, 3> crse_wts_arr_box; // box of above FArrayBox
+    amrex::Array<amrex::Box, 3> crse_wts_arr_box; // the cells of the three lines
     amrex::Box crse_wts_gcell_box;
     int cross_dir[2], ni = 0;
     for (int i = 0; i < AMREX_SPACEDIM; i++)
@@ -416,11 +460,8 @@ amrex::Vector<amrex::FArrayBox> MLPoisson::computeCoarseWts
         }
     }
 
-    //! create FArrayBox out of these boxes
-    for (int i = 0; i < 3; i++)
-    {
-        crse_wts_vec.emplace_back(amrex::FArrayBox(crse_wts_arr_box[i]));
-    }
+    CoarseWts crse_wts; // The final wts
+    crse_wts.d = cross_dir[shift_cross_dir];
 
     //! ref pt
     const amrex::Real *fprob_lo = (*geom_)[flev].ProbLo();
@@ -451,8 +492,8 @@ amrex::Vector<amrex::FArrayBox> MLPoisson::computeCoarseWts
     //! in shift_cross_dir for 3 boxes
     for (int i = 0; i < 3; i++)
     {
-        const amrex::Box &bx = crse_wts_vec[i].box();
-        amrex::Array4<amrex::Real> const &f = crse_wts_vec[i].array();
+        const amrex::Box &bx = crse_wts_arr_box[i];
+        crse_wts.c[i] = bx.smallEnd();
 
         int idir = cross_dir[shift_cross_dir];
         amrex::Real Xc = fprob_lo[idir] + (gcell[idir] + 0.5) * fdx[idir];
@@ -467,16 +508,11 @@ amrex::Vector<amrex::FArrayBox> MLPoisson::computeCoarseWts
 
         amrex::Vector<amrex::Real> L = LagrangeInterpolation(X, Xc);
 
-        count = 0;
-        for (amrex::BoxIterator bit(bx); bit.ok(); ++bit)
-        {
-            const amrex::IntVect &iv = bit();
-            f(iv) = L[count] * L_gcell[i];
-            count++;
-        }
+        AMREX_ALWAYS_ASSERT(bx.numPts() == 3 && bx.length(idir) == 3);
+        for (int q = 0; q < 3; q++) crse_wts.w[3 * i + q] = L[q] * L_gcell[i];
     }
 
-    return crse_wts_vec;
+    return crse_wts;
 }
 
 mycode::Stencil MLPoisson::getGhostStencil
@@ -493,17 +529,17 @@ mycode::Stencil MLPoisson::getGhostStencil
 )
 {
     INCFSI_CELL_PROFILE("MLPoisson::getGhostStencil()");
-    const amrex::Vector<amrex::FArrayBox> &cwts = getCoarseWts(flev, clev, dir, gcell, fgrid, fdomain);
+    const CoarseWts &cwts = getCoarseWts(flev, clev, dir, gcell, fgrid, fdomain);
     mycode::Stencil st;
+    st.reserve(11);   //! nine coarse cells, two fine ones
     for (int ni = 0; ni < 3; ni++)
     {
-        auto crse_bx = cwts[ni].box();
-        amrex::Array4<amrex::Real const> const &f = cwts[ni].const_array();
-        //! three cells, for the assembly on the CPU: no kernel
-        amrex::LoopOnCpu(crse_bx, [&](int i, int j, int k) noexcept
+        amrex::IntVect iv(cwts.c[ni]);
+        for (int q = 0; q < 3; q++)
         {
-            st.addToColEntry(cell_id_c(i, j, k), (8.0 / 15.0) * f(i, j, k));
-        });
+            st.addToColEntry(cell_id_c(iv), (8.0 / 15.0) * cwts.w[3 * ni + q]);
+            iv[cwts.d]++;
+        }
     }
 
     amrex::IntVect Pcell(gcell), NbrCell(gcell);
@@ -660,7 +696,7 @@ const amrex::Gpu::DeviceVector<MLPoisson::FbfCell> &MLPoisson::fbfCells(int ilev
         {
             if (cache.wts.find(cwtsKey(ghosts[m].g, ghosts[m].dir)) == cache.wts.end()) missing.push_back(m);
         }
-        std::vector<amrex::Vector<amrex::FArrayBox>> wts(missing.size());
+        std::vector<CoarseWts> wts(missing.size());
         cpuFor(static_cast<int>(missing.size()), [&](int q)
         {
             const Ghost &gh = ghosts[missing[q]];
@@ -669,7 +705,7 @@ const amrex::Gpu::DeviceVector<MLPoisson::FbfCell> &MLPoisson::fbfCells(int ilev
         for (std::size_t q = 0; q < missing.size(); q++)
         {
             const Ghost &gh = ghosts[missing[q]];
-            cache.wts.emplace(cwtsKey(gh.g, gh.dir), std::move(wts[q]));
+            cache.wts.emplace(cwtsKey(gh.g, gh.dir), wts[q]);
         }
     }
 
@@ -685,16 +721,10 @@ const amrex::Gpu::DeviceVector<MLPoisson::FbfCell> &MLPoisson::fbfCells(int ilev
         c.a.shift(gh.dir, -gh.sign);
         c.b = gh.g;
         c.b.shift(gh.dir, -2 * gh.sign);
-        const amrex::Vector<amrex::FArrayBox> &w = coarse_wts_cache.find(ilev)->second.wts.find(cwtsKey(gh.g, gh.dir))->second;
-        c.d = 0;
-        for (int ni = 0; ni < 3; ni++)
-        {
-            const amrex::Box &line = w[ni].box();
-            AMREX_ALWAYS_ASSERT(line.numPts() == 3);
-            c.d = (line.length(2) > 1) ? 2 : ((line.length(1) > 1) ? 1 : 0);
-            c.c[ni] = line.smallEnd();
-            for (int q = 0; q < 3; q++) c.w[3 * ni + q] = w[ni].dataPtr()[q];
-        }
+        const CoarseWts &w = coarse_wts_cache.find(ilev)->second.wts.find(cwtsKey(gh.g, gh.dir))->second;
+        c.d = w.d;
+        for (int ni = 0; ni < 3; ni++) c.c[ni] = w.c[ni];
+        for (int q = 0; q < 9; q++) c.w[q] = w.w[q];
         list[m] = c;
     });
     L.cells.resize(n);

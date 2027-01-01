@@ -200,7 +200,17 @@ In your profiles at 1 rank: `Interface::TubeComputeLevelSetRHS()` is 7.7 % of `d
 
 `MLPoisson::solve()_assemble` builds the matrix rows that go to hypre: 3 % of `drop-small` and 6 % of `wall-small` at 1 rank in your profiles. Since R1-8 (0022) every row is built in place in the arrays handed to hypre (`IJRowBuffer`), one row after the other, in the order of the levels, the boxes and the cells (k, then j, then i).
 
-*Since 0057 the rows are no longer appended in turns: `docs/r3-gpu-scan.md`, section 4. The rest of this section describes 0039.*
+*Since 0057 the rows are no longer appended in turns (`docs/r3-gpu-scan.md`, section 4), and since 0061 no thread waits for another one's stencils. First 0061, then the original text of 0039.*
+
+**Since 0061: no locks.** A row next to a coarser or finer level needs, for each such face, a stencil of 2 fine and 9 coarse cells. Computing one means asking AMReX which boxes cover the nine cells, then Lagrange weights. So they are kept in a table, which is emptied when the grids change.
+
+- **The problem:** after a change of the grids the table is empty, and every stencil is missing in the next assembly. They were computed inside a critical section: one thread at a time. In `wall-medium` with 4 ranks × 24 threads the first assembly of the run took 2.1 s, an ordinary one about 0.13 s (with 96 ranks: 0.13 and 0.05 s). The grids change 3 times in its 25 solves, the start included, so about 6 of the assembly's 9.0 s were spent there. The drop's fine level covers the whole domain, so it has no such faces: 1.8 s in all.
+- **Now:** during a level's assembly nobody changes the table. A thread that misses a stencil computes it into a table of its own (`gst_new`). After the level, the threads' tables are moved into the common one (`std::unordered_map::merge`: no copies), each of the 12 tables of a level by one thread. The coarse weights behind the stencils are treated in the same way (`prepareCoarseWts`, `getCoarseWts`, `keepNewCoarseWts`).
+- **Why the results cannot change:** a stencil depends only on its cell and the grids. Whoever computes it gets the same numbers, and if two threads compute the same one, both copies are equal.
+- **A second lock, inside AMReX.** Removing ours gained nothing at first. The nine weights were stored in three small `FArrayBox` objects, and in a build with the profiler AMReX counts every allocation behind a lock. They are plain numbers now (`CoarseWts`). **A rule to keep:** no `FArrayBox` per cell inside a threaded loop.
+- **hypre's copy of the rows.** `LinearSolver::assembleSystem()` hands the finished rows to hypre. Its largest part (about 60 % here), `HYPRE_IJMatrixSetValues`, runs on one thread unless `HYPRE_IJMatrixSetOMPFlag` is set; OpenMP builds set it now. Every row is given once, so the threads write different rows and the matrix is the same.
+
+**The original text (0039):**
 
 - **Plane by plane.** With threads, each box's rows are built one plane (fixed k) at a time; each plane is built by one thread into a chunk of its own (`IJRowBuffer::resetChunk`), with its own scratch rows, and the chunks are appended to the row buffer in plane order (`appendChunk`, inside `#pragma omp ordered`). The arrays hypre receives are those of the one loop: the same rows in the same order, each built by the same additions in the same order. The on- and off-rank entry counts of each row, which hypre needs for its memory, travel with the chunk and are added to the buffer's counts.
 - **What a row reads:** the masks, the cell numbers, the right-hand side and the intercept data of the cut cells (all only read), and the coarse/fine ghost stencils. Those come from a cache (per cell numbering, emptied at a regrid) that is filled on first use, as is the cache of coarse interpolation weights behind it. A stencil depends only on its cell and the grids, so whichever thread computes it first gets the same numbers.
@@ -658,8 +668,60 @@ The two MPI-only runs of each case at 32 differ by 0.1 s (drop) and 0.4 s (wall)
 | `Interface::PhaseFieldBC` | 2.0 | |
 | `FaceDivFree::interp`, `MLPoisson::fillBoundaryFine`: between levels | | 3.4 |
 
-- **The first two rows are done** (0057, `docs/r3-gpu-scan.md`), which also sorts all regions by how ready they are for the GPU. `Tools/lists/openmp-4-after-0057.txt` measures again.
+- **The first two rows are done** (0057, `docs/r3-gpu-scan.md`), which also sorts all regions by how ready they are for the GPU. Measured again below.
 - **Box sizes for the GPU:** at 4 ranks 64, 128 and 256 take the same time within 5 %, so the choice there is free.
 - **hypre's setup** hardly gains from threads in the wall (7.2 s with 96 ranks, 11–17 s with threads).
 
 **Conclusion:** correct, a small gain in one case, none in the other. No further OpenMP-only work, as you decided; the 8-node list 5 is only worth running if threads are wanted for large MPI jobs.
+
+### After 0057: the matrix rows and the cut-cell search (Param Pravega, 2026-12-31)
+
+`Exec/results-openmp-4-after-0057-parampravega-2026-12-31/`: 12 runs, 2 nodes, the same settings as before. The program is that of 0057: **0058 to 0061 are not in it.** Seconds without writing files, before → after:
+
+| ranks × threads, box | drop | wall |
+|---|---|---|
+| 96 × 1, 32 | 53.1 → 52.8 | 72.0 → 73.7 |
+| 24 × 4, 32 | 56.4 → 54.6 | 81.8 → 79.4 |
+| 4 × 24, 32 | 94.2 → **85.5** | 136.0 → **126.2** |
+| 96 × 1, 64 | 57.3 → 56.5 | 68.1 → **68.9** |
+| 16 × 6, 64 | 50.1 → **48.2** | 80.8 → 77.9 |
+| 4 × 24, 64 | 80.1 → 74.6 | 130.1 → 126.5 |
+
+- **Results as expected:** 4 × 24 against 96 × 1 differs by at most 1.0 × 10⁻¹⁰ (drop) and 4.7 × 10⁻⁸ (wall) of the field's largest value, as before.
+- **With few ranks the gain is clear** (9 % and 7 % at 4 × 24, box 32). With 96 ranks there is none: these loops were 1 to 2 s there. The wall's 1 to 2 % more is in hypre's solve and in waiting, which 0057 does not touch; the two runs were on different nodes.
+- **The fastest runs stay the same:** drop 16 × 6 with boxes of 64, now 9 % faster than the best MPI-only run; wall MPI only with boxes of 64.
+
+**The two rewritten loops** (average over the ranks, box 32):
+
+| | drop: 96 × 1 | 4 × 24 before | after | wall: 96 × 1 | 4 × 24 before | after |
+|---|---|---|---|---|---|---|
+| matrix rows | 0.6 | 4.5 | **1.8** | 1.5 | 14.0 | **9.0** |
+| cut cells and layers | 0.3 | 6.1 | **0.5** | 0.3 | 5.0 | **0.4** |
+
+The cut-cell search is done. The wall's matrix rows were not: section 9.3 tells why, and 0061 changes it.
+
+**Where the time goes now,** box 32, average over the ranks:
+
+| | drop: 96 × 1 | 4 × 24 before | after | wall: 96 × 1 | 4 × 24 before | after |
+|---|---|---|---|---|---|---|
+| hypre | 21.5 | 27.4 | 27.5 | 32.5 | 46.2 | 45.7 |
+| ghost cells and copies, with waiting | 17.0 | 15.8 | 15.8 | 23.8 | 27.1 | 27.5 |
+| threaded work | 13.2 | 19.1 | 20.6 | 16.5 | 26.6 | 35.1 |
+| work with no or little threading | 1.5 | 32.1 | **21.6** | 1.4 | 36.1 | **17.9** |
+| files | 1.2 | 1.2 | 1.2 | 1.9 | 1.8 | 1.8 |
+
+The last but one row holds every region that takes at least 6 times as long with 4 ranks as with 96. The wall's matrix rows take 5.99 times as long, so they moved to "threaded work" by a hair.
+
+**Which loops still need threads.** Of the row's 21.6 s (drop) and 17.9 s (wall), 0058 has given threads to all but these:
+
+| left | drop | wall | |
+|---|---|---|---|
+| `SpH_local_qr` (modal analysis) | 3.3 | | one large QR factorisation per rank: step 6 of the GPU plan |
+| `FaceDivFree::interp` | | 1.8 | AMReX: velocities of new fine ghost cells, one small box after the other. On a GPU it is a kernel |
+| `FabArrayBase::CPC::define` | | 1.6 | AMReX: who sends what to whom, after every regrid |
+| `AmrMesh::MakeNewGrids` and smaller ones | 0.3 | 1.5 | AMReX and hypre: new grids, set-up |
+
+- **Besides these,** two regions have threads and still scale badly at 4 × 24: the hand-over of the matrix to hypre (`assembleSystem`: 4.6 and 9.5 s, against 1.3 and 2.2 with 96 ranks), which 0061 changes, and hypre's set-up in the wall (15.5 against 7.1 s), which is hypre's own.
+- **Measured next:** `Tools/lists/profile-after-0061.txt`, 6 runs, about 10 minutes on 2 nodes.
+
+**Memory: the table shows more, but it is the nodes, not the code.** With 96 ranks each process starts about 48 MB larger than in the runs before (4 to 5 GB in all). The program of before shows the same on other nodes: list 1 on cn[174-175] had 31–46 GB (drop) and 47–67 GB (wall), lists 1b and 2 on cn[364-365] 26–43 and 42–61 GB, the new runs on cn[001-002] 31–48 and 46–66 GB. So memory can be compared only between runs on the same nodes. With 4 ranks the peak is at most 0.2 GB per rank higher (4 %), part of it from the nodes.

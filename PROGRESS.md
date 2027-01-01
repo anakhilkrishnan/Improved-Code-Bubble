@@ -175,7 +175,9 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [ ] Optional, 8 nodes: `openmp-3-more-nodes.txt`
   - [ ] **Then the GPU port** (your decision, 2026-12-31): no further OpenMP-only work; later improvements of the loops should serve both. The loops to port first: the work with no or little threading, table at the end of `docs/r3-openmp.md`, section 13
     - [x] ~~The two largest loops without enough threads: matrix assembly, cut-cell search~~ (your request, 2026-12-31; 0057): rewritten as "mark, count, fill"; identical results; one core no slower. The gain with 24 threads is for the cluster to show
-    - [ ] **Your cluster run** `Tools/lists/openmp-4-after-0057.txt`: the profile after 0057, 12 runs, about 20 minutes on 2 nodes
+    - [x] ~~**Your cluster run** `Tools/lists/openmp-4-after-0057.txt`: the profile after 0057~~ (2026-12-31; `docs/r3-openmp.md`, end of section 13): with 4 × 24, 94.2 → 85.5 s (drop) and 136.0 → 126.2 s (wall); the cut-cell search is done, the wall's matrix rows still took 9.0 s
+    - [x] ~~The wall's matrix rows: threads waited for each other after every change of the grids~~ (0061; `docs/r3-openmp.md`, section 9.3): no locks any more; hypre takes the rows with threads too. Identical results
+    - [ ] **Your cluster run** `Tools/lists/profile-after-0061.txt`: what 0058, 0059 and 0061 bring with many threads, 6 runs, about 10 minutes on 2 nodes
     - [x] ~~Which loops still need threads, and which of them are not GPU ready~~ (0057, `docs/r3-gpu-scan.md`, section 9): 29 regions, 26 of them in our code; 11 of these are not GPU ready
     - [x] ~~The scan: pretty much ready, needs reworking, and a third category~~ (0057, `docs/r3-gpu-scan.md`)
     - [x] ~~Step 1: the mechanical edits of the kernels that are pretty much ready~~ (0058, `docs/r3-gpu-port.md`, section 5): identical on the CPU, with threads too

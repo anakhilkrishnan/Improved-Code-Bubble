@@ -105,12 +105,17 @@ private:
 		const amrex::Array4<int const> *cover	/// 1 where ba covers the cell, over vbx grown by stencil_ + 1 (nullptr: use ba.contains)
 	);
 
+public:
+    //! the coarse cells and weights of the quadratic at one c/f ghost cell (defined in MLPoisson.cpp)
+    struct CoarseWts;
+private:
     /**
 	 *  get the wts for coarse cells using quadratic interpolation
 	 *  when on fine level and nbr is on coarse level
 	 */
-    //! cached (per fine level, valid while the fine BoxArray is unchanged)
-    const amrex::Vector<amrex::FArrayBox> &getCoarseWts
+    //! cached (per fine level, valid while the fine BoxArray is unchanged). Any number of threads may call it at once,
+    //! between prepareCoarseWts and keepNewCoarseWts: weights that the cache lacks go into a list of the thread's own
+    const CoarseWts &getCoarseWts
     (
         int flevel,
         int clevel,
@@ -119,8 +124,12 @@ private:
         const amrex::BoxArray &fgrid,
         const amrex::Box &fdomain
     );
+    //! before the first getCoarseWts of a solve, on one thread: the caches of this solve's grids are there
+    void prepareCoarseWts();
+    //! after a loop that called getCoarseWts: the threads' new weights join the cache
+    void keepNewCoarseWts();
     //! the actual computation (called once per ghost cell and grid)
-    amrex::Vector<amrex::FArrayBox> computeCoarseWts
+    CoarseWts computeCoarseWts
     (
         int flevel,
         int clevel,

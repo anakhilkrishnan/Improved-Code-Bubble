@@ -13,8 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
-#include <deque>
-#include <tuple>
 
 namespace mycode
 {
@@ -35,9 +33,6 @@ namespace
         amrex::Vector<std::unique_ptr<CellNumberFab>> crse, fine;   //! getTrIndex(lev, lev - 1), getTrIndex(lev, lev + 1)
         //! c/f ghost stencils (getGhostStencil) of this numbering, per [fine level][fine/coarse row][dir][side], by cell
         std::vector<std::unordered_map<std::uint64_t, Stencil>> gst;
-        //! Round 3: per level, 1 once a whole assembly of that level's rows has filled gst (no entry is erased until
-        //! the cache is rebuilt): the level's later assemblies look entries up without a lock (section 9.3)
-        std::vector<char> gst_complete;
         //! R1-8: the coarse/fine masks of these grids (built at the first solve after the cache is rebuilt)
         amrex::Vector<CFMask> cfmask;
         bool registered = false;
@@ -50,7 +45,6 @@ namespace
         tr_cache.crse.clear();
         tr_cache.fine.clear();
         tr_cache.gst.clear();
-        tr_cache.gst_complete.clear();
         tr_cache.cfmask.clear();
         tr_cache.tri.reset();
         tr_cache.grids.clear();
@@ -247,7 +241,6 @@ void MLPoisson::solve(amrex::Real Time)
             tr_cache.crse.resize(nlevels);
             tr_cache.fine.resize(nlevels);
             tr_cache.gst.assign(static_cast<size_t>(nlevels) * 12, {});
-            tr_cache.gst_complete.assign(static_cast<size_t>(nlevels), 0);
             tr_cache.cfmask.clear();
             for (int lev = 0; lev < nlevels; lev++)
             {
@@ -297,74 +290,61 @@ void MLPoisson::solve(amrex::Real Time)
     //! coarse row). R1-8: returns a reference, not a copy; it stays valid until the next call, and every caller has used
     //! it by then.
     const bool gst_cache = (tridx_p == tr_cache.tri.get());
-    //! Round 3 (docs/r3-openmp.md, section 9.3): the assembly below runs on threads. The cache and getGhostStencil's
-    //! coarse-weight cache are filled on first use. A stencil depends only on its arguments, so whichever thread computes
-    //! it gets the same numbers. Two ways to reach the cache:
-    //! - once a whole assembly of the row's level has filled the cache (gst_complete), no thread inserts during that
-    //!   level's assembly, so lookups need no lock. A cell new to the level's rows since then (the fluid mask moved) is
-    //!   computed (the coarse-weight cache inside one critical section) into the thread's own list, and added to the
-    //!   cache after the level, on one thread;
-    //! - otherwise a thread looks up and fills the cache inside one critical section.
-    //! Map elements keep their address when a map grows, so references stay valid. Without the cache each thread computes
-    //! into its own scratch stencil.
+    //! Round 3 (docs/r3-openmp.md, section 9.3): the assembly below runs on threads, without locks. While a level is being
+    //! assembled, no thread changes the cache. A stencil that it lacks (all of them after a regrid, later those of cells
+    //! that the moving interface has uncovered) is computed into a list of the thread's own, and the lists join the cache
+    //! after the level (keepNewStencils). The coarse weights behind the stencils are kept in the same way (getCoarseWts).
+    //! A stencil depends only on its arguments, so it does not matter which thread computes it. Entries of these maps keep
+    //! their address when a map grows, so references stay valid.
     const int gst_threads = std::max(1, amrex::OpenMP::get_max_threads());
+    const int gst_maps = gst_cache ? static_cast<int>(tr_cache.gst.size()) : 0;
+    std::vector<std::vector<std::unordered_map<std::uint64_t, mycode::Stencil>>> gst_new(gst_threads);
+    for (auto &own : gst_new) own.resize(gst_maps);
+    //! without the cache: each thread's latest stencil
     std::vector<mycode::Stencil> gst_scratch(gst_threads);
-    std::vector<std::deque<std::tuple<int, std::uint64_t, mycode::Stencil>>> gst_missed(gst_threads);
+    prepareCoarseWts();
     auto ghostStencil = [&](int row_lev, int flev, int clev, int dir, int side, const amrex::IntVect &gcell,
                             const amrex::BoxArray &fgrid, const amrex::Box &fdomain,
                             amrex::Array4<CellNumber const> const &cell_id_f, amrex::Array4<CellNumber const> const &cell_id_c)
         -> const mycode::Stencil &
     {
         const int tid = amrex::OpenMP::get_thread_num();
-        if (gst_cache && tr_cache.gst_complete[row_lev])
+        if (!gst_cache)
         {
-            const int ctx = (row_lev == flev) ? 0 : 1;
-            const int mi = ((flev * 2 + ctx) * 3 + dir) * 2 + side;
-            const std::uint64_t key = cellKey(gcell);
-            const auto &m = tr_cache.gst[mi];
-            auto it = m.find(key);
-            if (it != m.end()) return it->second;
-            auto &dq = gst_missed[tid];
-#ifdef AMREX_USE_OMP
-#pragma omp critical(mlpoisson_gst)
-#endif
-            dq.emplace_back(mi, key, getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c));
-            return std::get<2>(dq.back());
+            gst_scratch[tid] = getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c);
+            return gst_scratch[tid];
         }
-        const mycode::Stencil *res = nullptr;
-#ifdef AMREX_USE_OMP
-#pragma omp critical(mlpoisson_gst)
-#endif
+        const int ctx = (row_lev == flev) ? 0 : 1;
+        const int mi = ((flev * 2 + ctx) * 3 + dir) * 2 + side;
+        const std::uint64_t key = cellKey(gcell);
+        const auto &known = tr_cache.gst[mi];
+        const auto it = known.find(key);
+        if (it != known.end()) return it->second;
+        auto &own = gst_new[tid][mi];
+        auto jt = own.find(key);
+        if (jt == own.end())
         {
-            if (!gst_cache)
-            {
-                mycode::Stencil &sc = gst_scratch[tid];
-                sc = getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c);
-                res = &sc;
-            }
-            else
-            {
-                const int ctx = (row_lev == flev) ? 0 : 1;
-                auto &m = tr_cache.gst[((flev * 2 + ctx) * 3 + dir) * 2 + side];
-                const std::uint64_t key = cellKey(gcell);
-                auto it = m.find(key);
-                if (it == m.end())
-                {
-                    it = m.emplace(key, getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c)).first;
-                }
-                res = &it->second;
-            }
+            jt = own.emplace(key, getGhostStencil(flev, clev, dir, side, gcell, fgrid, fdomain, cell_id_f, cell_id_c)).first;
         }
-        return *res;
+        return jt->second;
     };
-    //! after a level: the stencils computed outside the completed cache go into it (one thread; same values in any order)
-    auto flushMissedStencils = [&]()
+    //! after a level: the threads' new stencils and weights go into the caches (moved, not copied), each map by one thread
+    auto keepNewStencils = [&]()
     {
-        for (auto &dq : gst_missed)
+        threadEach(gst_maps, [&](int mi)
         {
-            for (auto &t : dq) tr_cache.gst[std::get<0>(t)].emplace(std::get<1>(t), std::move(std::get<2>(t)));
-            dq.clear();
-        }
+            std::size_t n = 0;
+            for (const auto &own : gst_new) n += own[mi].size();
+            if (n == 0) return;
+            auto &known = tr_cache.gst[mi];
+            known.reserve(known.size() + n);
+            for (auto &own : gst_new)
+            {
+                known.merge(own[mi]);
+                own[mi].clear();
+            }
+        });
+        keepNewCoarseWts();
     };
 
     BL_PROFILE_VAR("MLPoisson::solve()_cfmask", bl_cfmask);
@@ -856,11 +836,9 @@ void MLPoisson::solve(amrex::Real Time)
                     sl.nrows = nr;
                     sl.nentries = ne + (sp.nEntries() - sl.special_entry);
                 });
-                flushMissedStencils();
+                keepNewStencils();
             }
         }
-        //! every c/f ghost stencil this level's rows need is now in the cache
-        if (gst_cache) tr_cache.gst_complete[ilev] = 1;
     }
 
     //! count: every slab's place in the arrays

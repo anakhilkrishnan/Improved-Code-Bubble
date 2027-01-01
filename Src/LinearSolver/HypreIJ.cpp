@@ -337,6 +337,11 @@ void HypreIJ::assembleSystem()
     }
     HYPRE_IJMatrixInitialize(HYPREMat_A);
 
+#ifdef AMREX_USE_OMP
+    //! hypre copies the rows into its matrix on one thread unless told otherwise. Every row is given once, so the threads
+    //! write different rows and the matrix is the same (a hypre built without threads still uses one)
+    HYPRE_IJMatrixSetOMPFlag(HYPREMat_A, 1);
+#endif
     //! all rows in one call, in the order they were set
     HYPRE_IJMatrixSetValues(HYPREMat_A, rows_.nRows(), rows_.ncols(), rows_.rows(), rows_.cols(), rows_.vals());
     HYPRE_IJVectorSetValues(HYPREVec_x, rows_.nRows(), rows_.rows(), rows_.xvals());

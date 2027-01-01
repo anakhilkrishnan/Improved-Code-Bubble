@@ -1,6 +1,6 @@
 # What is ready for the GPU, and what is not
 
-Status: 2026-12-31, at 0057. Your question: sort the code into "pretty much GPU ready" and "needs lots of reworking", see whether a third category is needed, and what gains to expect. Start with the ready part; larger problems than today's must fit.
+Status: 2026-12-31, at 0057; section 9 updated 2027-01-01 with the measurement after 0057. What has been ported since is in `docs/r3-gpu-port.md`. Your question: sort the code into "pretty much GPU ready" and "needs lots of reworking", see whether a third category is needed, and what gains to expect. Start with the ready part; larger problems than today's must fit.
 
 ## 1. The answer
 
@@ -131,6 +131,13 @@ Steps 1, 2 and the first half of 4 need no GPU and serve the CPU runs too.
 
 ## 9. The loops that still need threading
 
+**Measured after 0057** (2027-01-01; details at the end of `docs/r3-openmp.md`, section 13):
+- The two rewritten loops fell from 10.6 to 2.3 s (drop) and from 19.0 to 9.4 s (wall) at 4 × 24. About 6 s of what the wall has left were threads waiting for a lock in the 3 assemblies that follow a change of the grids; 0061 removes it.
+- 21.6 s (drop) and 17.9 s (wall) were left without threads. 0058 has threaded all of it but 3.6 and 4.9 s: the modal analysis (3.3 s, drop) and parts of AMReX.
+- **What a GPU build still does on the CPU** took about 11 s (drop) and 18 s (wall) in these runs: matrix rows, finding the cut cells, computing the fits, modal analysis, regridding, files. With 24 cores per GPU, and if everything else took no time, that would limit the gain over 96 MPI ranks to about 5 and 4 times. The wall's matrix rows are half of its 18 s, before 0061. My estimate; the first GPU runs will show the real shares.
+
+**The forecast of 2026-12-31, before the measurement:**
+
 After 0057, 29 regions above 0.2 s (at 4 × 24, drop or wall) have no or little threading. Together: 22.9 s of the drop's 95 and 18.4 s of the wall's 138.
 
 | | regions | drop, s | wall, s |
@@ -142,4 +149,4 @@ After 0057, 29 regions above 0.2 s (at 4 × 24, drop or wall) have no or little 
 
 So **11 of the 26 regions of our own code are not GPU ready.** The tables of sections 3 and 4 name them all. Steps 1 and 2 above would thread them on the way: a loop in kernel form gets its threads from `Src/Utility/ThreadFor.H`.
 
-These numbers are from before 0057. The list `Tools/lists/openmp-4-after-0057.txt` measures them again (12 runs, about 20 minutes on 2 nodes).
+These numbers are from the runs before 0057.

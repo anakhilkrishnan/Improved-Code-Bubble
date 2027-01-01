@@ -1042,3 +1042,23 @@ Each entry gives:
   - `submit_test.sh --dry-run` and `submit_list.sh --dry-run` with both clusters' machine files; the `sbatch` line of a CPU program is the same as before.
   - A small list from start to end with 1 and 2 ranks, with the GPU version that runs on a CPU (0058) in place of the CUDA program: runs, settings, table and comparison work.
 - **Not tested:** the modules and paths on the two clusters; a job on a GPU node; hypre on a GPU. **Please check in the machine files:** `GPU_PARTITION=gpu`, `GPU_JOB_OPTIONS`, `GPU_CORES_PER_NODE`. I do not know these for your clusters. `Tools/check.sh gpu` prints what Slurm says about the GPU nodes.
+
+## 0061: Matrix assembly without locks after a regrid; hypre takes the rows with threads; profile after 0057 (2027-01-01)
+
+- **Commit:** "Matrix assembly: no locks after a regrid; hypre takes the rows with threads", on `main`
+- **Item:** your results of `openmp-4-after-0057` (`Exec/results-openmp-4-after-0057-parampravega-2026-12-31/`); R3-13, R3-15.
+- **Read first:** `docs/r3-openmp.md`, section 9.3 (the change) and the end of section 13 (the results).
+- **Files:** `Src/MLPoisson/MLPoisson_solve.cpp`, `MLPoisson.cpp`, `MLPoisson.H`, `Src/LinearSolver/HypreIJ.cpp`; `Tools/lists/profile-after-0061.txt` (new); `docs/r3-openmp.md`, `docs/r3-gpu-scan.md`, `docs/r3-gpu-port.md`; `PROGRESS.md`; `CHANGES.md`.
+- **Why:** with 4 ranks × 24 threads the wall's assembly still took 9.0 s, 6 times as long as with 96 ranks. The drop's took 1.8 s. The difference: the wall has boundaries between coarse and fine grids. Each row there needs a stencil of 2 fine and 9 coarse cells. The stencils are kept until the grids change, so only the first assembly after such a change computes them. It happened 3 times in the 25 solves of this run, and the profile shows what it costs: the first assembly alone took 2.1 s, an ordinary one 0.13 s. With 96 ranks these are 0.13 and 0.05 s.
+- **What:**
+  - **No lock.** In these assemblies one thread at a time computed the stencils while the others waited. Now every thread computes what it needs into a list of its own; after each level the lists are moved into the common table.
+  - **No small AMReX arrays.** The nine weights of a stencil were three `FArrayBox` objects. In a build with the profiler, AMReX counts every such allocation behind a lock of its own, so removing our lock alone gained nothing. Now they are plain numbers (`MLPoisson::CoarseWts`), which is also what a GPU needs.
+  - **hypre copies the rows with threads.** `HYPRE_IJMatrixSetValues` uses one thread unless told otherwise, even in a hypre built with threads. `HYPRE_IJMatrixSetOMPFlag` tells it, in OpenMP builds only. This copy is the largest part of `LinearSolver::assembleSystem()` (here about 60 %), which took 4.6 s (drop) and 9.5 s (wall) at 4 × 24, against 1.3 and 2.2 s with 96 ranks.
+- **Effect on results:** none, bit for bit, for any number of threads.
+- **Time here, `wall-small`, 5 solves:** the assembly 2.5 → 2.2 s on one core. The marking stage of the one assembly that computes the stencils: 0.81 → 0.48 s on one core, 0.72 → 0.29 s with 2 threads; before, the second thread gained almost nothing. hypre's copy of the rows with 2 threads: 0.50 → 0.28 s (drop) and 0.90 → 0.51 s (wall), 9 solves. With 24 threads I expect most of about 6 s (3 × 2.1 s) to go; for the cluster to show (`Tools/lists/profile-after-0061.txt`, 6 runs, about 10 minutes on 2 nodes).
+- **Checked by Claude,** checkpoints with ghost cells, `Data.dat` and modes, every value identical:
+  - `drop-film`, `drop-small`, `wall-small` against `fae452a`: MPI only with 2 ranks (AMReX 24.11, hypre 2.32.0), OpenMP with 2 ranks × 2 threads (AMReX 26.04, hypre 2.30.0).
+  - `wall-small`: 4 threads against 1; `poisson.index_cache = 0` (no table of stencils), MPI only and with threads; `hypre.diag_offd_sizes = 0` with threads.
+  - hypre built with threads, 2 threads: its threaded copy on against off, `drop-small` and `wall-small`.
+  - nvcc 12.9 for the A100 and GCC 8.5 accept the changed files.
+- **Not tested:** more than 2 cores; a GPU.

@@ -1,0 +1,18 @@
+# The profile after 0058, 0059 and 0061: what do 4 ranks with 24 threads still lose against 96 ranks?
+# 6 runs, about 10 minutes on 2 nodes. The same runs before: Exec/results-openmp-4-after-0057-...
+# Needs:  Tools/build.sh prof ; Tools/build.sh omp-hypre prof
+nodes 2
+
+case Bubble-Drop tests/inputs.drop-medium PlotInt=-100000 ChkInt=-100000
+run        mpi-prof         96 x 1   p61
+run        omp-hypre-prof   24 x 4   p61
+run        omp-hypre-prof    4 x 24  p61
+roundoff   np4-t24-p61  np96-p61
+delete-fields
+
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000 ChkInt=-100000
+run        mpi-prof         96 x 1   p61
+run        omp-hypre-prof   24 x 4   p61
+run        omp-hypre-prof    4 x 24  p61
+roundoff   np4-t24-p61  np96-p61
+delete-fields
