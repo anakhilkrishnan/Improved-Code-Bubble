@@ -1171,3 +1171,16 @@ Each entry gives:
   - **The profile shows the parts of the assembly** in GPU builds: `MLPoisson::solve()_mark`, `_copyMask`, `_special`, `_place`.
 - **Effect on results:** bitwise identical on the CPU.
 - **Checked by Claude:** together with 0069 and 0070, see 0070.
+
+## 0069: The modal analysis can share its QR among the threads (2027-01-02)
+
+- **Commit:** "Modal analysis: QR in blocks of rows, shared among threads (default in GPU builds)", on `main`
+- **Item:** your second GPU runs, 2027-01-02; R3-15, step 6.
+- **Read first:** `docs/r3-gpu-port.md`, section 8.12.
+- **Files:** `Src/incFSI/sphModalFit.H`, `Src/incFSI/sphModalFit.cpp`, `Src/incFSI/incFSI.H`, `Src/incFSI/incFSI.cpp`, `Src/incFSI/incFSI_interface.cpp`; `docs/r1-10-modal-analysis.md`.
+- **Why:** each rank reduces its rows on one thread. With 2 ranks that took 9 of the drop's 56 s.
+- **What:** new input `sph_qr_block`. With a number above 0, each rank cuts its rows into blocks of about that many, the threads reduce the blocks, and the triangles are combined pairwise. **Default: 1024 in GPU builds, 0 (as before) in CPU builds.**
+- **Effect on results:** none in CPU builds. With blocks the coefficients change by round-off (at most 4.5e-20 in the files of `drop-small`, where the largest coefficient is 7). They are output only.
+- **Checked by Claude:**
+  - `drop-small`, 2 steps, 1, 2 and 3 threads with blocks of 1,024: the same files `Output/modes`, byte for byte.
+  - The step takes 0.44 instead of 0.74 s on one core, and 0.34 s with two threads.

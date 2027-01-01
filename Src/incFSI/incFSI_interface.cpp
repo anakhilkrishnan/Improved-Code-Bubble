@@ -6218,7 +6218,7 @@ void incFSI::SpHModalAnalysis()
 
             Eigen::VectorXd Sol;
             const int tag = amrex::ParallelDescriptor::SeqNum();
-            if (sphTreeLeastSquares(W, ncols, root, tag, globalComm, Sol))
+            if (sphTreeLeastSquares(W, ncols, root, tag, globalComm, Sol, 1.0e-10, sph_qr_block))
             {
                 if (myrank == root)
                 {

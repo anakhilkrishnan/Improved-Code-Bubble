@@ -1,8 +1,10 @@
 #include <sphModalFit.H>
+#include <ThreadFor.H>
 #include <AMReX_BLProfiler.H>
 #include <AMReX_BLassert.H>
 #include <algorithm>
 #include <utility>
+#include <vector>
 
 namespace mycode
 {
@@ -25,10 +27,47 @@ void reduceRows (Eigen::MatrixXd &T)
     Eigen::MatrixXd R = T.topRows(kk).triangularView<Eigen::Upper>();
     T = std::move(R);
 }
+
+//! reduceRows by way of blocks (docs/r3-gpu-port.md, section 8.12): each block of rows is factored on its own, then the
+//! triangles are combined pairwise in a tree. The blocks and the tree follow from the number of rows and from `block`, so
+//! every number of threads gives the same bits. A block fits into a core's cache, the whole matrix (100 MB and more per
+//! rank in a GPU run) does not
+void reduceRowsInBlocks (Eigen::MatrixXd &T, int block)
+{
+    const Eigen::Index k = T.rows();
+    const Eigen::Index m = T.cols();
+    const int nb = static_cast<int>(std::max<Eigen::Index>(1, k / std::max<Eigen::Index>(block, m)));
+    if (nb == 1)
+    {
+        reduceRows(T);
+        return;
+    }
+    std::vector<Eigen::MatrixXd> R(nb);
+    cpuForDynamic(nb, 1, [&](int b)
+    {
+        const Eigen::Index first = k * b / nb, last = k * (b + 1) / nb;
+        R[b] = T.middleRows(first, last - first);
+        reduceRows(R[b]);
+    });
+    for (int step = 1; step < nb; step *= 2)
+    {
+        cpuForDynamic((nb - step + 2 * step - 1) / (2 * step), 1, [&](int p)
+        {
+            Eigen::MatrixXd &A = R[2 * step * p], &B = R[2 * step * p + step];
+            Eigen::MatrixXd S(A.rows() + B.rows(), m);
+            S.topRows(A.rows()) = A;
+            S.bottomRows(B.rows()) = B;
+            reduceRows(S);
+            A = std::move(S);
+            B.resize(0, 0);
+        });
+    }
+    T = std::move(R[0]);
+}
 } // namespace
 
 bool sphTreeLeastSquares (Eigen::MatrixXd &W, int n, int root, int tag, MPI_Comm comm,
-                          Eigen::VectorXd &coeff, double tol)
+                          Eigen::VectorXd &coeff, double tol, int block)
 {
     int nprocs = 1;
     int rank = 0;
@@ -39,7 +78,8 @@ bool sphTreeLeastSquares (Eigen::MatrixXd &W, int n, int root, int tag, MPI_Comm
 
     {
         BL_PROFILE("SpH_local_qr");
-        reduceRows(W);
+        if (block > 0) reduceRowsInBlocks(W, block);
+        else reduceRows(W);
     }
 
     // Binary tree over the ranks, counted from root (position q = 0 is root). At the level

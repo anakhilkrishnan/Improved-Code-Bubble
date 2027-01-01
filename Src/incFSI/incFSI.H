@@ -528,6 +528,13 @@ private:
 	int sph_l;                            // number of modes
 	int write_modes_i = 10;               // write modes to file after every 'write_modes_i' iterations
 	bool sph_serial = false;              // R1-10: sph_method = serial (gather all points on one rank, pivoted QR there)
+	//! sph_qr_block: 0: each rank factors its rows at once, on one thread. > 0: in blocks of that many rows, shared among the
+	//! threads (sphModalFit.H); the coefficients then differ from those of 0 by round-off
+#ifdef AMREX_USE_GPU
+	int sph_qr_block = 1024;
+#else
+	int sph_qr_block = 0;
+#endif
 	bool sph_dump_points = false;         // R1-10 check option: write each call's points to Output/modes/<name>_points_<step>.bin
 
 	//! qty at wall

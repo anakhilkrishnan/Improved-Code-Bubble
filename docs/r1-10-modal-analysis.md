@@ -297,6 +297,7 @@ flowchart TB
 | input | default | meaning |
 |---|---|---|
 | `sph_method` | `distributed` | `distributed`: sections 8 and 10. `serial`: the serial method of section 3, with the faster rows; its files are identical, byte for byte, to those of the versions before 0017. |
+| `sph_qr_block` | 0; 1024 in GPU builds | since 0069. Above 0: each rank factors its rows in blocks of about that many, shared among its threads, instead of all at once on one thread. Changes the coefficients by round-off (`docs/r3-gpu-port.md`, section 8.12). |
 | `sph_dump_points` | 0 | 1 writes each call's points to `Output/modes/<name>_points_<step>.bin`, for the check program. It does not change the results. |
 
 **Code:**

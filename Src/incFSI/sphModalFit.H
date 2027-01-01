@@ -24,13 +24,16 @@ namespace mycode
 //!          must pass the same value
 //!   coeff  on root: the n coefficients, when the function returns true
 //!   tol    a pivot of the final triangle at or below tol times the largest one counts as zero
+//!   block  > 0: factor this rank's rows in blocks of about that many rows, which the threads share, and combine the
+//!          blocks' triangles pairwise, as the ranks' ones. 0: all rows at once, on one thread. Two values of block give
+//!          the same result up to rounding
 //!
 //! Collective over comm. Returns the same value on every rank: true if the rows of all
 //! ranks determine every coefficient (at least n rows, no pivot at or below tol times the
 //! largest); false otherwise, so that the caller can use the serial pivoted QR instead.
-//! The result depends only on the rows and on the number of ranks, never on timing.
+//! The result depends only on the rows, on the number of ranks and on block, never on timing or the number of threads.
 bool sphTreeLeastSquares (Eigen::MatrixXd &W, int n, int root, int tag, MPI_Comm comm,
-                          Eigen::VectorXd &coeff, double tol = 1.0e-10);
+                          Eigen::VectorXd &coeff, double tol = 1.0e-10, int block = 0);
 
 } // namespace mycode
 

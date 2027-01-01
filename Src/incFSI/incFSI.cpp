@@ -243,11 +243,13 @@ incFSI::incFSI()
                 sph_serial = true;
             else if (sph_method != "distributed")
                 amrex::Abort("sph_method must be distributed or serial, not " + sph_method);
+            pp.query("sph_qr_block", sph_qr_block);
             int dump = 0;
             pp.query("sph_dump_points", dump);
             sph_dump_points = (dump != 0);
             if (do_sph_modal_analysis)
                 amrex::Print() << "SpH modal analysis: " << sph_method << " least squares"
+                               << (!sph_serial && sph_qr_block > 0 ? ", in blocks of " + std::to_string(sph_qr_block) + " rows" : std::string())
                                << (sph_dump_points ? "; points written to Output/modes for tests/sph_check" : "") << "\n";
         }
     }
