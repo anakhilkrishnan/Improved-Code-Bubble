@@ -1,6 +1,6 @@
 # What is ready for the GPU, and what is not
 
-Status: 2026-12-31, at 0057; section 9 updated 2027-01-01 with the measurement after 0057. What has been ported since is in `docs/r3-gpu-port.md`. Your question: sort the code into "pretty much GPU ready" and "needs lots of reworking", see whether a third category is needed, and what gains to expect. Start with the ready part; larger problems than today's must fit.
+Status: 2026-12-31, at 0057; section 9 updated 2027-01-01 with the measurement after 0057. What has been ported since, and what the first runs on GPUs showed (2027-01-01), is in `docs/r3-gpu-port.md`, section 8. Your question: sort the code into "pretty much GPU ready" and "needs lots of reworking", see whether a third category is needed, and what gains to expect. Start with the ready part; larger problems than today's must fit.
 
 ## 1. The answer
 

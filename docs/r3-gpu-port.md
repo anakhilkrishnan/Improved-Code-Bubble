@@ -8,12 +8,14 @@ This note goes with entries 0058 and later of `CHANGES.md`. The plan behind it i
 |---|---|---|
 | 1 | the loops that were "pretty much ready" (section 5) | done |
 | 2 | boundary conditions, coarse/fine ghost cells, solution, cell numbers (section 4) | done |
-| 3 | `gpu` flavours in the toolkit, hypre on the GPU, first runs (section 6) | built and linked here; waits for the first run on a real GPU |
-| 4 | the fits near the interface as flat arrays; their passes as kernels (section 7) | the passes are done; finding the cut cells and computing the fits stay on the CPU for now |
+| 3 | `gpu` flavours in the toolkit, hypre on the GPU, first runs (section 6) | done: first runs on Rudra on 2027-01-01 (section 8.1) |
+| 4 | the fits near the interface as flat arrays; their passes as kernels (section 7); finding the cut cells (section 8.5) | done, except that the fits themselves are still computed on the CPU |
+| 5 | the matrix rows on the GPU (section 8.7) | done; the few per cent of rows next to the interface or to another level are made by the CPU |
+| 6 | the rest: modal analysis, box sizes, memory, GPU-aware MPI | open |
 
-**On the CPU nothing changes in the results:** bit for bit the same as before, with and without threads (section 9).
+**On the CPU nothing changes in the results:** bit for bit the same as before, with and without threads (section 10).
 
-**On a GPU the results should agree with the CPU's to round-off.** I have no GPU here, so this is for your first runs to confirm. I ran the GPU version of the code on a CPU instead, through another of AMReX's GPU backends (section 9.2). That tests the logic of every kernel. It does not test NVIDIA's compiler at run time, the memory of a real GPU, or speed.
+**On a GPU the results agree with the CPU's to round-off.** The first runs on real GPUs have confirmed it, for both cases and both sizes (section 8.1). They were also slow, 3 to 5 times slower than 96 CPU cores. Section 8 says why, and what has been changed since. The new version has run here on a CPU only (section 10.2); how fast it is on a GPU, your next runs will show.
 
 ## 2. One source for CPU, threads and GPU
 
@@ -49,6 +51,7 @@ These are the "mechanical edits" of the scan. Whoever adds a loop should follow 
 5. **No `exit`, `Abort` or `Print` inside.** The kernel raises a `KernelFlag`, and the CPU looks at it after the loop and stops with the same message as before.
 6. **A cell writes only what is its own.** Sums, maxima and counters over cells are reductions. A list of cells is made by *mark, count, fill* (`docs/r3-gpu-scan.md`, section 4).
 7. **The CPU waits before it reads what a kernel wrote.** Kernels run while the CPU goes on. The end of an `MFIter` loop waits by itself, and so do AMReX's own functions (`setVal`, `FillBoundary`, `ParallelCopy`, reductions). Elsewhere: `amrex::Gpu::streamSynchronize()`. In a CPU build it does nothing.
+8. **A loop on the CPU keeps its hands off the fields.** This is the lesson of the first GPU runs (section 8). A field that the CPU reads, even in a few cells, travels to the CPU and back. What a CPU loop needs, a kernel collects for it first (section 8.3).
 
 ## 4. Step 2: the loops that needed a new form
 
@@ -104,11 +107,20 @@ Now it is mark, count, fill:
 
 The numbers are the same as before, also the placeholder in cells without a number. On a GPU steps 2 to 4 are a prefix sum per box (`amrex::Scan::PrefixSum`).
 
-### 4.5 Boundary values during interpolation between levels
+### 4.5 Ghost cells outside the domain, during the fills between levels
 
-When AMReX fills a fine level from a coarser one, it asks for the ghost cells outside the domain. `PhysicalBCFill` sets them cell by cell and calls the boundary functions, so it cannot run on a GPU. In a GPU build `HostBndryFuncFab` (`Src/PhysBCFill/HostBndryFuncFab.H`) now runs the same loops on the CPU, in the same order as AMReX's CPU version. CPU builds use AMReX's class as before.
+When AMReX fills a fine level from a coarser one, it asks for the ghost cells outside the domain: a *function object* gets the field and sets them. Until 0062 this was our `PhysicalBCFill`, which went from cell to cell and called the boundary functions of `main.cpp`. In a GPU build it ran on the CPU. I had expected little of it, "these are few cells". In the first GPU run of the drop it was the largest item of all: 106 of 307 seconds.
 
-This is the simple solution, not the fast one. These are few cells, but the CPU reads and writes a field for them. Moving it to a table like 4.1 is possible; it needs care, because with more than one ghost layer a cell reads its neighbour further in, which may not be set yet (section 8).
+**Now** (entry 0064, `Src/PhysBCFill/DomainGhostFill.H`) it is kernels, in all builds. The values of the boundary functions come from a `BoundaryTable`, as in section 4.1. The formulas are the ones of the table there.
+
+**What needed care is the order.** The old loop set the cells one after the other, and a cell can use the value of its neighbour: with two or more ghost layers, the outer layer is computed from the inner one. So the result depended on the order of the cells, and we want the same numbers as before.
+
+- The old code went through 26 regions: beside the 6 faces of the domain, then the 12 edges, then the 8 corners. These follow one another as before, one kernel each.
+- Within a region, the cells that depend on each other form lines at right angles to a face. The kernel runs over the lines, all at once. Along a line it goes cell by cell, with rising index as before. So on the high side a layer uses the one that was just set, and on the low side what was there before (section 9).
+- A cell that lies outside of two or three faces gets the formula of the last one in the order xlo, ylo, zlo, xhi, yhi, zhi, as before.
+- A velocity component stored *on* a face of the domain gets the given value there. With a given gradient, the face sets nothing on itself, and the face before it in the order decides.
+
+**How it was checked:** a small test program has the old and the new code side by side. It fills random fields on random boxes that reach out of the domain, with all kinds of boundary conditions, periodic directions, 1 to 3 ghost layers and all three velocity components and cell-centred fields: 4,000 cases, 42 million values, all bits equal, with 1 thread and with 3. Then the three test cases of section 10.1. (The first version of the kernel failed this test: AMReX's regions on the high side include the points on the face, which I had overlooked.)
 
 ## 5. Step 1: file by file
 
@@ -209,14 +221,16 @@ The job scripts add them to the run's copy of the inputs file (`gpu_settings` in
 
 ### 6.4 hypre on the GPU
 
-- The matrix, both vectors, the setup and the solve are on the GPU. The rows are still built on the CPU and then copied (step 5 of the plan).
+- The matrix, both vectors, the setup and the solve are on the GPU. Since 0066 the rows are built there too (section 8.7).
 - hypre sorts the entries of each row in its own way, so sums over a row are added in another order than on the CPU. Results agree to round-off, not bit for bit.
 - Your settings (coarsening 8, interpolation 18, smoother 6) run on GPUs as the same methods.
 - For the sparse products of the setup it uses its own kernels, not NVIDIA's (`HYPRE_SetSpGemmUseVendor(0)`), which need much more memory. AMReX does the same.
 
 ### 6.5 What still runs on the CPU in a GPU build
 
-Of category 3 in `docs/r3-gpu-scan.md`: finding cut cells and filling their record, computing the fits (not applying them, section 7), the matrix rows, the forces, the modal analysis, `Algoim`; and section 4.5. Most of these loops read fields that the GPU has just written. The memory pages travel to the CPU and back each time, which is slow. **So the first GPU runs will be correct, not fast.** `gpu-omp` gives these loops threads.
+Since 0066: computing the crossings of the cut cells, the fits (not applying them), the special rows of the matrix, the interface pressure, the modal analysis, `Algoim`, and writing files. (`ComputeForces` is not called by anything.) Writing files reads whole fields, and so does `Algoim` where a run uses it for the reinitialisation. The others work on the records of the cut cells, or on what kernels have collected for them (section 8). `gpu-omp` gives these loops threads, so it is the flavour to use.
+
+The modal analysis took 8.5 of the drop's 307 s, nearly all of it for its system of equations, on one core per rank (step 6).
 
 ### 6.6 If the first runs fail
 
@@ -227,7 +241,7 @@ Of category 3 in `docs/r3-gpu-scan.md`: finding cut cells and filling their reco
 | `sbatch` refuses the job | partition or options | `Tools/check.sh gpu` shows Slurm's GPU partitions; correct `GPU_PARTITION`, `GPU_JOB_OPTIONS`, `GPU_CORES_PER_NODE` |
 | `mpirun` cannot start on the nodes | NVIDIA's Open MPI and Slurm | `GPU_LAUNCHER` in the machine file; how do your present GPU jobs start their ranks? |
 | `CUDA driver version is insufficient for CUDA runtime version` | the node's driver is older than CUDA 13 asks for (580), or the job got no GPU | send me the first lines of `job.<number>.out`: `nvidia-smi` prints the driver there |
-| `Segfault in kernel`, `illegal memory access`, or a crash with a `Backtrace` file | a kernel reads CPU memory (section 9.2), or a CPU loop runs before the GPU has finished | send me the run's folder |
+| `Segfault in kernel`, `illegal memory access`, or a crash with a `Backtrace` file | a kernel reads CPU memory (section 10.2), or a CPU loop runs before the GPU has finished | send me the run's folder |
 | `Out of gpu memory`, `cudaMalloc` or `cudaErrorMemoryAllocation` | fields and hypre together do not fit | more GPUs, or a smaller case first |
 | hypre needs more iterations than on the CPU, or does not converge | the coarsening uses the GPU's random numbers, so the coarse grids differ a little | a few iterations are normal; many are not: send me `log` |
 
@@ -259,7 +273,7 @@ One array per quantity for all cells; each cell knows where its part begins.
 
 **`LayerFits`: the cells of the outer layers.** A cell's fit depends only on the pattern of its stencil, and the patterns were already kept in a dictionary. Now a flat list has, for each cell, where its pattern's stencil and weights are. The list is made once per geometry; before, it was put together again for each of the 15 layers in each pass.
 
-**Where this lies:** on a GPU in *managed* memory, which moves to whoever reads it. The weights are written once by the CPU and then stay on the GPU. What goes back and forth in each pass is small: at most 12 numbers per cut cell.
+**Where this lies:** until 0062 in *managed* memory, which moves to whoever reads it. Since 0065 the arrays that the CPU writes once and the kernels read many times exist twice, and the others lie in CPU memory that kernels can reach (section 8.6).
 
 ### 7.3 What runs where now
 
@@ -271,8 +285,10 @@ One array per quantity for all cells; each cell knows where its part begins.
 | the 15 outer layers of each velocity pass | CPU | **GPU**, one kernel per layer |
 | interface pressure (`SetInterfacePressureVel`) | CPU | CPU: it uses the records only, no field |
 | cells with too few stencil cells (`recursive_order_drop.dat`) | CPU | CPU, the direct fit as before |
-| finding the cut cells and their crossings | CPU | CPU |
-| matrix rows, forces, modal analysis | CPU | CPU |
+| finding the cut cells; the labels of the outer layers | CPU | CPU; since 0065 **GPU** (section 8.5) |
+| the crossings in the cut cells | CPU | CPU, since 0065 from values that a kernel collects |
+| matrix rows | CPU | CPU; since 0066 **GPU**, except the special ones (section 8.7) |
+| forces, modal analysis | CPU | CPU |
 
 The arithmetic of the passes is the old one, operation by operation, so the CPU's results are the same bit for bit.
 
@@ -280,11 +296,144 @@ The arithmetic of the passes is the old one, operation by operation, so the CPU'
 
 ### 7.4 What is left of step 4
 
-- **Finding the cut cells** (`GhostCellIdentification`) reads the level set and writes the mask, once per stage. It is in the form "mark, count, fill" already (0057); its record is still filled on the CPU.
-- **Computing the fits on the GPU.** The functions for it (`cutFitPoly.H`) are written so that they can run there. They need about 8 KB of scratch space per cell.
-- **The matrix rows** next to the interface are step 5.
+**Computing the fits on the GPU.** The functions for it (`cutFitPoly.H`) are written so that they can run there. They need about 8 KB of scratch space per cell. The patterns of the outer layers need the direct fit's solver (`constraintLeastSquares.H`), which cannot run on a GPU as it is.
 
-## 8. Noticed on the way, left as it is
+## 8. The first runs on GPUs, and what was done about them (0064 to 0066)
+
+### 8.1 The results are right
+
+Program `cb6d6df` (entry 0062), one node of Rudra with 2 A100 (80 GB), 2027-01-01. The results are in `Exec/results-gpu-0-reference-rudra-2027-01-01` and `Exec/results-gpu-1-first-rudra-2027-01-01`. All eight runs ended normally. The largest difference from the CPU run in the last checkpoint, relative to the field's largest value:
+
+| case | GPU runs | largest difference from the CPU |
+|---|---|---|
+| drop, small and medium | 1 GPU; 2 GPUs; 2 GPUs with 16 threads each | 7.0 × 10⁻¹¹ or less |
+| wall, small and medium | 1 GPU; 2 GPUs with 16 threads each | 2.0 × 10⁻⁸ or less |
+
+Two CPU runs with different numbers of ranks differ by as much (`docs/r3-openmp.md`): the pressure equation is solved to a relative residual of 10⁻¹² (drop) and 10⁻¹⁰ (wall), not exactly.
+
+### 8.2 The time, and where it went
+
+Seconds for the steps, without start and end:
+
+| case | CPU | 2 GPUs, 16 threads each |
+|---|---|---|
+| `drop-small` | 23.6 (8 cores) | 46.0 |
+| `wall-small` | 30.0 (8 cores) | 28.9 |
+| `drop-medium` | 56.3 (96 cores) | 306.7 (boxes of 64³ at most: 284.8) |
+| `wall-medium` | 90.7 (96 cores) | 249.1 |
+
+The medium cases by kind of work, in seconds:
+
+| kind of work | drop: 96 cores | 2 GPUs | wall: 96 cores | 2 GPUs | ran on |
+|---|---|---|---|---|---|
+| hypre, solve | 18.5 | 44.5 | 24.7 | 68.5 | GPU |
+| hypre, setup | 4.5 | **1.6** | 8.2 | **1.9** | GPU |
+| ghost cells outside the domain | 0.4 | 105.7 | 0.0 | 2.5 | CPU |
+| cut cells: finding, labels of the layers | 0.4 | 58.8 | 0.3 | 51.7 | CPU |
+| fits: computing them | 2.4 | 27.3 | 4.0 | 49.6 | CPU |
+| matrix rows, and handing them to hypre | 2.2 | 25.9 | 3.8 | 45.7 | CPU |
+| modal analysis | 1.2 | 8.5 | – | – | CPU |
+| writing files | 1.7 | 9.4 | 3.4 | 7.6 | CPU |
+| copies between boxes and ranks | 18.3 | 12.4 | 40.7 | 12.6 | GPU |
+| everything else | 8.9 | 21.8 | 9.8 | 21.1 | GPU |
+
+**What is a kernel already is fast.** The advection of the level set, the predictor, the passes of the fits and hypre's setup take less time on two GPUs than on 96 cores.
+
+**What runs on the CPU takes 100 times as long as on the CPU alone.** The arithmetic is the same, so it is not that. It is the memory. The fields lie in *managed* memory: GPU and CPU can both use the same address, and the driver moves the *page* (4 KB to 2 MB) that is touched to the side that touches it. Each time it stops the program, looks up the page, copies it and goes on. Labelling the layers reads the whole mask, so the whole mask moved to the CPU, and at the next kernel all of it moved back, 156 times in this run. The ghost cells outside the domain are few, but they lie in nearly every page of the boxes at the boundary, and the fills ask for them 531 times.
+
+**hypre's solve is the exception.** It runs on the GPU and is still slower than on 96 cores. Section 8.9.
+
+### 8.3 The cure
+
+A field stays on the GPU. The CPU gets what it needs in one piece, collected by a kernel, and returns its results in one piece. A copy of 100 MB in one piece takes about 10 ms.
+
+`Src/Utility/HostDevice.H` has three forms for data that both sides need. In a CPU build they cost nothing: the first two are ordinary arrays, the third is the field itself.
+
+| form | where it lies | for |
+|---|---|---|
+| `Pinned<T>` | in CPU memory, at a fixed place; kernels reach it over the bus | one side writes once, the other reads once |
+| `Mirrored<T>` | twice, in CPU and in GPU memory; `upload()` copies it over | the CPU writes it once, kernels read it many times |
+| `HostCopy<FAB>` | a copy of a field in CPU memory, made by `update()` | CPU loops that read a field that seldom changes |
+
+### 8.4 Ghost cells outside the domain (0064)
+
+Section 4.5.
+
+### 8.5 Cut cells and layers (0065)
+
+`GhostCellIdentification` is in the form *mark, count, fill* since 0057. The two marks are now small structs with an operator (`CutCellMark`, `LayerMark` in `Src/incFSI/CutCellKernels.H`), which the CPU build calls from its loop and the GPU build from a kernel. They are the old tests, word for word.
+
+- **In a GPU build** one kernel goes over the cells of all boxes (AMReX's `ParallelFor` over a list of boxes). A cell that is marked takes the next free place in a list. If the list turns out too short, the kernel runs again with a longer one; that is allowed because a mark writes the same values when it runs twice. The CPU gets the list and sorts it, box by box, into the order of the old loop. So the lists are those of the CPU build, and everything that follows from their order too.
+- **The crossings** (where the interface cuts the cell's edges, normals, curvature) are still computed on the CPU: 500 lines with many cases. They read the level set within two cells of the cut cell. In a GPU build a kernel copies these 5 × 5 × 5 values for every cut cell, 1 KB each, into pinned memory, and the 500 lines read them there, unchanged (`PsiBlocks`).
+
+### 8.6 The arrays of the fits (0065)
+
+| array (`FitStore.H`) | form now | why |
+|---|---|---|
+| cells, stencils, weights of velocity and pressure, basis | `Mirrored` | written once per geometry, read in every pass |
+| bits of the stencils, interface pressure, normal stress, moments | `Pinned` | written by one side and read by the other, once |
+| the patterns of the outer layers | host arrays, and `PatternStore` in GPU memory | see below |
+
+**The patterns.** The medium drop has 440,000 different stencil patterns in use, 10 KB each. Each had two small arrays of its own in managed memory, 1.25 GB in all, and moved to the GPU page by page. Now a pattern's numbers are ordinary CPU arrays, and a new geometry's *new* patterns are copied to the GPU together, into one piece of memory. Patterns that were not used for 8 geometries are dropped as before. When more than half of a piece has been dropped, the rest of it moves to the newest piece and the memory is given back. So at most twice the memory in use is held.
+
+### 8.7 The matrix (0066)
+
+Step 5 of the plan. On the CPU, `MLPoisson::solve` marks each cell's kind of row, counts, and fills (0057). A *regular* row is seven numbers that follow from the cell alone. An *identity* row belongs to a cell that is not fluid. A *special* row, a few per cent, lies next to a cut cell, to another level or to the domain's boundary.
+
+The test for the kind of row is now one struct, `RowKind` (`Src/LinearSolver/DeviceRows.H`), for the CPU loop and the kernel alike. In a GPU build:
+
+1. a kernel marks the cells of a level. It notes the length, first guess and right-hand side of each regular and identity row, and lists the special cells with their two values of the fields;
+2. the CPU's threads build the special rows with the same code as before. The cell numbers, the coarse/fine mask and the mask come from `HostCopy`s; the first two change only with the grids, so they are copied once per grid;
+3. a prefix sum over the lengths gives every row its place;
+4. kernels write the regular and identity rows, and copy the special ones to their places.
+
+hypre then gets the arrays where they are. Before, all rows were built in CPU memory and copied over, 2 GB per GPU and solve in the medium case.
+
+**The place of a row follows from its number,** so the order in which the cells come does not matter. In the CPU build the rows stand in the order of the cells. hypre sorts them by number in both cases.
+
+### 8.8 What to expect, and what is left
+
+I have not measured the new version on a GPU. If the page moves are really the cause, the four kinds of work that ran on the CPU (ghost cells outside, cut cells, fits, matrix: 218 s of the drop, 150 s of the wall) should shrink to what the CPU part needs for its arithmetic. My estimate for that is 10 to 20 s, most of it for computing the fits. "Everything else" and the copies should shrink as well, since part of their time was the way back of the pages. Then hypre's solve is the largest item by far.
+
+**The next runs,** one job on one node of Rudra, about half an hour. The CPU runs of `gpu-0-reference.txt` must still be there, for the comparison:
+
+```
+git pull
+Tools/build.sh gpu-omp prof
+Tools/submit_list.sh Tools/lists/gpu-2-after-0067.txt
+```
+
+Left over, in the order of their weight in the first runs: hypre's solve (8.9), computing the fits on the GPU (7.4), the modal analysis's system of equations (one core per rank), writing files. Smaller things that I noticed in the profiles: the coarse/fine masks are made again about 12 times per step, all levels together, although they change only with the grids (1.7 s of the drop's 307); both GPUs of a Rudra node are attached to its first socket, while our second rank runs on the other one, so its copies take the longer way.
+
+### 8.9 hypre's solve: a question for you
+
+The smoother of the inputs files, `hypre.bamg_smoother = 6`, is a symmetric Gauss–Seidel sweep: forward, then backward. In such a sweep each unknown uses the new values of the ones before it. A CPU core does this at full speed. On a GPU hypre solves two triangular systems for it (`hypre_BoomerAMGRelaxHybridGaussSeidelDevice` in its source): the unknowns are sorted into groups that do not depend on each other, and the groups are taken one after the other. That is many small steps per sweep, and a GPU is good at few large ones.
+
+hypre's manual lists the smoothers that it supports on GPUs: 3, 4, 6, 7, 11, 12, 16 and 18. Four of them update all unknowns at once:
+
+| `hypre.bamg_smoother` | name |
+|---|---|
+| 18 | l1-Jacobi: divide the residual by a sum over the row, which always converges |
+| 11, 12 | two-stage Gauss–Seidel: the sweep replaced by one or two products with the lower part of the matrix |
+| 16 | Chebyshev polynomial |
+
+**Iterations per solve, measured here on the CPU** (small cases, 3 steps, two solves per step, 2 ranks):
+
+| smoother | `drop-small` | `wall-small` | hypre's solve on the CPU, drop and wall |
+|---|---|---|---|
+| 6, as now | 8 8 11 10 12 10 | 6 7 7 10 10 9 | 13.6 s, 24.9 s |
+| 18 | 13 14 18 16 19 16 | 11 12 11 17 17 15 | 15.0 s, 23.6 s |
+| 12 | 10 11 15 13 15 14 | 8 9 9 13 13 12 | 26.5 s, 51.4 s |
+| 11 | 11 12 16 14 17 15 | 9 10 10 14 14 13 | 22.7 s, 42.0 s |
+| 16 | 60 each, **not converged** | not run | |
+
+So 16 is out for our matrix. With 18, a solve needs about 1.6 times as many iterations, each of them cheaper; even on the CPU it costs the same time as 6. On a GPU I expect 18 to be several times faster than 6, and 12 and 11 to lie close to it. The next list measures it (`Tools/lists/gpu-2-after-0067.txt`).
+
+**One thing had to be corrected first (0067).** We keep hypre's hierarchy of coarse grids for up to 8 solves (`hypre.amg_reuse`). Smoothers 7, 8, 11 to 14 and 18 divide each row by a number that is computed with the hierarchy. When the interface has uncovered a cell since then, its row was an identity row and is a fluid row now, and the old number is far off and of the wrong sign. With 18, such solves did not converge within 30 iterations, and the program then made a new hierarchy and started again: 41 iterations instead of 19 in the drop, 38 instead of 17 in the wall. Now these numbers are computed again, for the finest level, whenever a hierarchy is used again (`refreshSmootherNorms` in `HypreIJ.cpp`). Smoother 6 stores nothing, so nothing changes for it.
+
+**This changes the way to the solution, not the equations:** the same matrix, the same right-hand side, the same tolerance. The results differ as they do between two runs with different numbers of ranks. It is one line in the inputs file. But it is a choice of the numerical method, so **the default stays at 6 until you decide.**
+
+## 9. Noticed on the way, left as it is
 
 None of these was changed, because each would change results or is not ours to decide.
 
@@ -293,11 +442,11 @@ None of these was changed, because each would change results or is not ours to d
 - **`queryMinMax`** computes its maximum from the minimum found so far. Nothing calls it.
 - **Two or more ghost layers outside the domain** (`PhysicalBCFill`): on the low side the outer layer is computed from the inner one before that is set. The interpolation that asks for them uses one layer only.
 
-## 9. How it was checked
+## 10. How it was checked
 
-The three cases below were run after steps 1 and 2 (0058) and again after step 4 (0059), both on the CPU and as the GPU version. The other settings of the fits were run after step 4.
+The three cases below were run after steps 1 and 2 (0058), again after step 4 (0059), and again after 0064 to 0067, each time both on the CPU and as the GPU version. The other settings of the fits were run after step 4.
 
-### 9.1 On the CPU
+### 10.1 On the CPU
 
 Compared with `fae452a`, the commit before entry 0057, byte by byte: checkpoints with ghost cells, plot files, `Data.dat`, modal amplitudes.
 
@@ -308,7 +457,7 @@ Compared with `fae452a`, the commit before entry 0057, byte by byte: checkpoints
 | `wall-small`, 3 steps, with plot files | identical | identical |
 | `drop-film` with other settings of the fits: `ghost.cut_fit_cache` 0, 1, 2; `grid_cover = 0`; `outer_fit_patterns = 0`; `outer_fit_cache = 0`; `outer_fit_cache_verify = 1` | identical | identical |
 
-### 9.2 The GPU version, run on a CPU
+### 10.2 The GPU version, run on a CPU
 
 AMReX can also produce GPU code for Intel's GPUs (its SYCL backend), and Intel's compiler can run such code on an ordinary CPU. I built AMReX and our code that way in a scratch folder, not in the repository, with three small changes to that copy of AMReX: it accepts the CPU as "the GPU", it allows loops that are meant for the CPU (switched off in this backend), and it does without Intel's random numbers, which we do not use. Then all kernels run through the GPU branches of AMReX and of our code: `ParallelFor` on a device queue, prefix sums, reductions, copies to and from the device, while the CPU goes on without waiting. hypre was a CPU build.
 
@@ -321,11 +470,13 @@ The largest difference in the last checkpoint, relative to the field's largest v
 | `drop-small`, the same | 2 | 7.1 × 10⁻¹³ | |
 | `wall-small`, 3 steps, 6 levels | 1 | 1.8 × 10⁻¹² | 9.0 × 10⁻¹⁰ |
 
+**After 0067,** the same comparison: `drop-film` 1.9 × 10⁻⁹, `drop-small` 1.6 × 10⁻¹² (1 rank), `wall-small` 1.8 × 10⁻¹². `drop-film` also with `poisson.index_cache = 0`, `ghost.outer_fit_patterns = 0` and `ghost.cut_fit_cache = 1`: 1.9 to 2.3 × 10⁻⁹. `drop-small` on 2 ranks with hypre's smoother 18 against the CPU run with smoother 6: 3.4 × 10⁻¹¹.
+
 So the GPU version differs from the CPU version no more, and mostly far less, than two CPU runs with different numbers of ranks differ from each other. hypre took the same number of iterations in every solve that I compared.
 
-**What this cannot show:** CPU and "GPU" share one memory here, so a kernel that reads a CPU pointer works in this test and would crash on a real GPU. Against that there are the CUDA compiler's two strict checks, which are on in our build, and the list of everything that the kernels take along (section 9.3). If the first real run crashes with *"Segfault in kernel"* or *"illegal memory access"*, this is the first suspect; please send me the `Backtrace` file.
+**What this cannot show:** CPU and "GPU" share one memory here, so a kernel that reads a CPU pointer works in this test and would crash on a real GPU. Against that there are the CUDA compiler's two strict checks, which are on in our build, and the list of everything that the kernels take along (section 10.3). If the first real run crashes with *"Segfault in kernel"* or *"illegal memory access"*, this is the first suspect; please send me the `Backtrace` file.
 
-### 9.3 With NVIDIA's compiler
+### 10.3 With NVIDIA's compiler
 
 nvcc 12.9 for the A100 compiles all source files with the strict checks of section 3. With the toolkit's flavours `gpu prof` and `gpu-omp prof` both cases also link, with AMReX 26.12 and hypre 3.1.0, both built with CUDA. Started here, the program finds all its libraries and stops with AMReX's message that there is no CUDA driver.
 
@@ -335,7 +486,9 @@ nvcc 12.9 for the A100 compiles all source files with the strict checks of secti
 
 What the kernels take along was also listed automatically, by type, for all 89 kernels: numbers, boxes, small arrays, array descriptors, and pointers. I followed each pointer to where it is set: all of them lead to GPU or managed memory. No kernel takes a pointer to the grid's geometry, a `std::vector`, or `this`. (The few kernels that exist only in GPU builds are not in this list; those I checked by eye.)
 
-### 9.4 Time on the CPU
+**After 0067:** the toolkit built both cases again with CUDA 13.0, AMReX 26.12 and hypre 3.1.0 (`gpu-omp prof`), with the strict checks. I followed the pointers that the new kernels take along by eye: GPU memory, or pinned CPU memory.
+
+### 10.4 Time on the CPU
 
 One core, MPI-only build, 4 steps, the smaller time of two runs. "Before" is 0057. The machine's own noise is about 5 %.
 
@@ -348,3 +501,5 @@ One core, MPI-only build, 4 steps, the smaller time of two runs. "Before" is 005
 | `fillBoundaryFine` | – | – | 0.30 | 0.05 |
 
 No region is slower beyond the noise. Step 4 (0059), measured the same way: the cut-cell fits 5.6 → 4.8 s (drop) and 1.9 → 1.6 s (wall), the outer layers unchanged. With one core this was not the aim: the gain is in the runs with many threads per rank, where the boundary conditions, the masks and the reductions had none. The list `Tools/lists/openmp-4-after-0057.txt` measures the state before this change; the same list with a new program will show the difference.
+
+**After 0066,** again on one core, 4 steps, two runs each, against the program of 0061: the whole run 92.8–94.9 → 92.4–95.4 s (drop) and 103.0–106.7 → 102.9 s (wall). The matrix 3.2 → 3.2–3.4 s and 4.2–4.4 → 4.3–4.5 s, the cut cells and labels 0.8 s before and after, the fits unchanged. So the MPI-only program is as fast as before.

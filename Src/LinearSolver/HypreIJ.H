@@ -72,6 +72,10 @@ public:
 	virtual void assembleSystem();
 	//! R1-8: this rank's rows, to be built in place (docs/r1-8-amrex-hypre-guide.md)
 	virtual IJRowBuffer *rowBuffer() override { return &rows_; }
+#ifdef AMREX_USE_GPU
+	//! GPU builds: the same in GPU memory (DeviceRows.H). MLPoisson uses this one; rows_ then stays empty
+	virtual DeviceRows *deviceRows() override { return &device_rows_; }
+#endif
 
 	void setSolver(solver sid) { ls_solver_ = sid; }
 
@@ -127,6 +131,9 @@ protected:
 
 	//! R1-8: this rank's matrix rows and vector entries, in the order they were set, in HYPRE's IJ layout
 	IJRowBuffer rows_;
+#ifdef AMREX_USE_GPU
+	DeviceRows device_rows_;
+#endif
 	amrex::Real pending_x_ = 0.0;   //! set_x_Val of the row begun by set_A_Val, until set_b_Val ends it
 
 	/************************************************************************/

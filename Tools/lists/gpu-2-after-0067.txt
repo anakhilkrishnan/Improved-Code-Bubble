@@ -1,0 +1,35 @@
+# Second runs on GPUs: what 0064 to 0067 bring, and which smoother of hypre suits a GPU (docs/r3-gpu-port.md, sections 8.8
+# and 8.9). On one GPU node with 2 GPUs. Compared with the CPU runs of gpu-0-reference.txt, which must still be there.
+# Needs:  Tools/build.sh gpu-omp prof
+# About 30 minutes, 25 GB while it runs; the checkpoints of the medium runs are deleted after the comparison.
+# g2: the settings of the inputs files (smoother 6). s18, s12, s11: the same with another smoother
+nodes 1
+
+case Bubble-Drop tests/inputs.drop-small PlotInt=-100000
+run        gpu-omp-prof   2 x 16   g2
+roundoff   np2-t16-g2      np8-ref
+case Bubble-wall tests/inputs.wall-small PlotInt=-100000
+run        gpu-omp-prof   2 x 16   g2
+roundoff   np2-t16-g2      np8-ref
+
+case Bubble-Drop tests/inputs.drop-medium PlotInt=-100000
+run        gpu-omp-prof   2 x 16   g2
+run        gpu-omp-prof   2 x 16   g2s18   hypre.bamg_smoother=18
+run        gpu-omp-prof   2 x 16   g2s12   hypre.bamg_smoother=12
+run        gpu-omp-prof   2 x 16   g2s11   hypre.bamg_smoother=11
+roundoff   np2-t16-g2      np96-ref
+roundoff   np2-t16-g2s18   np96-ref
+roundoff   np2-t16-g2s12   np96-ref
+roundoff   np2-t16-g2s11   np96-ref
+delete-fields
+
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000
+run        gpu-omp-prof   2 x 16   g2
+run        gpu-omp-prof   2 x 16   g2s18   hypre.bamg_smoother=18
+run        gpu-omp-prof   2 x 16   g2s12   hypre.bamg_smoother=12
+run        gpu-omp-prof   2 x 16   g2s11   hypre.bamg_smoother=11
+roundoff   np2-t16-g2      np96-ref
+roundoff   np2-t16-g2s18   np96-ref
+roundoff   np2-t16-g2s12   np96-ref
+roundoff   np2-t16-g2s11   np96-ref
+delete-fields

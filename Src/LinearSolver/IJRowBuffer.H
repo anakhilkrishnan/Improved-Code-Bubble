@@ -233,6 +233,18 @@ public:
 	HYPRE_Int *diagSizes() { return diag_.data(); }
 	HYPRE_Int *offdSizes() { return offd_.data(); }
 
+	//! the on- and off-rank counts of rows whose arrays were filled from elsewhere
+	void countOnOffRank()
+	{
+		const IJRowView v = view();
+		std::size_t e = 0;
+		for (std::size_t r = 0; r < rows_.size(); r++)
+		{
+			v.setRow(r, e, rows_[r], ncols_[r], xvals_[r], bvals_[r]);
+			e += static_cast<std::size_t>(ncols_[r]);
+		}
+	}
+
 	//! free the arrays once hypre holds its own copy (before the solve, which needs the memory)
 	void release()
 	{

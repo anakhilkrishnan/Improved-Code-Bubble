@@ -182,13 +182,17 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~The scan: pretty much ready, needs reworking, and a third category~~ (0057, `docs/r3-gpu-scan.md`)
     - [x] ~~Step 1: the mechanical edits of the kernels that are pretty much ready~~ (0058, `docs/r3-gpu-port.md`, section 5): identical on the CPU, with threads too
     - [x] ~~Step 2: boundary conditions, `fillBoundaryFine`, `getSolution` and the cell numbers in the new loop form~~ (0058, `docs/r3-gpu-port.md`, section 4): identical on the CPU. The GPU version of the code agrees to round-off, run on a CPU through AMReX's backend for Intel GPUs
-    - [ ] Later: the ghost cells outside the domain while a fine level is filled (`PhysicalBCFill`) still run on the CPU in a GPU build (note, section 4.5)
+    - [x] ~~The ghost cells outside the domain while a fine level is filled~~ (0064, note, section 4.5): kernels; the largest item of the first GPU run of the drop; identical on the CPU
     - [x] ~~Step 3: the toolkit's flavours `gpu` and `gpu-omp`~~ (0060, `docs/r3-gpu-port.md`, section 6): built and linked here with CUDA 12.9
     - [x] ~~GPU partitions and GPU types of the clusters~~ (your messages, 2027-01-01; 0062, 0063): Rudra `gpu-debug` with up to 8 GPUs, 2 A100 and 48 cores per node; Pravega V100. Pravega's partition name and cores per node are still my guess
-    - [ ] **Your first runs on GPUs, on Rudra first** (your decision, 2027-01-01): the steps are in `docs/r3-gpu-port.md`, section 6.1; one small run, then the lists `gpu-0-reference.txt` (CPU) and `gpu-1-first.txt`
+    - [x] ~~**Your first runs on GPUs, on Rudra first**~~ (2027-01-01, note, sections 8.1 and 8.2): all 8 runs right, to round-off; 3 to 5 times slower than 96 cores, because loops on the CPU made the fields travel back and forth
+    - [ ] **Your second GPU runs,** `Tools/lists/gpu-2-after-0067.txt`: one job on one node of Rudra, about half an hour; what 0064 to 0067 bring, and four smoothers of hypre (note, section 8.8)
+    - [ ] **Your decision: hypre's smoother on GPUs** (note, section 8.9): 6, today's, is slow there; 18 (l1-Jacobi) is made for GPUs and needs about 1.6 times as many iterations. Same equations and tolerance. To be decided with the numbers of the second runs
     - [x] ~~Step 4, first part: the passes of the cut-cell fits and of the outer layers, and their stencils~~ (0059, `docs/r3-gpu-port.md`, section 7): flat arrays and kernels; identical on the CPU
-    - [ ] Step 4, second part: finding the cut cells and computing the fits on the GPU
-    - [ ] Step 5: the matrix on the GPU. Step 6: modal analysis, `Data.dat` sums, box sizes, memory, GPU-aware MPI
+    - [x] ~~Step 4, second part: finding the cut cells, labelling the layers; the fits' arrays no longer move~~ (0065, note, sections 8.5 and 8.6)
+    - [x] ~~Step 5: the matrix on the GPU~~ (0066, note, section 8.7): all but the rows next to the interface or another level
+    - [x] ~~hypre's kept hierarchy works with smoothers that store row norms~~ (0067, note, section 8.9): 41 → 19 and 38 → 17 iterations with smoother 18; no effect with 6
+    - [ ] Computing the fits on the GPU (note, section 7.4). Step 6: modal analysis, `Data.dat` sums, box sizes, memory, GPU-aware MPI
   - [x] ~~**A question for the original authors** (2026-12-25; note, section 9.1): the cut-cell fits test a flag `Sing_` to step down to a lower order when a fit is singular, but nothing ever sets it~~ (your decisions, 2026-12-29; 0050, `docs/singular-fits.md`): `ghost.singular_check = 1` steps down and lists every such cell in `recursive_order_drop.dat`; on in the inputs files, off in the code
     - [x] ~~**Your runs of 0050 on the Threadripper**~~ (2026-12-30): `inputs.drop-film` at 8 ranks runs with the check at 1 (336 of 6,720 cells drop, as here) and stops at 0; the usual test script is clean
     - [x] ~~**Case 1** from a checkpoint before the NaN, with the check at 1~~ (2026-12-30, `Exec/results-case1/`): 210 steps without a NaN; the dropped cells lie beside the cells where the old runs stopped; the needles come back on the finer grid

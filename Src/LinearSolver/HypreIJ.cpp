@@ -272,6 +272,9 @@ void HypreIJ::preAssembleSystem()
 
     //! the assembly counts this rank's rows and entries first and then allocates exactly their room (IJRowBuffer)
     rows_.reset(ilower, iupper);
+#ifdef AMREX_USE_GPU
+    device_rows_.reset(ilower, iupper);
+#endif
 }
 
 void HypreIJ::assembleSystem()
@@ -286,25 +289,21 @@ void HypreIJ::assembleSystem()
     //! hypre reads the rows from GPU memory and sorts them itself: it takes no row sizes. (The entries of a row then stand
     //! in another order than on the CPU, so sums over a row differ at round-off.)
     HYPRE_IJMatrixInitialize(HYPREMat_A);
+    if (!device_rows_.filled()) device_rows_.fromHost(rows_);   //! rows set one at a time (set_A_Val)
+    rows_.release();
     {
-        const std::size_t nr = static_cast<std::size_t>(rows_.nRows()), ne = rows_.nEntries();
-        amrex::Gpu::DeviceVector<HYPRE_Int> ncols(nr);
-        amrex::Gpu::DeviceVector<HYPRE_BigInt> rows(nr), cols(ne);
-        amrex::Gpu::DeviceVector<HYPRE_Complex> vals(ne), xvals(nr), bvals(nr);
-        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.ncols(), rows_.ncols() + nr, ncols.begin());
-        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.rows(), rows_.rows() + nr, rows.begin());
-        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.cols(), rows_.cols() + ne, cols.begin());
-        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.vals(), rows_.vals() + ne, vals.begin());
-        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.xvals(), rows_.xvals() + nr, xvals.begin());
-        amrex::Gpu::copyAsync(amrex::Gpu::hostToDevice, rows_.bvals(), rows_.bvals() + nr, bvals.begin());
-        amrex::Gpu::streamSynchronize();
-        rows_.release();
-        const HYPRE_Int n = static_cast<HYPRE_Int>(nr);
-        HYPRE_IJMatrixSetValues(HYPREMat_A, n, ncols.data(), rows.data(), cols.data(), vals.data());
-        HYPRE_IJVectorSetValues(HYPREVec_x, n, rows.data(), xvals.data());
-        HYPRE_IJVectorSetValues(HYPREVec_b, n, rows.data(), bvals.data());
+        const HYPRE_Int n = device_rows_.nRows();
+        HYPRE_IJMatrixSetValues(HYPREMat_A, n, device_rows_.ncols(), device_rows_.rows(), device_rows_.cols(), device_rows_.vals());
+        HYPRE_IJVectorSetValues(HYPREVec_x, n, device_rows_.rows(), device_rows_.xvals());
+        HYPRE_IJVectorSetValues(HYPREVec_b, n, device_rows_.rows(), device_rows_.bvals());
     }
+    device_rows_.release();
 #else
+#ifdef AMREX_USE_GPU
+    //! the program on the GPU, hypre on the CPU
+    if (device_rows_.filled()) device_rows_.toHost(rows_);
+    device_rows_.release();
+#endif
     //! hypre.diag_offd_sizes = 1 (default): give HYPRE the on-rank (diag) and off-rank (offd) size of every row, so
     //! SetValues writes straight into the ParCSR arrays instead of an auxiliary matrix that Assemble converts.
     //! Every row is set once, with its diagonal first, so both paths give the same rows (same order, diagonal first).

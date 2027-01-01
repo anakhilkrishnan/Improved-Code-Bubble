@@ -1120,3 +1120,24 @@ Each entry gives:
   - **The patterns of the outer layers:** 440,000 patterns with two small managed arrays each in the medium drop. Now ordinary CPU arrays, and a GPU copy to which each geometry adds its new patterns in one piece (`PatternStore`).
 - **Effect on results:** bitwise identical on the CPU.
 - **Checked by Claude:** together with 0066, see there.
+
+## 0066: The matrix rows are built on the GPU (2027-01-01)
+
+- **Commit:** "Matrix rows on the GPU, except those next to the interface or another level", on `main`
+- **Item:** your first GPU runs, 2027-01-01; R3-15, step 5.
+- **Read first:** `docs/r3-gpu-port.md`, sections 8.7 to 8.9.
+- **Files:** new `Src/LinearSolver/DeviceRows.H`; `Src/LinearSolver/HypreIJ.cpp`, `HypreIJ.H`, `LinearSolver.H`, `IJRowBuffer.H`, `Src/MLPoisson/MLPoisson_solve.cpp`; new list `Tools/lists/gpu-2-after-0067.txt`; `docs/r3-gpu-port.md`, `docs/r3-gpu-scan.md`, `docs/README.md`, `PROGRESS.md`, `CHANGES.md`.
+- **Why:** the rows were built on the CPU from the fields and then copied to the GPU, 2 GB per GPU and solve: 26 s (drop) and 46 s (wall) in the medium GPU runs, against 2 and 4 s on 96 cores.
+- **What:**
+  - **Kernels** find out each cell's kind of row and write the regular and identity rows straight into the arrays that hypre takes, in GPU memory. Each row's place follows from its number, and its first entry from a prefix sum.
+  - **The CPU's threads** still build the few per cent of special rows, next to a cut cell, another level or the domain's boundary, with the same code as before. They read copies of the masks and cell numbers in CPU memory; those that depend on the grids only are copied once per grid.
+  - **The test for the kind of row** (`RowKind`) is one struct for CPU and GPU builds. The CPU build works as before otherwise.
+  - **A new list of runs,** `Tools/lists/gpu-2-after-0067.txt`: the medium cases with this program, and with three other smoothers of hypre (note, section 8.9).
+- **Effect on results:** bitwise identical on the CPU. On a GPU the rows are the same; hypre gets them in another order and sorts them, as before.
+- **Checked by Claude** (0065 and 0066 together):
+  - **The three test cases against the program before 0057** (`fae452a`), 3 steps, MPI only with 2 ranks and OpenMP with 2 × 2: checkpoints with ghost cells, plot files, `Data.dat` and modes bitwise identical.
+  - **`drop-film` with eight other settings** (`ghost.cut_fit_cache` 0, 1, 2; `poisson.grid_cover = 0`; `poisson.index_cache = 0`; `ghost.outer_fit_patterns = 0`; `ghost.outer_fit_cache = 0`; `ghost.outer_fit_cache_verify = 1`), both builds: bitwise identical.
+  - **The GPU version, run on a CPU** (note, section 10.2): agrees with the CPU version as closely as before (note, section 10.2, has the numbers).
+  - **CUDA:** the toolkit builds and links both cases with CUDA 13.0 and the strict checks (`gpu-omp prof`).
+  - **Time on one core,** MPI only: unchanged (note, section 10.4).
+- **Not tested:** a real GPU, so neither the gain nor a crash that only a separate GPU memory can show.

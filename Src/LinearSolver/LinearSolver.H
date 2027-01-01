@@ -16,6 +16,7 @@ Date: Wed Mar 31 19:27:22 2021
 // #include <amrexMesh.H>
 #include <MLTraverseIndex.H>
 #include <IJRowBuffer.H>
+#include <DeviceRows.H>
 #include <AMReX_MultiFab.H>
 #include <CFMask.H>
 
@@ -85,6 +86,10 @@ public:
 	//! R1-8: a solver that takes its rows from an IJRowBuffer returns it; rows can then be built in place
 	//! (docs/r1-8-amrex-hypre-guide.md). nullptr: use set_A_Val/set_A_Row, set_x_Val and set_b_Val.
 	virtual IJRowBuffer *rowBuffer() { return nullptr; }
+#ifdef AMREX_USE_GPU
+	//! Round 3, GPU step 5: the rows in GPU memory (DeviceRows.H). nullptr if the solver does not support this
+	virtual DeviceRows *deviceRows() { return nullptr; }
+#endif
 
 	CellNumber getSystemSize()
 	{
