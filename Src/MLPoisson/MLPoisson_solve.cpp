@@ -27,8 +27,17 @@ namespace
     {
         std::vector<HostCopy<CellNumberFab::fab_type>> cellid, crse, fine;
         std::vector<HostCopy<amrex::IArrayBox>> cfmask;
-        //! GPU builds: where the level's grids cover the cells of a box and one cell around it, for kernels
+#ifdef AMREX_USE_GPU
+        //! where the level's grids cover the cells of a box and one cell around it, for kernels
         std::vector<amrex::iMultiFab> cover;
+        //! a mask of ones for a level without a mask
+        std::vector<amrex::iMultiFab> fluid;
+        //! for the CPU: the mask of the latest solve, and per box the arrays that AsmBox needs (a CPU build makes them in
+        //! each solve and gives the memory back)
+        std::vector<HostCopy<amrex::IArrayBox>> mask;
+        struct HostBox { amrex::IArrayBox cover{cpuArena()}, ones{cpuArena()}; };
+        std::vector<std::vector<std::unique_ptr<HostBox>>> box;
+#endif
         void clear() { *this = GridViews(); }
     };
 
@@ -408,6 +417,11 @@ void MLPoisson::solve(amrex::Real Time)
             views.cover[ilev].FillBoundary();   //! (not periodic: as BoxArray::contains)
 #endif
         }
+#ifdef AMREX_USE_GPU
+        views.fluid.resize(nlevels);
+        views.mask.resize(nlevels);
+        views.box.resize(nlevels);
+#endif
     }
     BL_PROFILE_VAR_STOP(bl_cfmask);
 
@@ -464,7 +478,7 @@ void MLPoisson::solve(amrex::Real Time)
         amrex::Array4<amrex::Real const> phi, rhs;
         amrex::Array4<CellNumber const> cellid, cell_id_crse, cell_id_fine;
         amrex::Array4<int const> cfmask, mask, cover;
-        amrex::IArrayBox mask_fab{cpuArena()}, cover_fab{cpuArena()};
+        amrex::IArrayBox mask_fab, cover_fab;   //! (a GPU build: GridViews::HostBox)
         amrex::BaseFab<unsigned char> kind;
         //! intercept data by cell, for each interface
         std::vector<std::unordered_map<std::uint64_t, const InterceptData *>> icpt_map;
@@ -478,28 +492,95 @@ void MLPoisson::solve(amrex::Real Time)
         std::size_t special_row = 0, special_entry = 0, nrows = 0, nentries = 0, row = 0, entry = 0;
     };
     const int asm_threads = std::max(1, amrex::OpenMP::get_max_threads());
+#ifdef AMREX_USE_GPU
+    //! (a GPU build keeps these from solve to solve: with the few ranks of a GPU run they are large, and the system would
+    //! hand the memory out page by page each time)
+    static std::vector<IJRowBuffer> special;
+    special.resize(asm_threads);
+#else
     std::vector<IJRowBuffer> special(asm_threads);
+#endif
     for (auto &c : special) c.resetChunk(tridx.getProcBegin(), tridx.getProcEnd() - 1);
     //! scratch rows for the faces covered by the finer level (capacity kept from row to row); one pair per thread
     std::vector<SparseRow> flux_t(asm_threads), phi_g_t(asm_threads);
     std::vector<std::vector<std::unique_ptr<AsmBox>>> asm_boxes(nlevels);
     std::vector<AsmSlab> asm_slabs;
-    std::vector<amrex::GpuArray<amrex::Real, 7>> asm_coeff(nlevels);   //! P, then the six faces
+    std::vector<amrex::GpuArray<amrex::Real, 7>> asm_coeff(nlevels);   //! P, then the six faces W, S, F, E, N, B
+    for (int ilev = 0; ilev < nlevels; ilev++)
+    {
+        const amrex::Real *dxinv = (*geom_)[ilev].InvCellSize();
+        const amrex::Real scale_fact = (*geom_)[ilev].CellSize()[0] * (*geom_)[ilev].CellSize()[0];
+        // scale both sides of equation by h^2
+        const amrex::Real E_coeff = 1.0, W_coeff = 1.0;
+        const amrex::Real N_coeff = dxinv[1] * dxinv[1] * scale_fact, S_coeff = N_coeff;
+        const amrex::Real F_coeff = dxinv[2] * dxinv[2] * scale_fact, B_coeff = F_coeff;
+        const amrex::Real P_coeff = -(E_coeff + W_coeff + N_coeff + S_coeff + F_coeff + B_coeff);
+        asm_coeff[ilev] = {P_coeff, W_coeff, S_coeff, F_coeff, E_coeff, N_coeff, B_coeff};
+    }
+    //! what the kind of a cell's row depends on, for the cells of box bx; the arrays are still to be set
+    auto row_kind_on = [&](int ilev, const amrex::Box &bx) -> RowKind
+    {
+        RowKind kd;
+        kd.bx = bx;
+        kd.inner = amrex::grow(bx, -1);
+        kd.domain = (*geom_)[ilev].Domain();
+        kd.scale = (*geom_)[ilev].CellSize()[0] * (*geom_)[ilev].CellSize()[0];
+        kd.numbered = number_all;
+        kd.check = hypre_inputs_check;
+        kd.coeff_ok = std::isfinite(asm_coeff[ilev][0]);
+        kd.pin = singular_ && (!has_pin_point_ || ilev == pin_lev_);
+        kd.pin_at_point = has_pin_point_;
+        kd.pin_iv = pin_iv_;
+        kd.pin_row = tridx.getFirstRow();
+        return kd;
+    };
 #ifdef AMREX_USE_GPU
-    //! the cells of a level that need a special row, and what the threads make of them: n rows, in thread t's buffer
+    //! the cells that need a special row, level after level, and what the threads make of them: n rows, in thread t's buffer
     Pinned<SpecialCell> special_cells;
     struct SpecialRun { int t = 0, n = 0; std::size_t row = 0, entry = 0, nentries = 0; };
     std::vector<SpecialRun> special_runs;
-    std::vector<amrex::iMultiFab> fluid_masks;   //! a mask of ones for each level without one
 #endif
 
     int n_pinned = 0;   //! rows pinned on this rank (singular systems)
     BL_PROFILE_VAR("MLPoisson::solve()_assemble", bl_assemble);
+#ifdef AMREX_USE_GPU
+    {
+        //! mark: kernels, on the fields themselves
+        BL_PROFILE("MLPoisson::solve()_mark");
+        for (int ilev = 0; ilev < nlevels; ilev++)
+        {
+            amrex::iMultiFab &fluid = views.fluid[ilev];
+            if (!mask_[ilev] && fluid.empty())
+            {
+                fluid.define((*grid_)[ilev], (*dmap_)[ilev], 1, 1);
+                fluid.setVal(1);
+            }
+            std::vector<RowKind> kinds;
+            for (amrex::MFIter mfi(*soln_[ilev]); mfi.isValid(); ++mfi)
+            {
+                RowKind kd = row_kind_on(ilev, mfi.validbox());
+                kd.mask = (mask_[ilev] ? *mask_[ilev] : fluid).const_array(mfi);
+                kd.cfmask = cfmask_[ilev].Mask().const_array(mfi);
+                kd.cover = views.cover[ilev].const_array(mfi);
+                kd.cellid = tridx.getTrIndex(ilev).const_array(mfi);
+                kd.phi = soln_[ilev]->const_array(mfi);
+                kd.rhs = rhs_[ilev]->const_array(mfi);
+                kinds.push_back(kd);
+            }
+            rb.addLevel(*soln_[ilev], kinds, asm_coeff[ilev]);
+        }
+        rb.mark(special_cells);
+    }
+    {
+        BL_PROFILE("MLPoisson::solve()_copyMask");
+        for (int ilev = 0; ilev < nlevels; ilev++)
+            if (mask_[ilev]) views.mask[ilev].update(*mask_[ilev]);
+    }
+#endif
     for (int ilev = 0; ilev < nlevels; ilev++)
     {
         /// setup system and solve
         const amrex::Real *dx      = (*geom_)[ilev].CellSize();
-        const amrex::Real *dxinv   = (*geom_)[ilev].InvCellSize();
         const amrex::Box &domain   = (*geom_)[ilev].Domain();
         const amrex::Real *prob_lo = (*geom_)[ilev].ProbLo();
         const amrex::Real *prob_hi = (*geom_)[ilev].ProbHi();
@@ -508,30 +589,25 @@ void MLPoisson::solve(amrex::Real Time)
 
         //! set values of A, x, b
         {
-            amrex::Real E_coeff = dxinv[0] * dxinv[0];
-            amrex::Real W_coeff = dxinv[0] * dxinv[0];
-            amrex::Real N_coeff = dxinv[1] * dxinv[1];
-            amrex::Real S_coeff = dxinv[1] * dxinv[1];
-            amrex::Real F_coeff = dxinv[2] * dxinv[2];
-            amrex::Real B_coeff = dxinv[2] * dxinv[2];
-
-            // scale both sides of equation by h^2
-            E_coeff = 1.0;
-            W_coeff = 1.0;
-            N_coeff *= scale_fact;
-            S_coeff *= scale_fact;
-            F_coeff *= scale_fact;
-            B_coeff *= scale_fact;
-            amrex::Real P_coeff = -(E_coeff + W_coeff + N_coeff + S_coeff + F_coeff + B_coeff);
+            const amrex::Real P_coeff = asm_coeff[ilev][0];
             //! the coefficient of each face, in face order
-            const amrex::Real face_coeff[6] = {W_coeff, S_coeff, F_coeff, E_coeff, N_coeff, B_coeff};
-
-            asm_coeff[ilev] = {P_coeff, W_coeff, S_coeff, F_coeff, E_coeff, N_coeff, B_coeff};
+            const amrex::Real *const face_coeff = asm_coeff[ilev].data() + 1;
 
             //! get the index of unknowns on curr, crse and fine level (built above, or cached)
             const bool has_crse = tridx_crse_p[ilev] != nullptr, has_fine = tridx_fine_p[ilev] != nullptr;
+#ifdef AMREX_USE_GPU
+            const HostCopy<amrex::IArrayBox> &mask_view = views.mask[ilev];
+            auto &host_box = views.box[ilev];
+            const bool new_boxes = static_cast<int>(host_box.size()) != soln_[ilev]->local_size();   //! the first solve on these grids
+            if (new_boxes)
+            {
+                host_box.clear();
+                for (int n = 0; n < soln_[ilev]->local_size(); n++) host_box.push_back(std::make_unique<GridViews::HostBox>());
+            }
+#else
             HostCopy<amrex::IArrayBox> mask_view;
             if (mask_[ilev]) mask_view.update(*mask_[ilev]);
+#endif
             //! level grid containment: test the current valid box first (cheap);
             //! BoxArray::contains (hashed search) only for cells outside it
             const amrex::BoxArray &ba_lev = (*grid_)[ilev];
@@ -564,28 +640,37 @@ void MLPoisson::solve(amrex::Real Time)
             threadEach(static_cast<int>(boxes.size()), [&](int n)
             {
                 AsmBox &a = *boxes[n];
-#ifndef AMREX_USE_GPU
+#ifdef AMREX_USE_GPU
+                amrex::IArrayBox &mask_fab = host_box[n]->ones, &cover_fab = host_box[n]->cover;
+                const bool make = new_boxes;
+#else
                 a.kind.resize(a.bx, 1);
+                amrex::IArrayBox &mask_fab = a.mask_fab, &cover_fab = a.cover_fab;
+                const bool make = true;
 #endif
                 if (!mask_[ilev])
                 {
-                    a.mask_fab.resize(amrex::grow(a.bx, 1), 1);
-                    a.mask_fab.setVal<amrex::RunOn::Host>(1);
-                    a.mask = a.mask_fab.const_array();
+                    if (!mask_fab.isAllocated())
+                    {
+                        mask_fab.resize(amrex::grow(a.bx, 1), 1);
+                        mask_fab.setVal<amrex::RunOn::Host>(1);
+                    }
+                    a.mask = mask_fab.const_array();
                 }
                 //! poisson.grid_cover: coverage of the box grown by stencil_ + 1 (the farthest cell any lookup of this box's rows
                 //! reaches: a face neighbour's +-stencil_ cut-cell stencil) from one intersections call; replaces the
                 //! BoxArray::contains calls of in_grid and addGhostContro, same answers (docs/theory_lsq.md). (RowKind reads it in
                 //! any case; with poisson.grid_cover = 0 the other two do not)
+                if (make)
                 {
                     const amrex::Box gbx = amrex::grow(a.bx, stencil_ + 1);
                     std::vector<std::pair<int, amrex::Box>> cover_isects;
-                    a.cover_fab.resize(gbx, 1);
-                    a.cover_fab.setVal<amrex::RunOn::Host>(0);
+                    cover_fab.resize(gbx, 1);
+                    cover_fab.setVal<amrex::RunOn::Host>(0);
                     ba_lev.intersections(gbx, cover_isects);
-                    for (const auto &is : cover_isects) a.cover_fab.setVal<amrex::RunOn::Host>(1, is.second);
-                    a.cover = a.cover_fab.const_array();
+                    for (const auto &is : cover_isects) cover_fab.setVal<amrex::RunOn::Host>(1, is.second);
                 }
+                a.cover = cover_fab.const_array();
                 //! intercept data lookup by cell: map cell -> first InterceptData with that cell
                 //! (same element std::find_if over the vector returned)
                 a.icpt_map.resize(icpt_lists[n].size());
@@ -820,52 +905,17 @@ void MLPoisson::solve(amrex::Real Time)
                     }
                 };
 
-                //! the kind of row of a cell of box a, as a function (i, j, k) with copies of the array descriptors
-                auto row_kind_of = [&](const AsmBox &a) -> RowKind
-                {
-                    RowKind kd;
-                    kd.bx = a.bx;
-                    kd.inner = a.inner;
-                    kd.domain = domain;
-                    kd.mask = a.mask;
-                    kd.cfmask = a.cfmask;
-                    kd.cover = a.cover;
-                    kd.cellid = a.cellid;
-                    kd.phi = a.phi;
-                    kd.rhs = a.rhs;
-                    kd.scale = scale_fact;
-                    kd.numbered = number_all;
-                    kd.check = hypre_inputs_check;
-                    kd.coeff_ok = std::isfinite(P_coeff);
-                    kd.pin = singular_ && (!has_pin_point_ || ilev == pin_lev_);
-                    kd.pin_at_point = has_pin_point_;
-                    kd.pin_iv = pin_iv_;
-                    kd.pin_row = tridx.getFirstRow();
-                    return kd;
-                };
-
 #ifdef AMREX_USE_GPU
-                //! mark (kernels, on the fields themselves), then the special rows on the CPU's threads, a run of cells each
-                std::vector<RowKind> kinds;
-                amrex::iMultiFab fluid;
-                if (!mask_[ilev])
+                //! the special rows on the CPU's threads, a run of this level's cells each
+                BL_PROFILE("MLPoisson::solve()_special");
+                const auto before = [&](int lev)
                 {
-                    fluid.define(ba_lev, (*dmap_)[ilev], 1, 1);
-                    fluid.setVal(1);
-                }
-                for (int n = 0; n < static_cast<int>(boxes.size()); n++)
-                {
-                    RowKind kd = row_kind_of(*boxes[n]);
-                    kd.mask = (mask_[ilev] ? *mask_[ilev] : fluid).atLocalIdx(n).const_array();
-                    kd.cfmask = cfmask_[ilev].Mask().atLocalIdx(n).const_array();
-                    kd.cover = views.cover[ilev].atLocalIdx(n).const_array();
-                    kd.cellid = tridx.getTrIndex(ilev).atLocalIdx(n).const_array();
-                    kinds.push_back(kd);
-                }
-                rb.mark(*soln_[ilev], kinds, asm_coeff[ilev], special_cells);
-                if (!mask_[ilev]) fluid_masks.push_back(std::move(fluid));   //! fill reads it again
+                    return static_cast<int>(std::partition_point(special_cells.begin(), special_cells.end(),
+                                                                 [lev](const SpecialCell &c) { return c.level < lev; }) - special_cells.begin());
+                };
+                const int c0 = before(ilev);
                 constexpr int run_cells = 64;
-                const int nc = static_cast<int>(special_cells.size());
+                const int nc = before(ilev + 1) - c0;
                 const std::size_t r0 = special_runs.size();
                 special_runs.resize(r0 + (nc + run_cells - 1) / run_cells);
                 std::vector<int> npin_t(asm_threads, 0);
@@ -880,13 +930,26 @@ void MLPoisson::solve(amrex::Real Time)
                     run.n = e - b;
                     for (int q = b; q < e; q++)
                     {
-                        const SpecialCell &c = special_cells[q];
+                        const SpecialCell &c = special_cells[c0 + q];
                         build_row(*boxes[c.box], sp, flux_t[t], phi_g_t[t], npin_t[t], c.iv[0], c.iv[1], c.iv[2], c.x, c.b);
                     }
                     run.nentries = sp.nEntries() - run.entry;
                 });
                 for (const int np : npin_t) n_pinned += np;
 #else
+                //! the kind of row of a cell of box a, as a function (i, j, k) with copies of the array descriptors
+                auto row_kind_of = [&](const AsmBox &a) -> RowKind
+                {
+                    RowKind kd = row_kind_on(ilev, a.bx);
+                    kd.mask = a.mask;
+                    kd.cfmask = a.cfmask;
+                    kd.cover = a.cover;
+                    kd.cellid = a.cellid;
+                    kd.phi = a.phi;
+                    kd.rhs = a.rhs;
+                    return kd;
+                };
+
                 //! mark, and build the special rows
                 const std::vector<Slab> slabs = makeSlabs(bxs);
                 const std::size_t s0 = asm_slabs.size();
@@ -924,7 +987,8 @@ void MLPoisson::solve(amrex::Real Time)
     }
 
 #ifdef AMREX_USE_GPU
-    //! the special rows in one piece, in memory that kernels can reach; then count and fill (kernels)
+    //! the special rows in one piece, and over to the GPU; then count and fill (kernels)
+    BL_PROFILE_VAR("MLPoisson::solve()_place", bl_place);
     SpecialRows sr;
     {
         const int nrun = static_cast<int>(special_runs.size());
@@ -934,13 +998,7 @@ void MLPoisson::solve(amrex::Real Time)
             row0[m + 1] = row0[m] + special_runs[m].n;
             entry0[m + 1] = entry0[m] + special_runs[m].nentries;
         }
-        sr.n.resize(row0[nrun]);
-        sr.at.resize(row0[nrun]);
-        sr.row.resize(row0[nrun]);
-        sr.x.resize(row0[nrun]);
-        sr.b.resize(row0[nrun]);
-        sr.cols.resize(entry0[nrun]);
-        sr.vals.resize(entry0[nrun]);
+        sr.renew(row0[nrun], entry0[nrun]);
         threadEach(nrun, [&](int m)
         {
             const SpecialRun &run = special_runs[m];
@@ -956,12 +1014,13 @@ void MLPoisson::solve(amrex::Real Time)
                 sr.b[to] = sp.bvals()[from];
                 at += static_cast<std::size_t>(sr.n[to]);
             }
-            std::copy(sp.cols() + run.entry, sp.cols() + run.entry + run.nentries, sr.cols.data() + entry0[m]);
-            std::copy(sp.vals() + run.entry, sp.vals() + run.entry + run.nentries, sr.vals.data() + entry0[m]);
+            std::copy(sp.cols() + run.entry, sp.cols() + run.entry + run.nentries, sr.cols.host() + entry0[m]);
+            std::copy(sp.vals() + run.entry, sp.vals() + run.entry + run.nentries, sr.vals.host() + entry0[m]);
         });
     }
+    sr.upload();
     rb.finish(sr);
-    fluid_masks.clear();
+    BL_PROFILE_VAR_STOP(bl_place);
 #else
     //! count: every slab's place in the arrays
     std::size_t nrows = 0, nentries = 0;

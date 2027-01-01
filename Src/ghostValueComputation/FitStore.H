@@ -24,11 +24,10 @@
 	operation. The fits themselves are still computed on the CPU, from
 	stencils that a kernel has read off the masks.
 
-	Where the arrays lie in a GPU build (Utility/HostDevice.H): what the
-	CPU computes once per geometry and the kernels read in every pass is
-	Mirrored (a copy on each side); what one side writes and the other
-	reads once is Pinned (CPU memory that kernels can reach). In a CPU
-	build every one of them is an ordinary array.
+	In a GPU build each of these arrays exists twice, in CPU and in GPU
+	memory (Mirrored, Utility/HostDevice.H). Kernels use the GPU's copy
+	only; upload() and download() bring one side up to date where the other
+	has written. In a CPU build every one of them is an ordinary array.
 
 ************************************************************************/
 
@@ -112,13 +111,13 @@ struct CutFits
 	std::vector<InterceptData *> rec;     //!< the cells' records, on the CPU
 	std::vector<int> direct;              //!< the cells with ok = 0
 	Mirrored<CutFitCell> cell;
-	Pinned<std::uint32_t> bits;           //!< while the fits are made: which block cells are in the stencil, NW words each
+	Mirrored<std::uint32_t> bits;         //!< while the fits are made: which block cells are in the stencil, NW words each
 	Mirrored<std::uint16_t> stencil;      //!< block numbers of the stencil cells, ascending
 	Mirrored<double> X;                   //!< velocity: 30 x (3 + m) numbers per cell (cutfit::velocityFit)
 	Mirrored<double> w;                   //!< pressure: m weights of the interface pressures, then N of the stencil cells
-	Pinned<double> stress;                //!< velocity pass: normal stress per crossing (6 places per cell)
-	Pinned<double> P;                     //!< pressure pass: interface pressure per crossing (6 places per cell)
-	Pinned<double> moments;               //!< of u, v, w (30) and P (10) in the latest passes, and P per crossing (6)
+	Mirrored<double> stress;              //!< velocity pass: normal stress per crossing (6 places per cell)
+	Mirrored<double> P;                   //!< pressure pass: interface pressure per crossing (6 places per cell)
+	Mirrored<double> moments;             //!< of u, v, w (30) and P (10) in the latest passes, and P per crossing (6)
 	int seen = 0;                         //!< which moments have not been measured yet: 1 velocity, 2 pressure
 };
 
@@ -298,7 +297,7 @@ struct LayerFits
 {
 	std::vector<int> begin;         //!< the cells of layer l are begin[l] ... begin[l + 1] - 1, box after box
 	Mirrored<LayerFitCell> cell;
-	Pinned<std::uint32_t> bits;     //!< while the patterns are assigned: which block cells are in the stencil
+	Mirrored<std::uint32_t> bits;   //!< while the patterns are assigned: which block cells are in the stencil
 	BlockOffsets offsets;
 };
 

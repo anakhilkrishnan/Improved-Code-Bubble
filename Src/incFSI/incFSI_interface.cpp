@@ -1730,7 +1730,7 @@ void measureCutFit(const CutFits &F, int q, const cutfit::Tables &T)
     const CutFitCell &c = F.cell[q];
     if (!c.ok) return;
     InterceptData &idt = *F.rec[q];
-    const double *mom = F.moments.data() + static_cast<std::size_t>(CutFits::NM) * q;
+    const double *mom = F.moments.host() + static_cast<std::size_t>(CutFits::NM) * q;
     constexpr int NB = cutfit::NB;
     constexpr double inf = std::numeric_limits<double>::infinity();
     const int m = idt.n_intercepts;
@@ -1821,10 +1821,10 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
 
     //! (1) which cells of the block belong to the stencil
     const int r = stencil_, NW = (T.W3 + 31) / 32;
-    renewArray(F.bits, static_cast<std::size_t>(n) * NW);
+    F.bits.renew(static_cast<std::size_t>(n) * NW);
     {
         const CutFitCell *const cell = F.cell.device();
-        std::uint32_t *const bits = F.bits.data();
+        std::uint32_t *const bits = F.bits.deviceForWriting();
         const auto pmask_all = PMask[lev].const_arrays();
         const auto cover_all = gridCover(lev, true)->const_arrays();
         threadForDynamic(n, 8, [=] AMREX_GPU_DEVICE(int q) noexcept
@@ -1843,7 +1843,7 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
                     }
             if ((t & 31) != 0) b[t >> 5] = word;
         });
-        amrex::Gpu::streamSynchronize();
+        F.bits.download();
     }
 
     //! (2) stencil sizes, and where each cell's numbers go
@@ -1868,9 +1868,9 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
     F.stencil.renew(nc);
     F.X.renew(nx);
     F.w.renew(want_p ? nw : 0);
-    renewArray(F.moments, static_cast<std::size_t>(CutFits::NM) * n);
-    renewArray(F.stress, static_cast<std::size_t>(cutfit::MAXC) * n);
-    renewArray(F.P, static_cast<std::size_t>(cutfit::MAXC) * n);
+    F.moments.renew(static_cast<std::size_t>(CutFits::NM) * n);
+    F.stress.renew(static_cast<std::size_t>(cutfit::MAXC) * n);
+    F.P.renew(static_cast<std::size_t>(cutfit::MAXC) * n);
 
     //! (3) the stencils and the fits
     const amrex::Real dx = geom[lev].CellSize()[0];
@@ -1879,7 +1879,7 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
     {
         CutFitCell &c = F.cell[q];
         std::uint16_t *s = F.stencil.host() + c.c0;
-        const std::uint32_t *b = F.bits.data() + static_cast<std::size_t>(q) * NW;
+        const std::uint32_t *b = F.bits.host() + static_cast<std::size_t>(q) * NW;
         for (int t = 0; t < T.W3; t++)
             if (b[t / 32] & (1u << (t % 32))) *s++ = static_cast<std::uint16_t>(t);
         for (int l = 0; l < CutFits::NM; l++) F.moments[static_cast<std::size_t>(CutFits::NM) * q + l] = 0.0;
@@ -1892,6 +1892,8 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
     F.stencil.upload();
     F.X.upload();
     F.w.upload();
+    F.moments.upload();
+    F.stress.upload();
     F.direct.clear();
     for (int q = 0; q < n; q++)
         if (!F.cell[q].ok) F.direct.push_back(q);
@@ -2022,6 +2024,7 @@ void incFSI::FillInGhost(int lev)
             {
                 for (int i = 0; i < F.rec[q]->n_intercepts; i++) F.P[static_cast<std::size_t>(cutfit::MAXC) * q + i] = F.rec[q]->P[i];
             });
+            F.P.upload();
             if (static_cast<int>(offsets_P_.size()) <= lev) offsets_P_.resize(lev + 1);
             offsets_P_[lev].update(stencil_, Pressure[lev]);
             const amrex::Long *const tab = offsets_P_[lev].data();
@@ -2029,8 +2032,8 @@ void incFSI::FillInGhost(int lev)
             const auto p_all = Pressure[lev].arrays();
             const CutFitCell *const cell = F.cell.device();
             const std::uint16_t *const stencil = F.stencil.device();
-            const double *const w = F.w.device(), *const Pi = F.P.data(), *const basis = fit_basis_.device();
-            double *const moments = F.moments.data();
+            const double *const w = F.w.device(), *const Pi = F.P.device(), *const basis = fit_basis_.device();
+            double *const moments = F.moments.deviceForWriting();
             threadForDynamic(n, 8, [=] AMREX_GPU_DEVICE(int q) noexcept
             {
                 const CutFitCell &c = cell[q];
@@ -2536,10 +2539,13 @@ void incFSI::assignOuterFitPatterns(int lev)
         {
             const auto &cells = Index_Additional_Layers_LD[lev][mfi][outer];
             cells_of.push_back(&cells);
-            outer_fit_cache_[li][outer].assign(cells.size(), OuterFitEntry());
             for (size_t n = 0; n < cells.size(); n++) refs.push_back({ib, outer, static_cast<int>(n)});
         }
     }
+    cpuForDynamic(static_cast<int>(cells_of.size()), 1, [&](int n)
+    {
+        outer_fit_cache_[li_of[n / LAYERS]][n % LAYERS].assign(cells_of[n]->size(), OuterFitEntry());
+    });
     const long ncells = static_cast<long>(refs.size());
     [[maybe_unused]] const int nthreads = prepareFitThreads();
     const size_t klen = NW * sizeof(uint32_t);
@@ -2569,10 +2575,10 @@ void incFSI::assignOuterFitPatterns(int lev)
     L.cell.upload();
     auto flat_of = [&](const CellRef &cr) -> long { return static_cast<long>(flat_begin[cr.ib * LAYERS + cr.outer]) + cr.n; };
     //! (1a) the stencils as bits, read off the masks by a kernel
-    renewArray(L.bits, static_cast<size_t>(ncells) * NW);
+    L.bits.renew(static_cast<size_t>(ncells) * NW);
     {
         const LayerFitCell *const lcell = L.cell.device();
-        std::uint32_t *const lbits = L.bits.data();
+        std::uint32_t *const lbits = L.bits.deviceForWriting();
         const auto pmask_all = PMask[lev].const_arrays();
         threadForDynamic(static_cast<int>(ncells), 32, [=] AMREX_GPU_DEVICE(int q) noexcept
         {
@@ -2600,30 +2606,40 @@ void incFSI::assignOuterFitPatterns(int lev)
             const int tc = r + r * w + r * w * w;   //! the cell itself is not in its stencil
             bits[tc / 32] &= ~(1u << (tc % 32));
         });
-        amrex::Gpu::streamSynchronize();
+        L.bits.download();
     }
-    std::vector<std::string> keys(ncells);
+    auto bits_of = [&](long q) -> const std::uint32_t * { return L.bits.host() + static_cast<size_t>(flat_of(refs[q])) * NW; };
+    auto set_key = [&](std::string &key, long q) { key.assign(reinterpret_cast<const char *>(bits_of(q)), klen); };
     std::vector<OuterFitPattern *> found(ncells, nullptr);
 #ifdef AMREX_USE_OMP
-#pragma omp parallel for num_threads(nthreads) if (nthreads > 1 && ncells > 1) schedule(static)
+#pragma omp parallel num_threads(nthreads) if (nthreads > 1 && ncells > 1)
 #endif
-    for (long q = 0; q < ncells; q++)
     {
-        const std::uint32_t *bits = L.bits.data() + static_cast<size_t>(flat_of(refs[q])) * NW;
-        keys[q].assign(reinterpret_cast<const char *>(bits), klen);
-        auto it = outer_fit_patterns_.find(keys[q]);   //! lookups only: no thread changes the dictionary here
-        if (it != outer_fit_patterns_.end()) found[q] = &it->second;
+        std::string key;   //! one per thread (a string per cell would ask for memory for each)
+#ifdef AMREX_USE_OMP
+#pragma omp for schedule(static)
+#endif
+        for (long q = 0; q < ncells; q++)
+        {
+            set_key(key, q);
+            auto it = outer_fit_patterns_.find(key);   //! lookups only: no thread changes the dictionary here
+            if (it != outer_fit_patterns_.end()) found[q] = &it->second;
+        }
     }
     //! (3) new patterns in the order of the one loop; a key met again in this assignment takes the first one's pattern
     std::unordered_map<std::string, long> pending;   //! key -> index in new_pats
     std::vector<long> new_first;                     //! per new pattern: the cell (index in refs) that computes its fit
     std::vector<long> pend_of(ncells, -1);
-    for (long q = 0; q < ncells; q++)
     {
-        if (found[q]) continue;
-        auto ins = pending.emplace(keys[q], static_cast<long>(new_first.size()));
-        if (ins.second) new_first.push_back(q);
-        pend_of[q] = ins.first->second;
+        std::string key;
+        for (long q = 0; q < ncells; q++)
+        {
+            if (found[q]) continue;
+            set_key(key, q);
+            auto ins = pending.emplace(key, static_cast<long>(new_first.size()));
+            if (ins.second) new_first.push_back(q);
+            pend_of[q] = ins.first->second;
+        }
     }
     const long nnew = static_cast<long>(new_first.size());
     std::vector<OuterFitPattern> new_pats(nnew);
@@ -2646,14 +2662,12 @@ void incFSI::assignOuterFitPatterns(int lev)
             const long q = new_first[p];
             const CellRef &cr = refs[q];
             const amrex::IntVect &cell = (*cells_of[cr.ib * LAYERS + cr.outer])[cr.n];
-            const uint32_t *bits = reinterpret_cast<const uint32_t *>(keys[q].data());
+            const std::uint32_t *bits = bits_of(q);
             OuterFitPattern &pat = new_pats[p];
             pcells.clear();
             for (int tt = 0; tt < W3; tt++)
             {
-                uint32_t word;
-                std::memcpy(&word, bits + tt / 32, sizeof(word));
-                if (word & (1u << (tt % 32))) pcells.push_back(static_cast<std::uint16_t>(tt));
+                if (bits[tt / 32] & (1u << (tt % 32))) pcells.push_back(static_cast<std::uint16_t>(tt));
             }
             gU.outerLayerPatternWeights(cell, pcells, dx, prob_lo, wv);   //! this cell computes the fit
             pat.deficient = gU.outerFitDeficient();
@@ -2668,14 +2682,26 @@ void incFSI::assignOuterFitPatterns(int lev)
     }
     //! inserted in the order of the one loop, then every cell gets its pattern
     std::vector<OuterFitPattern *> new_ptr(nnew);
-    for (long p = 0; p < nnew; p++)
     {
-        new_ptr[p] = &outer_fit_patterns_.emplace(keys[new_first[p]], std::move(new_pats[p])).first->second;
-        n_new++;
+        std::string key;
+        for (long p = 0; p < nnew; p++)
+        {
+            set_key(key, new_first[p]);
+            new_ptr[p] = &outer_fit_patterns_.emplace(key, std::move(new_pats[p])).first->second;
+            n_new++;
+        }
     }
+    long n_deficient = 0;
+#ifdef AMREX_USE_OMP
+#pragma omp parallel for num_threads(nthreads) if (nthreads > 1 && ncells > 1) schedule(static) reduction(+ : n_deficient)
+#endif
     for (long q = 0; q < ncells; q++)
     {
         OuterFitPattern *pat = found[q] ? found[q] : new_ptr[pend_of[q]];
+        //! (cells of several threads can share a pattern; all write the same number)
+#ifdef AMREX_USE_OMP
+#pragma omp atomic write
+#endif
         pat->used = gen;
         const CellRef &cr = refs[q];
         OuterFitEntry &e = outer_fit_cache_[li_of[cr.ib]][cr.outer][cr.n];
@@ -2687,8 +2713,9 @@ void incFSI::assignOuterFitPatterns(int lev)
         c.stencil = pat->cells.data();
         c.w9 = pat->w9.data();
 #endif
-        if (pat->deficient) outer_deficient_cells_++;
+        if (pat->deficient) n_deficient++;
     }
+    outer_deficient_cells_ += n_deficient;
     outer_fit_patterns_new_ = n_new;
 
     //! R1-1c: drop the patterns not used in the latest `keep` assignments (ghost.outer_fit_pattern_keep, default 8;
@@ -2800,7 +2827,7 @@ void incFSI::FillInVelocityComponents(int lev)
             const CutFitCell *const cell = F.cell.device();
             const std::uint16_t *const stencil = F.stencil.device();
             const double *const X = F.X.device(), *const basis = fit_basis_.device();
-            double *const stress = F.stress.data(), *const moments = F.moments.data();
+            double *const stress = F.stress.deviceForWriting(), *const moments = F.moments.deviceForWriting();
             const amrex::Real Mu = this->Mu;
             KernelFlag bad;   //! an infinite or undefined ghost velocity
             int *const bad_p = bad.ptr();
@@ -2816,7 +2843,7 @@ void incFSI::FillInVelocityComponents(int lev)
                 for (int a = 0; a < 3; a++)
                     if (!(amrex::Math::abs(u[a * ns]) <= largest)) KernelFlag::raise(bad_p);   //! also true for nan
             });
-            amrex::Gpu::streamSynchronize();
+            F.stress.download();
             if (bad.raised())
             {
                 for (int q = 0; q < n; q++)
@@ -4200,6 +4227,7 @@ void incFSI::measureCutFits(int lev)
     for (CutFits &F : cut_fits_[lev])
     {
         if (F.epoch != epoch || F.seen == 0) continue;
+        F.moments.download();
         //! each cut cell reads and writes only its own data: every thread count gives the same bits
         cpuForDynamic(static_cast<int>(F.rec.size()), 8, [&](int q) { measureCutFit(F, q, T); });
         F.seen = 0;

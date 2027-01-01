@@ -10,24 +10,27 @@
 	a page of memory (64 KB to 2 MB) moves to the side that touches it.
 	That is convenient and, for data that the two sides touch in turn,
 	slow: on the first runs on a real GPU most of the time outside hypre
-	went into such moves. So data that changes sides is kept in one of two
-	forms instead:
+	went into such moves. So data that changes sides is kept twice, and
+	copied over as one transfer when the other side needs it:
 
-	Pinned<T>      an array in CPU memory that kernels can reach over the
-	               bus. It never moves. For arrays that one side writes
-	               once and the other reads once.
-	Mirrored<T>    an array in CPU memory with a copy in GPU memory;
-	               upload() copies it over, as one transfer. For arrays
-	               that the CPU writes and kernels read many times. The
+	Mirrored<T>    an array in CPU memory with a copy in GPU memory.
+	               upload(): CPU to GPU; download(): GPU to CPU. The GPU
 	               copy comes from AMReX's ordinary pool (DeviceVector):
 	               the CPU never touches it, so it stays on the GPU,
 	               unless hypre needs the room during a solve.
-
 	HostCopy<FAB>  a field for CPU loops that only read it: a copy in CPU
 	               memory, made by update().
+	Pinned<T>      an array in CPU memory for such transfers: its pages
+	               are fixed, so the GPU copies to and from it at full
+	               speed.
 
-	In a CPU build the first two are an ordinary array and upload() does
-	nothing, and a HostCopy is the field itself.
+	A kernel can also reach pinned memory directly, number by number, over
+	the bus. Do not: each access is a small transfer of its own, and a
+	million of them take longer than 100 MB in one piece (second GPU runs,
+	docs/r3-gpu-port.md, section 8.10).
+
+	In a CPU build a Mirrored or Pinned is an ordinary array, upload() and
+	download() do nothing, and a HostCopy is the field itself.
 
 ************************************************************************/
 
@@ -42,7 +45,7 @@
 namespace mycode
 {
 
-//! written by one side and read by the other; the CPU waits for the kernels (streamSynchronize) before it reads or writes
+//! CPU memory for transfers in one piece (not for kernels)
 template <class T> using Pinned = amrex::Gpu::PinnedVector<T>;
 
 //! new length, contents not kept and not set: every element must be written (the arrays are filled by threads)
@@ -61,12 +64,23 @@ public:
 	T &operator[](std::size_t i) { return host_[i]; }
 	const T &operator[](std::size_t i) const { return host_[i]; }
 
-	//! the array for kernels, as it was at the last upload()
+	//! the array for kernels that read it: as the last upload() or the last kernel left it
 #ifdef AMREX_USE_GPU
 	const T *device() const { return device_.data(); }
 #else
 	const T *device() const { return host_.data(); }
 #endif
+
+	//! the array for kernels that write it
+	T *deviceForWriting()
+	{
+#ifdef AMREX_USE_GPU
+		if (device_.size() != host_.size()) renewArray(device_, host_.size());
+		return device_.data();
+#else
+		return host_.data();
+#endif
+	}
 
 	//! hand the CPU's array to the kernels started after this call. The CPU may change it again after the next
 	//! streamSynchronize (the copy itself does not wait)
@@ -75,6 +89,16 @@ public:
 #ifdef AMREX_USE_GPU
 		if (device_.size() != host_.size()) renewArray(device_, host_.size());
 		if (!host_.empty()) amrex::Gpu::htod_memcpy_async(device_.data(), host_.data(), host_.size() * sizeof(T));
+#endif
+	}
+
+	//! fetch what the kernels started before this call have written. Waits for them and for the copy
+	void download()
+	{
+#ifdef AMREX_USE_GPU
+		AMREX_ASSERT(device_.size() == host_.size());
+		if (!host_.empty()) amrex::Gpu::dtoh_memcpy_async(host_.data(), device_.data(), host_.size() * sizeof(T));
+		amrex::Gpu::streamSynchronize();
 #endif
 	}
 

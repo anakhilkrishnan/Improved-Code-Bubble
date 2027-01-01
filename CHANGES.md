@@ -1155,3 +1155,19 @@ Each entry gives:
   - Iterations with smoother 18, 3 steps, 2 ranks: `drop-small` 13 14 18 16 **41** 16 → 13 14 18 16 **19** 16; `wall-small` 11 12 11 **38 37 32** → 11 12 11 **17 17 15**.
   - Smoother 6: the three test cases are bitwise identical to before (see 0066).
   - Smoothers 11 and 12 use the stored numbers only on a GPU, so their gain shows there only. The numbers of iterations on the CPU are in the note.
+
+## 0068: Kernels no longer reach into CPU memory; less work for a single thread (2027-01-02)
+
+- **Commit:** "GPU: data changes sides in one piece; special rows in order; pattern search shared among threads", on `main`
+- **Item:** your second GPU runs, 2027-01-02 (`Exec/results-gpu-2-after-0067-rudra-2027-01-02`); R3-15.
+- **Read first:** `docs/r3-gpu-port.md`, sections 8.8, 8.10 and 8.11.
+- **Files:** `Src/Utility/HostDevice.H`, `Src/ghostValueComputation/FitStore.H`, `Src/incFSI/CutCellKernels.H`, `Src/incFSI/incFSI_interface.cpp`, `Src/LinearSolver/DeviceRows.H`, `Src/MLPoisson/MLPoisson_solve.cpp`.
+- **Why:** in the second GPU runs, building the matrix rows and computing the fits took 12 s (drop) and 25 s (wall), twice what 32 threads should need. In 0065 and 0066 kernels read and wrote some arrays in CPU memory, number by number over the bus. And some loops in front of the threads' work ran on one thread.
+- **What:**
+  - **Kernels use GPU memory only.** The arrays that change sides (`Mirrored`) now go over in one piece in both directions: the special rows of the matrix, the level set around the cut cells, the bits of the stencils, the interface pressure, the normal stresses, the moments.
+  - **The special rows come in the order of the rows.** All levels are marked first, and a prefix sum gives each special cell its place. Before, the CPU got them in the order in which the GPU found them.
+  - **Kept from solve to solve, in GPU builds:** the CPU's arrays that depend on the grids only, and the threads' buffers.
+  - **`assignOuterFitPatterns`:** threads share the loops over all cells of the outer layers that one thread did, and a cell no longer asks for memory for its key. In all builds.
+  - **The profile shows the parts of the assembly** in GPU builds: `MLPoisson::solve()_mark`, `_copyMask`, `_special`, `_place`.
+- **Effect on results:** bitwise identical on the CPU.
+- **Checked by Claude:** together with 0069 and 0070, see 0070.

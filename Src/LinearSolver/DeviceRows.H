@@ -36,6 +36,7 @@
 #include "IJRowBuffer.H"
 #include "CFMask.H"
 #include "HostDevice.H"
+#include "KernelTools.H"
 #include "MLTraverseIndex.H"
 
 #include <limits>
@@ -105,18 +106,39 @@ private:
 struct SpecialCell
 {
 	amrex::IntVect iv;
-	int box;
+	int level, box;
 	CellNumber row;
 	amrex::Real x, b;   //!< solution and right-hand side (not multiplied by h^2)
 };
 
-//! the special rows as the CPU has built them, in memory that kernels can reach: row q has n[q] entries from at[q] on
+//! the special rows as the CPU has built them: row q has n[q] entries from at[q] on
 struct SpecialRows
 {
-	Pinned<HYPRE_Int> n;
-	Pinned<amrex::Long> at;
-	Pinned<HYPRE_BigInt> row, cols;
-	Pinned<amrex::Real> x, b, vals;
+	Mirrored<HYPRE_Int> n;
+	Mirrored<amrex::Long> at;
+	Mirrored<HYPRE_BigInt> row, cols;
+	Mirrored<amrex::Real> x, b, vals;
+
+	void renew(std::size_t nrows, std::size_t nentries)
+	{
+		n.renew(nrows);
+		at.renew(nrows);
+		row.renew(nrows);
+		x.renew(nrows);
+		b.renew(nrows);
+		cols.renew(nentries);
+		vals.renew(nentries);
+	}
+	void upload()
+	{
+		n.upload();
+		at.upload();
+		row.upload();
+		x.upload();
+		b.upload();
+		cols.upload();
+		vals.upload();
+	}
 };
 
 class DeviceRows
@@ -131,21 +153,10 @@ public:
 		filled_ = false;
 	}
 
-	//! the cells of one level. kinds: per local box; coeff: the diagonal, then the six faces W, S, F, E, N, B. Notes the
-	//! size of every regular and identity row with its values of x and b, and returns the cells with special rows
-	void mark(const amrex::MultiFab &fa, std::vector<RowKind> const &kinds, amrex::GpuArray<amrex::Real, 7> const &coeff,
-	          Pinned<SpecialCell> &cells)
+	//! the cells of the next level. kinds: per local box; coeff: the diagonal, then the six faces W, S, F, E, N, B. fa: any
+	//! field on the level's grids
+	void addLevel(const amrex::MultiFab &fa, std::vector<RowKind> const &kinds, amrex::GpuArray<amrex::Real, 7> const &coeff)
 	{
-		if (levels_.empty())
-		{
-			ncols_.resize(n_);
-			x_.resize(n_);
-			b_.resize(n_);
-			HYPRE_Int *const nc = ncols_.data();
-			amrex::Real *const x = x_.data(), *const b = b_.data();
-			//! (a row of this rank that no cell has would stay empty)
-			amrex::ParallelFor(n_, [=] AMREX_GPU_DEVICE(int r) noexcept { nc[r] = 0; x[r] = 0.0; b[r] = 0.0; });
-		}
 		levels_.emplace_back();
 		Level &L = levels_.back();
 		L.fa = &fa;
@@ -153,26 +164,29 @@ public:
 		L.kinds.renew(kinds.size());
 		std::copy(kinds.begin(), kinds.end(), L.kinds.host());
 		L.kinds.upload();
-
-		static int room = 4096;   //! the list's length, kept from solve to solve
-		for (;;)
-		{
-			amrex::Gpu::DeviceVector<SpecialCell> list(room);
-			amrex::Gpu::Buffer<int> count({0});
-			markLevel(L, list.data(), room, count.data());
-			const int n = *count.copyToHost();
-			if (n > room)
-			{
-				room = n + n / 8;   //! too short: again, with the right length (the loop writes the same values again)
-				continue;
-			}
-			cells.resize(n);
-			if (n > 0) amrex::Gpu::dtoh_memcpy(cells.data(), list.data(), n * sizeof(SpecialCell));
-			return;
-		}
 	}
 
-	//! after the last level: every row's place from a prefix sum over the sizes, then the entries
+	//! after the last addLevel: notes the size of every regular and identity row with its values of x and b, and returns
+	//! the cells with special rows in the order of their rows: level after level, box after box, cell after cell
+	void mark(Pinned<SpecialCell> &cells)
+	{
+		ncols_.resize(n_);
+		x_.resize(n_);
+		b_.resize(n_);
+		KernelFlag bad;
+		clear();
+		for (const Level &L : levels_) markLevel(L, bad.ptr());
+		amrex::Gpu::DeviceVector<int> place(n_);
+		const int n = countSpecial(place.data());
+		if (bad.raised()) amrex::Abort("MLPoisson: a fluid cell has no row number");
+		amrex::Gpu::DeviceVector<SpecialCell> list(n);
+		for (std::size_t l = 0; l < levels_.size(); l++) listLevel(levels_[l], static_cast<int>(l), place.data(), list.data());
+		cells.resize(n);
+		if (n > 0) amrex::Gpu::dtoh_memcpy_async(cells.data(), list.data(), n * sizeof(SpecialCell));
+		amrex::Gpu::streamSynchronize();
+	}
+
+	//! after the last level: every row's place from a prefix sum over the sizes, then the entries. sp: uploaded
 	void finish(SpecialRows const &sp)
 	{
 		const int ns = static_cast<int>(sp.n.size());
@@ -244,31 +258,70 @@ public:
 	};
 
 	//! (functions with kernels must be public)
-	void markLevel(Level const &L, SpecialCell *list, int room, int *count)
+	void clear()
+	{
+		HYPRE_Int *const nc = ncols_.data();
+		amrex::Real *const x = x_.data(), *const b = b_.data();
+		//! (a row of this rank that no cell has would stay empty)
+		amrex::ParallelFor(n_, [=] AMREX_GPU_DEVICE(int r) noexcept { nc[r] = 0; x[r] = 0.0; b[r] = 0.0; });
+	}
+
+	//! sizes of the rows; -1 for a special one until the CPU has made it
+	void markLevel(Level const &L, int *bad)
 	{
 		const RowKind *const kinds = L.kinds.device();
 		HYPRE_Int *const nc = ncols_.data();
 		amrex::Real *const x = x_.data(), *const b = b_.data();
 		const HYPRE_BigInt ilower = ilower_;
+		const int nrows = n_;
 		amrex::ParallelFor(*L.fa, amrex::IntVect(0), [=] AMREX_GPU_DEVICE(int ib, int i, int j, int k) noexcept
 		{
 			const RowKind &kd = kinds[ib];
 			const unsigned char w = kd(i, j, k);
 			if (w == row_none) return;
-			const CellNumber P = kd.cellid(i, j, k);
-			if (w == row_special)
+			const amrex::Long r = static_cast<amrex::Long>(kd.cellid(i, j, k)) - static_cast<amrex::Long>(ilower);
+			if (r < 0 || r >= nrows)
 			{
-				const int at = amrex::Gpu::Atomic::Add(count, 1);
-				if (at < room) list[at] = SpecialCell{amrex::IntVect(AMREX_D_DECL(i, j, k)), ib, P, kd.phi(i, j, k), kd.rhs(i, j, k)};
+				KernelFlag::raise(bad);
 				return;
 			}
-			const amrex::Long r = static_cast<amrex::Long>(P - ilower);
+			if (w == row_special)
+			{
+				nc[r] = -1;
+				return;
+			}
 			const bool regular = (w == row_regular);
 			nc[r] = regular ? 7 : 1;
 			x[r] = regular ? kd.phi(i, j, k) : 0.0;
 			b[r] = regular ? kd.rhs(i, j, k) * kd.scale : 0.0;   //! right-hand side scaled by h^2
 		});
-		amrex::Gpu::streamSynchronize();
+	}
+
+	//! place[r]: how many special rows come before row r; returns their number
+	int countSpecial(int *place)
+	{
+		const HYPRE_Int *const nc = ncols_.data();
+		return amrex::Scan::PrefixSum<int>(n_,
+			[=] AMREX_GPU_DEVICE(int r) -> int { return nc[r] < 0 ? 1 : 0; },
+			[=] AMREX_GPU_DEVICE(int r, int const &s) { place[r] = s; },
+			amrex::Scan::Type::exclusive);
+	}
+
+	void listLevel(Level const &L, int level, const int *place, SpecialCell *list)
+	{
+		const RowKind *const kinds = L.kinds.device();
+		const HYPRE_Int *const nc = ncols_.data();
+		const HYPRE_BigInt ilower = ilower_;
+		amrex::ParallelFor(*L.fa, amrex::IntVect(0), [=] AMREX_GPU_DEVICE(int ib, int i, int j, int k) noexcept
+		{
+			const RowKind &kd = kinds[ib];
+			if (kd.cfmask(i, j, k) == CFMask::covered) return;
+			const CellNumber P = kd.cellid(i, j, k);
+			if (P < ilower) return;   //! a cell without a row
+			const amrex::Long r = static_cast<amrex::Long>(P - ilower);
+			if (nc[r] >= 0) return;
+			list[place[r]] = SpecialCell{amrex::IntVect(AMREX_D_DECL(i, j, k)), level, ib, P, kd.phi(i, j, k), kd.rhs(i, j, k)};
+		});
 	}
 
 	void sizes(SpecialRows const &sp, int ns, amrex::Long *begin)
@@ -277,9 +330,9 @@ public:
 		HYPRE_BigInt *const rows = rows_.data();
 		amrex::Real *const x = x_.data(), *const b = b_.data();
 		const HYPRE_BigInt ilower = ilower_;
-		const HYPRE_Int *const sn = sp.n.data();
-		const HYPRE_BigInt *const srow = sp.row.data();
-		const amrex::Real *const sx = sp.x.data(), *const sb = sp.b.data();
+		const HYPRE_Int *const sn = sp.n.device();
+		const HYPRE_BigInt *const srow = sp.row.device();
+		const amrex::Real *const sx = sp.x.device(), *const sb = sp.b.device();
 		amrex::ParallelFor(ns, [=] AMREX_GPU_DEVICE(int q) noexcept
 		{
 			const amrex::Long r = static_cast<amrex::Long>(srow[q] - ilower);
@@ -331,10 +384,10 @@ public:
 		HYPRE_BigInt *const cols = cols_.data();
 		amrex::Real *const vals = vals_.data();
 		const HYPRE_BigInt ilower = ilower_;
-		const HYPRE_Int *const sn = sp.n.data();
-		const amrex::Long *const sat = sp.at.data();
-		const HYPRE_BigInt *const srow = sp.row.data(), *const scols = sp.cols.data();
-		const amrex::Real *const svals = sp.vals.data();
+		const HYPRE_Int *const sn = sp.n.device();
+		const amrex::Long *const sat = sp.at.device();
+		const HYPRE_BigInt *const srow = sp.row.device(), *const scols = sp.cols.device();
+		const amrex::Real *const svals = sp.vals.device();
 		amrex::ParallelFor(ns, [=] AMREX_GPU_DEVICE(int q) noexcept
 		{
 			const amrex::Long e = begin[srow[q] - ilower], from = sat[q];

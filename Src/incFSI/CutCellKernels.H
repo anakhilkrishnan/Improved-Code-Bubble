@@ -87,7 +87,7 @@ struct LayerMark
 };
 
 //! The intercepts of a cut cell are found on the CPU from the level set within two cells. In a GPU build a kernel copies
-//! these 5 x 5 x 5 values for every cut cell into memory that the CPU can read, and the CPU never touches the field
+//! these 5 x 5 x 5 values for every cut cell into one array, which then goes to the CPU, and the CPU never touches the field
 class PsiBlocks
 {
 public:
@@ -98,7 +98,7 @@ public:
 		cells_.renew(cells.size());
 		std::copy(cells.begin(), cells.end(), cells_.host());
 		cells_.upload();
-		renewArray(v_, cells.size() * NV);
+		v_.renew(cells.size() * NV);
 		fill(psi, static_cast<int>(cells.size()));
 #else
 		for (int b = 0; b < psi.local_size(); b++) arr_.push_back(psi.atLocalIdx(b).const_array());
@@ -110,7 +110,7 @@ public:
 	amrex::Array4<amrex::Real const> operator[](int m) const
 	{
 #ifdef AMREX_USE_GPU
-		return amrex::makeArray4<amrex::Real const>(v_.data() + static_cast<std::size_t>(m) * NV, amrex::grow(amrex::Box(cells_[m].iv, cells_[m].iv), R), 1);
+		return amrex::makeArray4<amrex::Real const>(v_.host() + static_cast<std::size_t>(m) * NV, amrex::grow(amrex::Box(cells_[m].iv, cells_[m].iv), R), 1);
 #else
 		return arr_[(*cells_)[m].b];
 #endif
@@ -121,7 +121,7 @@ public:
 	{
 		const auto psi_ma = psi.const_arrays();
 		const CellOfBox *const cells = cells_.device();
-		amrex::Real *const v = v_.data();
+		amrex::Real *const v = v_.deviceForWriting();
 		amrex::ParallelFor(n, [=] AMREX_GPU_DEVICE(int m) noexcept
 		{
 			const amrex::Array4<amrex::Real const> &p = psi_ma[cells[m].b];
@@ -131,14 +131,14 @@ public:
 				for (int j = c[1] - R; j <= c[1] + R; j++)
 					for (int i = c[0] - R; i <= c[0] + R; i++) *to++ = p.contains(i, j, k) ? p(i, j, k) : 0.0;
 		});
-		amrex::Gpu::streamSynchronize();
+		v_.download();
 	}
 
 private:
 	static constexpr int R = 2;
 	static constexpr std::size_t NV = (2 * R + 1) * (2 * R + 1) * (2 * R + 1);
 	Mirrored<CellOfBox> cells_;
-	Pinned<amrex::Real> v_;
+	Mirrored<amrex::Real> v_;
 #else
 private:
 	std::vector<amrex::Array4<amrex::Real const>> arr_;
