@@ -1080,3 +1080,11 @@ Each entry gives:
   - The `sbatch` commands for Rudra, by `--dry-run`: both GPU lists, one small run, and 5 nodes in `gpu-small`.
   - Both ways in which the SDK's `nvcc` may name its folder, with a mock-up of the SDK's folders.
 - **Not tested:** anything on Rudra itself; a GPU.
+
+## 0063: Rudra's `gpu-debug` takes up to 8 GPUs (2027-01-01)
+
+- **Commit:** "Toolkit: gpu-debug on Rudra takes up to 4 nodes", on `main`
+- **Item:** your table of the real limits, 2027-01-01; corrects 0062; R3-15.
+- **Files:** `Tools/machines/rudra.sh` (comment only), `Tools/README.md`, `docs/r3-gpu-port.md` (section 6.1); `PROGRESS.md`; `CHANGES.md`.
+- **What:** 0062 had 4 GPUs (2 nodes) as the most for `gpu-debug`, from the text shown at login. It is 8 GPUs, 4 nodes. So runs on 1 to 4 nodes all go there, and 0062's remark that 3 or 4 nodes fit no partition was wrong. The other partitions' limits stay.
+- **Effect on results:** none. The scripts do as before; they never enforced these limits.

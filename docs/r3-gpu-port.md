@@ -172,16 +172,18 @@ Tools/submit_list.sh Tools/lists/gpu-0-reference.txt     on CPU nodes
 Tools/submit_list.sh Tools/lists/gpu-1-first.txt         on a GPU node, when the first job has finished
 ```
 
-What a GPU job may ask for on Rudra (your `sinfo` and `scontrol`, 2027-01-01). A node has 2 GPUs, 48 cores in 2 sockets, and gives at most 180 GB of memory to a job (20 GB if it does not ask):
+What a GPU job may ask for on Rudra (the cluster's table of limits, which you sent on 2027-01-01). A node has 2 GPUs, 48 cores in 2 sockets, and gives at most 180 GB of memory to a job (20 GB if it does not ask):
 
-| partition | GPUs | time | |
-|---|---|---|---|
-| `gpu-debug` | 1–4 | 1 h | the default of `Tools/`: 1 or 2 nodes |
-| `gpu-small` | 10–50 | 24 h | `--partition gpu-small --nodes 5 --time 2:00:00` and more |
-| `gpu-large` | 52–200 | 12 h | |
-| `gpu-massive` | 202–400 | 6 h | |
+| partition | GPUs | nodes | time | jobs per user: in the queue, running | |
+|---|---|---|---|---|---|
+| `gpu-debug` | 1–8 | 1–4 | 1 h | 4, 2 | the default of `Tools/` |
+| `gpu-small` | 10–50 | 5–25 | 24 h | 8, 4 | `--partition gpu-small --nodes 5 --time 2:00:00` and more |
+| `gpu-large` | 52–200 | 26–100 | 12 h | 4, 2 | |
+| `gpu-massive` | 202–400 | 101–200 | 6 h | 2, 2 | |
 
-3 or 4 nodes (6 or 8 GPUs) fit none of them. A list that the hour of `gpu-debug` ends can be submitted again: finished runs are skipped.
+The heads of the columns with the numbers of jobs were cut off in the picture; what they mean is my reading. The text shown at login still gives 4 GPUs for `gpu-debug`. What Slurm itself applies: `sacctmgr show qos format=name,maxtres%40,maxtrespu%40,maxjobspu,maxsubmitpu`.
+
+A list that the hour of `gpu-debug` ends can be submitted again: finished runs are skipped.
 
 ### 6.2 What the toolkit does differently
 

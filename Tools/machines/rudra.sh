@@ -45,11 +45,11 @@ load_env_gpu() {        # from env-rudra.sh: NVIDIA's HPC SDK 25.11 (CUDA 13 and
 GPU_ARCH=80                 # A100
 GPU_AMREX_VERSION=26.12
 GPU_HYPRE_VERSION=3.1.0
-# A GPU node has 2 A100 and 48 cores in 2 sockets. What a job may ask for (sinfo and scontrol, 2027-01-01):
-#   gpu-debug     1 to   4 GPUs    1 hour     1 or 2 nodes
+# A GPU node has 2 A100 and 48 cores in 2 sockets. What a job may ask for (the cluster's table of limits, 2027-01-01):
+#   gpu-debug     1 to   8 GPUs    1 hour     1 to 4 nodes
 #   gpu-small    10 to  50 GPUs   24 hours    5 to 25 nodes, as in: --partition gpu-small --nodes 5 --time 2:00:00
-#   gpu-large    52 to 200 GPUs   12 hours
-#   gpu-massive 202 to 400 GPUs    6 hours
+#   gpu-large    52 to 200 GPUs   12 hours    26 to 100 nodes
+#   gpu-massive 202 to 400 GPUs    6 hours    101 to 200 nodes
 GPU_PARTITION=gpu-debug
 GPU_NODES=1
 GPUS_PER_NODE=2

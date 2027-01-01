@@ -184,7 +184,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~Step 2: boundary conditions, `fillBoundaryFine`, `getSolution` and the cell numbers in the new loop form~~ (0058, `docs/r3-gpu-port.md`, section 4): identical on the CPU. The GPU version of the code agrees to round-off, run on a CPU through AMReX's backend for Intel GPUs
     - [ ] Later: the ghost cells outside the domain while a fine level is filled (`PhysicalBCFill`) still run on the CPU in a GPU build (note, section 4.5)
     - [x] ~~Step 3: the toolkit's flavours `gpu` and `gpu-omp`~~ (0060, `docs/r3-gpu-port.md`, section 6): built and linked here with CUDA 12.9
-    - [x] ~~GPU partitions and GPU types of the clusters~~ (your message, 2027-01-01; 0062): Rudra `gpu-debug`, 2 A100 and 48 cores per node; Pravega V100. Pravega's partition name and cores per node are still my guess
+    - [x] ~~GPU partitions and GPU types of the clusters~~ (your messages, 2027-01-01; 0062, 0063): Rudra `gpu-debug` with up to 8 GPUs, 2 A100 and 48 cores per node; Pravega V100. Pravega's partition name and cores per node are still my guess
     - [ ] **Your first runs on GPUs, on Rudra first** (your decision, 2027-01-01): the steps are in `docs/r3-gpu-port.md`, section 6.1; one small run, then the lists `gpu-0-reference.txt` (CPU) and `gpu-1-first.txt`
     - [x] ~~Step 4, first part: the passes of the cut-cell fits and of the outer layers, and their stencils~~ (0059, `docs/r3-gpu-port.md`, section 7): flat arrays and kernels; identical on the CPU
     - [ ] Step 4, second part: finding the cut cells and computing the fits on the GPU
