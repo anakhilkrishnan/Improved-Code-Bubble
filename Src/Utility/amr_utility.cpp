@@ -1,5 +1,5 @@
 #include <amr_utility.H>
-#include <HostBndryFuncFab.H>
+#include <DomainGhostFill.H>
 
 namespace mycode
 {
@@ -121,17 +121,14 @@ void FillPatch
             }
         }
 
-        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_u(geom[lev - 1], bcs1[0], phys_bc_fill_u);
-        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_v(geom[lev - 1], bcs1[0], phys_bc_fill_v);
-        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_w(geom[lev - 1], bcs1[0], phys_bc_fill_w);
-
-        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_u(geom[lev], bcs1[0], phys_bc_fill_u);
-        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_v(geom[lev], bcs1[0], phys_bc_fill_v);
-        amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_w(geom[lev], bcs1[0], phys_bc_fill_w);
-
-        amrex::Array<amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> cphysbc_arr = {cphysbc_u, cphysbc_v, cphysbc_w};
+        //! ghost cells outside the domain: of the coarse cells to interpolate from (table 2 lev), then of this level (2 lev + 1)
+        amrex::Array<DomainGhostFill, AMREX_SPACEDIM> cphysbc_arr = {DomainGhostFill(geom[lev - 1], phys_bc_fill_u, 2 * lev),
+                                                                     DomainGhostFill(geom[lev - 1], phys_bc_fill_v, 2 * lev),
+                                                                     DomainGhostFill(geom[lev - 1], phys_bc_fill_w, 2 * lev)};
         //! BUG FIX 14/06/2022 cphysbc_w -> fphysbc_w
-        amrex::Array<amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> fphysbc_arr = {fphysbc_u, fphysbc_v, fphysbc_w};
+        amrex::Array<DomainGhostFill, AMREX_SPACEDIM> fphysbc_arr = {DomainGhostFill(geom[lev], phys_bc_fill_u, 2 * lev + 1),
+                                                                     DomainGhostFill(geom[lev], phys_bc_fill_v, 2 * lev + 1),
+                                                                     DomainGhostFill(geom[lev], phys_bc_fill_w, 2 * lev + 1)};
 
         amrex::FillPatchTwoLevels(mf, time, cmf, ct, fmf, ft,
                                   0, icomp, ncomp, geom[lev - 1], geom[lev],
@@ -222,18 +219,14 @@ void FillCoarsePatch
         }
     }
 
-    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_u(geom[lev - 1], bcs[0], phys_bc_fill_u);
-    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_v(geom[lev - 1], bcs[0], phys_bc_fill_v);
-    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> cphysbc_w(geom[lev - 1], bcs[0], phys_bc_fill_w);
-
-    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_u(geom[lev], bcs[0], phys_bc_fill_u);
-    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_v(geom[lev], bcs[0], phys_bc_fill_v);
-    amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>> fphysbc_w(geom[lev], bcs[0], phys_bc_fill_w);
-
-    amrex::Array<amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> cphysbc_arr = {cphysbc_u, cphysbc_v, cphysbc_w};
-
+    //! ghost cells outside the domain: of the coarse cells to interpolate from (table 2 lev), then of this level (2 lev + 1)
+    amrex::Array<DomainGhostFill, AMREX_SPACEDIM> cphysbc_arr = {DomainGhostFill(geom[lev - 1], phys_bc_fill_u, 2 * lev),
+                                                                 DomainGhostFill(geom[lev - 1], phys_bc_fill_v, 2 * lev),
+                                                                 DomainGhostFill(geom[lev - 1], phys_bc_fill_w, 2 * lev)};
     //! BUG FIX 14/06/2022 cphysbc_w -> fphysbc_w
-    amrex::Array<amrex::PhysBCFunct<BndryFuncFab<PhysicalBCFill>>, AMREX_SPACEDIM> fphysbc_arr = {fphysbc_u, fphysbc_v, fphysbc_w};
+    amrex::Array<DomainGhostFill, AMREX_SPACEDIM> fphysbc_arr = {DomainGhostFill(geom[lev], phys_bc_fill_u, 2 * lev + 1),
+                                                                 DomainGhostFill(geom[lev], phys_bc_fill_v, 2 * lev + 1),
+                                                                 DomainGhostFill(geom[lev], phys_bc_fill_w, 2 * lev + 1)};
 
     amrex::InterpFromCoarseLevel(mf, time, cmf, 0, icomp, ncomp, geom[lev - 1], geom[lev],
                                  cphysbc_arr, 0, fphysbc_arr, 0, refRatio[lev - 1],

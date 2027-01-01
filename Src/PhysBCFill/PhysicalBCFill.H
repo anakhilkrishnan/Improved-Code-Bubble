@@ -7,14 +7,21 @@
 Author: Mahesh K Sawardekar
 Date: Sun Dec 12 14:23:25 2021
 
+	The boundary conditions of one velocity component, as the fills between
+	levels need them (Utility/amr_utility.cpp): their kinds on the six
+	faces of the domain, and the boundary functions of main.cpp. The ghost
+	cells are set by DomainGhostFill (DomainGhostFill.H), which until entry
+	0062 was done here, cell by cell.
 
 ************************************************************************/
 
-#include <AMReX_FArrayBox.H>
 #include <AMReX_Geometry.H>
-#include <AMReX_PhysBCFunct.H>
+#include <AMReX_MultiFab.H>
 
+#include <BoundaryTable.H>
 #include <defs.H>
+
+#include <map>
 
 namespace mycode
 {
@@ -25,12 +32,9 @@ class PhysicalBCFill
 public:
 
 // default constructor:
-	PhysicalBCFill();
+	PhysicalBCFill() = default;
 
-	PhysicalBCFill(const amrex::IntVect &idx);
-
-	// destructor:
-	~PhysicalBCFill();
+	PhysicalBCFill(const amrex::IntVect &idx) : nodality(idx) {}
 
 /**************************** functions *********************************/
 
@@ -46,77 +50,22 @@ public:
 	void setBCFuncArray(const amrex::Array<BoundaryFunc, 2 * AMREX_SPACEDIM> &a_bcf)
 	{
 		bcf = a_bcf;
+		tables.clear();   //! their values came from the old functions
 	}
 
-/************************************************************************/
+	const amrex::IndexType &ixType() const { return nodality; }
+	const BCArray &loBC() const { return lobc; }
+	const BCArray &hiBC() const { return hibc; }
+	const amrex::Array<BoundaryFunc, 2 * AMREX_SPACEDIM> &funcs() const { return bcf; }
 
-
-/**************************** operators *********************************/
-
-    //! a CPU function: it calls the boundary functions of main.cpp (HostBndryFuncFab.H)
-	void operator()(const amrex::IntVect &iv, amrex::Array4<amrex::Real> const &f,
-					const int /*dcomp*/, const int /*numcomp*/,
-					amrex::GeometryData const &geom, const amrex::Real Time,
-					const amrex::BCRec *bcr, const int bcomp,
-					const int /*orig_comp*/) const
-	{
-		if (nodality.cellCentered())
-		{
-			cc_fill(iv, f, geom, Time);
-		}
-		else if (nodality.nodeCentered(0))
-		{
-			xnd_fill(iv, f, geom, Time);
-		}
-		else if (nodality.nodeCentered(1))
-		{
-			ynd_fill(iv, f, geom, Time);
-		}
-		else if (nodality.nodeCentered(2))
-		{
-			znd_fill(iv, f, geom, Time);
-		}
-	}
+	//! the boundary functions' values for one set of boxes, kept between calls. One table per level and use (key): the
+	//! boxes of a level, and the coarse boxes from which the next finer level is filled, take turns
+	BoundaryTable &table(int key) const { return tables[key]; }
 
 	/************************************************************************/
 
 // private members
 private:
-/**************************** functions *********************************/
-	void cc_fill
-	(
-		const amrex::IntVect &iv, 
-		amrex::Array4<amrex::Real> const &f,
-		amrex::GeometryData const &geom, 
-		const amrex::Real Time
-	) const;
-
-	void xnd_fill
-	(
-		const amrex::IntVect &iv, 
-		amrex::Array4<amrex::Real> const &f,
-		amrex::GeometryData const &geom, 
-		const amrex::Real Time
-	) const;
-
-	void ynd_fill
-	(
-		const amrex::IntVect &iv, 
-		amrex::Array4<amrex::Real> const &f,
-		amrex::GeometryData const &geom, 
-		const amrex::Real Time
-	) const;
-
-	void znd_fill
-	(
-		const amrex::IntVect &iv, 
-		amrex::Array4<amrex::Real> const &f,
-		amrex::GeometryData const &geom, 
-		const amrex::Real Time
-	) const;
-
-	/************************************************************************/
-
 	/****************************   data    *********************************/
 	/// nodality
 	amrex::IndexType nodality;
@@ -128,6 +77,8 @@ private:
 
 	/// Boundary condition function
 	amrex::Array<BoundaryFunc, 2 * AMREX_SPACEDIM> bcf;
+
+	mutable std::map<int, BoundaryTable> tables;
 
 	/************************************************************************/
 

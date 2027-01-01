@@ -1088,3 +1088,20 @@ Each entry gives:
 - **Files:** `Tools/machines/rudra.sh` (comment only), `Tools/README.md`, `docs/r3-gpu-port.md` (section 6.1); `PROGRESS.md`; `CHANGES.md`.
 - **What:** 0062 had 4 GPUs (2 nodes) as the most for `gpu-debug`, from the text shown at login. It is 8 GPUs, 4 nodes. So runs on 1 to 4 nodes all go there, and 0062's remark that 3 or 4 nodes fit no partition was wrong. The other partitions' limits stay.
 - **Effect on results:** none. The scripts do as before; they never enforced these limits.
+
+## 0064: The ghost cells outside the domain as kernels (2027-01-01)
+
+- **Commit:** "Ghost cells outside the domain, during fills between levels, as kernels", on `main`
+- **Item:** your first GPU runs, 2027-01-01 (`Exec/results-gpu-1-first-rudra-2027-01-01`); R3-15.
+- **Read first:** `docs/r3-gpu-port.md`, sections 4.5 and 8.
+- **Files:** new `Src/PhysBCFill/DomainGhostFill.H`; `Src/PhysBCFill/BoundaryTable.H`, `Src/PhysBCFill/PhysicalBCFill.H`, `Src/Utility/amr_utility.cpp`; removed `Src/PhysBCFill/PhysicalBCFill.cpp` and `Src/PhysBCFill/HostBndryFuncFab.H`.
+- **Why:** when AMReX fills a fine level from a coarser one, our `PhysicalBCFill` set the ghost cells outside the domain, one cell after the other, on the CPU. In the first GPU run of `drop-medium` this took 105.7 of 307 s: the cells are few, but the fields had to travel to the CPU and back for them, 531 times.
+- **What:**
+  - **`DomainGhostFill`** sets these cells with kernels, in CPU and GPU builds alike. It goes through the same regions in the same order as before (6 faces, 12 edges, 8 corners), and within a region along lines at right angles to a face, because the outer ghost layers are computed from the inner ones. So every cell gets the number it got before.
+  - **`BoundaryTable`** (0058) can now also serve boxes that reach out of the domain in several directions. It calls the boundary functions of `main.cpp` on the CPU, with threads, and hands their values to the GPU in one piece.
+  - `PhysicalBCFill` only holds the kinds of boundary conditions, the boundary functions and the tables now. Its 720 lines of cell-by-cell code are gone.
+- **Effect on results:** bitwise identical on the CPU.
+- **Checked by Claude:**
+  - **Old and new code side by side** in a small test program: random fields, boxes, ghost layers (1 to 3), boundary conditions and periodic directions, for all three velocity components and cell-centred fields. 4,000 cases, 42 million values: all bits equal, with 1 thread and with 3.
+  - **The three test cases against the program before 0057** (`fae452a`): `drop-film`, `drop-small` and `wall-small` (3 steps), MPI only with 2 ranks and OpenMP with 2 × 2: checkpoints with ghost cells, plot files, `Data.dat` and modes identical.
+- **Not tested:** a real GPU (the GPU version ran here on a CPU, see 0066).

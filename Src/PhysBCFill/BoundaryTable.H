@@ -18,6 +18,8 @@
 	    until the time, the grid or the sideways width changes: the
 	    boundary conditions are applied many times per step at the same
 	    time, and the functions depend on (x, y, z, t) alone.
+	    updateOutside makes the table for boxes that reach out of the
+	    domain by any number of cells (DomainGhostFill.H).
 
 	applyDomainBC: sets the ghost value next to each domain face from the
 	    interior value next to it and the table. With q the interior
@@ -42,7 +44,9 @@
 #include <defs.H>
 
 #include <array>
+#include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace mycode
@@ -61,49 +65,15 @@ public:
 	void update(const amrex::FabArrayBase &fa, const amrex::Geometry &geom, const Funcs &f, amrex::Real time, int ng,
 	            bool inside_only)
 	{
-		const bool same_layout = ba_.size() > 0 && ba_.getRefID() == fa.boxArray().getRefID() && type_ == fa.ixType()
-		                         && dm_ == fa.DistributionMap() && ng_ == ng && inside_only_ == inside_only;
-		if (same_layout && filled_ && time_ == time) return;
-		if (!same_layout) layout(fa, geom, ng, inside_only);
+		make(fa, geom, f, time, amrex::IntVect(ng), inside_only ? beside_inside : beside);
+	}
 
-		const auto dx = geom.CellSizeArray();
-		const auto plo = geom.ProbLoArray();
-		const auto phi = geom.ProbHiArray();
-		for (auto &box_faces : faces_)
-		{
-			for (int m = 0; m < 2 * AMREX_SPACEDIM; m++)
-			{
-				if (!box_faces[m].box().ok()) continue;
-				const int d = m % AMREX_SPACEDIM;
-				const amrex::Real wall = (m < AMREX_SPACEDIM) ? plo[d] : phi[d];
-				const amrex::IndexType type = type_;
-				const BoundaryFunc &func = f[m];
-				const amrex::Box &bx = box_faces[m].box();
-#ifdef AMREX_USE_GPU
-				amrex::FArrayBox host(bx, 1, amrex::The_Pinned_Arena());
-				amrex::Array4<amrex::Real> const &g = host.array();
-#else
-				amrex::Array4<amrex::Real> const &g = box_faces[m].array();
-#endif
-				cpuBoxFor(bx, [&](int i, int j, int k)
-				{
-					const int n[AMREX_SPACEDIM] = {i, j, k};
-					amrex::Real x[AMREX_SPACEDIM];
-					for (int t = 0; t < AMREX_SPACEDIM; t++)
-					{
-						x[t] = (t == d) ? wall : (type.nodeCentered(t) ? plo[t] + dx[t] * n[t] : plo[t] + dx[t] * (n[t] + 0.5));
-					}
-					g(i, j, k) = func(x[0], x[1], x[2], time);
-				});
-#ifdef AMREX_USE_GPU
-				amrex::Array4<amrex::Real> const &gd = box_faces[m].array();
-				amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept { gd(i, j, k) = g(i, j, k); });
-				amrex::Gpu::streamSynchronize();
-#endif
-			}
-		}
-		time_ = time;
-		filled_ = true;
+	//! the same for boxes that may reach out of the domain: for each box of fa, grown by ng, and each domain face that it
+	//! touches or crosses, the values on that face at all points of the grown box, those beside the domain included
+	void updateOutside(const amrex::FabArrayBase &fa, const amrex::Geometry &geom, const Funcs &f, amrex::Real time,
+	                   const amrex::IntVect &ng)
+	{
+		make(fa, geom, f, time, ng, outside);
 	}
 
 	//! the points of local box b on face m (xlo, ylo, zlo, xhi, yhi, zhi): the interior points next to the face, or the
@@ -113,28 +83,102 @@ public:
 	amrex::Array4<amrex::Real const> values(int b, int m) const { return faces_[b][m].const_array(); }
 
 private:
-	void layout(const amrex::FabArrayBase &fa, const amrex::Geometry &geom, int ng, bool inside_only)
+	enum Planes { beside, beside_inside, outside };
+
+	void make(const amrex::FabArrayBase &fa, const amrex::Geometry &geom, const Funcs &f, amrex::Real time,
+	          const amrex::IntVect &ng, Planes planes)
+	{
+		const bool same_layout = ba_.size() > 0 && ba_.getRefID() == fa.boxArray().getRefID() && type_ == fa.ixType()
+		                         && dm_ == fa.DistributionMap() && ng_ == ng && planes_ == planes;
+		if (same_layout && filled_ && time_ == time) return;
+		if (!same_layout) layout(fa, geom, ng, planes);
+
+		const auto dx = geom.CellSizeArray();
+		const auto plo = geom.ProbLoArray();
+		const auto phi = geom.ProbHiArray();
+		const amrex::IndexType type = type_;
+		std::vector<std::pair<int, int>> todo;   //! (box, face)
+		for (int b = 0; b < static_cast<int>(faces_.size()); b++)
+		{
+			for (int m = 0; m < 2 * AMREX_SPACEDIM; m++)
+			{
+				if (faces_[b][m].box().ok()) todo.emplace_back(b, m);
+			}
+		}
+#ifdef AMREX_USE_GPU
+		std::vector<amrex::FArrayBox> host(todo.size());
+		for (std::size_t n = 0; n < todo.size(); n++)
+		{
+			host[n] = amrex::FArrayBox(faces_[todo[n].first][todo[n].second].box(), 1, amrex::The_Pinned_Arena());
+		}
+#endif
+		//! a face of one box has about a thousand points: threads share the faces
+		threadEach(static_cast<int>(todo.size()), [&](int n)
+		{
+			amrex::FArrayBox &face = faces_[todo[n].first][todo[n].second];
+			const int m = todo[n].second, d = m % AMREX_SPACEDIM;
+			const amrex::Real wall = (m < AMREX_SPACEDIM) ? plo[d] : phi[d];
+			const BoundaryFunc &func = f[m];
+#ifdef AMREX_USE_GPU
+			amrex::Array4<amrex::Real> const &g = host[n].array();
+#else
+			amrex::Array4<amrex::Real> const &g = face.array();
+#endif
+			amrex::LoopOnCpu(face.box(), [&](int i, int j, int k)
+			{
+				const int c[AMREX_SPACEDIM] = {i, j, k};
+				amrex::Real x[AMREX_SPACEDIM];
+				for (int t = 0; t < AMREX_SPACEDIM; t++)
+				{
+					x[t] = (t == d) ? wall : (type.nodeCentered(t) ? plo[t] + dx[t] * c[t] : plo[t] + dx[t] * (c[t] + 0.5));
+				}
+				g(i, j, k) = func(x[0], x[1], x[2], time);
+			});
+		});
+#ifdef AMREX_USE_GPU
+		for (std::size_t n = 0; n < todo.size(); n++)
+		{
+			amrex::FArrayBox &face = faces_[todo[n].first][todo[n].second];
+			amrex::Gpu::htod_memcpy_async(face.dataPtr(), host[n].dataPtr(), face.nBytes());
+		}
+		amrex::Gpu::streamSynchronize();   //! the pinned copies are freed now
+#endif
+		time_ = time;
+		filled_ = true;
+	}
+
+	void layout(const amrex::FabArrayBase &fa, const amrex::Geometry &geom, const amrex::IntVect &ng, Planes planes)
 	{
 		ba_ = fa.boxArray();
 		dm_ = fa.DistributionMap();
 		type_ = fa.ixType();
 		ng_ = ng;
-		inside_only_ = inside_only;
+		planes_ = planes;
 		filled_ = false;
 		const amrex::Box domain = amrex::convert(geom.Domain(), type_);
+#ifdef AMREX_USE_GPU
+		amrex::Gpu::streamSynchronize();   //! kernels may still be reading the old planes
+#endif
 		faces_.clear();
 		faces_.resize(fa.local_size());
 		for (int b = 0; b < fa.local_size(); b++)
 		{
 			const amrex::Box bx = fa.box(fa.IndexArray()[b]);
+			const amrex::Box grown = amrex::grow(bx, ng);
 			for (int m = 0; m < 2 * AMREX_SPACEDIM; m++)
 			{
 				const int d = m % AMREX_SPACEDIM;
 				const bool low = m < AMREX_SPACEDIM;
-				const int at = low ? bx.smallEnd(d) : bx.bigEnd(d);
-				if (at != (low ? domain.smallEnd(d) : domain.bigEnd(d))) continue;
-				amrex::Box p = amrex::grow(bx, ng);
-				if (inside_only) p &= domain;
+				const int at = low ? domain.smallEnd(d) : domain.bigEnd(d);   //! the plane on or next to the face
+				if (planes == outside)
+				{
+					//! on the face is enough if the field is stored there, else the box must reach out of the domain
+					const int out = type_.nodeCentered(d) ? 0 : 1;
+					if (low ? (grown.smallEnd(d) > at - out) : (grown.bigEnd(d) < at + out)) continue;
+				}
+				else if ((low ? bx.smallEnd(d) : bx.bigEnd(d)) != at) continue;
+				amrex::Box p = grown;
+				if (planes == beside_inside) p &= domain;
 				p.setRange(d, at);
 				faces_[b][m].resize(p, 1);
 			}
@@ -147,8 +191,8 @@ private:
 	amrex::BoxArray ba_;
 	amrex::DistributionMapping dm_;
 	amrex::IndexType type_;
-	int ng_ = -1;
-	bool inside_only_ = false;
+	amrex::IntVect ng_{-1};
+	Planes planes_ = beside;
 	std::vector<std::array<amrex::FArrayBox, 2 * AMREX_SPACEDIM>> faces_;
 };
 
