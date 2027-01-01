@@ -181,7 +181,7 @@ What a GPU job may ask for on Rudra (the cluster's table of limits, which you se
 | `gpu-large` | 52–200 | 26–100 | 12 h | 4, 2 | |
 | `gpu-massive` | 202–400 | 101–200 | 6 h | 2, 2 | |
 
-The heads of the columns with the numbers of jobs were cut off in the picture; what they mean is my reading. The text shown at login still gives 4 GPUs for `gpu-debug`. What Slurm itself applies: `sacctmgr show qos format=name,maxtres%40,maxtrespu%40,maxjobspu,maxsubmitpu`.
+**Slurm applies these numbers** (your `sacctmgr show qos`, 2027-01-01): `gpu-debug` takes at most 8 GPUs, 4 nodes and 192 cores per job, with 2 jobs of a user running and 4 in the queue; the 4 GPUs in the text shown at login are out of date. One difference: for `gpu-massive` Slurm allows 512 GPUs on 256 nodes, the table says 400 on 200. Slurm shows only the largest sizes here; the smallest ones are from the table.
 
 A list that the hour of `gpu-debug` ends can be submitted again: finished runs are skipped.
 
