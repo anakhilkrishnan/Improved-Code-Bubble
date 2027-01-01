@@ -1,0 +1,24 @@
+# The profile after 0057 (matrix assembly and cut-cell search rewritten): which loops still need threads?
+# 12 runs, about 20 minutes on 2 nodes. The same runs before 0057: Exec/results-openmp-2-mixes-..., results-boxes-...
+# Needs:  Tools/build.sh prof ; Tools/build.sh omp-hypre prof
+nodes 2
+
+case Bubble-Drop tests/inputs.drop-medium PlotInt=-100000 ChkInt=-100000
+run        mpi-prof         96 x 1   p57
+run        omp-hypre-prof   24 x 4   p57
+run        omp-hypre-prof    4 x 24  p57
+run        mpi-prof         96 x 1   b64p57  amr.max_grid_size=64
+run        omp-hypre-prof   16 x 6   b64p57  amr.max_grid_size=64
+run        omp-hypre-prof    4 x 24  b64p57  amr.max_grid_size=64
+roundoff   np4-t24-p57  np96-p57
+delete-fields
+
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000 ChkInt=-100000
+run        mpi-prof         96 x 1   p57
+run        omp-hypre-prof   24 x 4   p57
+run        omp-hypre-prof    4 x 24  p57
+run        mpi-prof         96 x 1   b64p57  amr.max_grid_size=64
+run        omp-hypre-prof   16 x 6   b64p57  amr.max_grid_size=64
+run        omp-hypre-prof    4 x 24  b64p57  amr.max_grid_size=64
+roundoff   np4-t24-p57  np96-p57
+delete-fields
