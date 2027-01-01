@@ -7,6 +7,8 @@
 #include <AMReX_GpuContainers.H>
 #include <GlobalVariables.H>
 
+#include "_hypre_parcsr_ls.h"   //! hypre_ParAMGData, for refreshSmootherNorms
+
 //! a hypre configured for GPUs says so in its header (HYPRE_USING_GPU since 2.20 or so; before, by the device's name)
 #if defined(HYPRE_USING_GPU) || defined(HYPRE_USING_CUDA) || defined(HYPRE_USING_HIP) || defined(HYPRE_USING_SYCL)
 #define INCFSI_HYPRE_ON_GPU
@@ -103,6 +105,27 @@ namespace
     {
         destroyAMGPrecond();
         amg_cache.registered = false;
+    }
+
+    //! Some smoothers divide each row by a number that hypre's setup has stored: its diagonal entry (7, 11, 12) or a sum over
+    //! the row (8, 13, 14, 18). On the finest level the cycle works with the matrix it is given, so with a reused hierarchy
+    //! these numbers must be those of today's matrix. Otherwise a cell that the interface has uncovered since the setup (an
+    //! identity row then, a fluid row now) is divided by its old number, far off and of the wrong sign, and the solver may
+    //! not converge. The others (3, 4, 6 among them, the one in the inputs files) store nothing: this does nothing then
+    void refreshSmootherNorms(HYPRE_Solver precond, int smoother, hypre_ParCSRMatrix *A)
+    {
+        hypre_Vector **norms = hypre_ParAMGDataL1Norms(reinterpret_cast<hypre_ParAMGData *>(precond));
+        if (norms == NULL || norms[0] == NULL) return;
+        const int kind = (smoother == 18) ? 1 : (smoother == 8 || smoother == 13 || smoother == 14) ? 4
+                         : (smoother == 7 || smoother == 11 || smoother == 12) ? 5 : 0;   //! as in hypre's par_amg_setup.c
+        if (kind == 0) return;
+        HYPRE_Real *values = NULL;
+        hypre_ParCSRComputeL1Norms(A, kind, NULL, &values);
+        if (values == NULL) return;
+        hypre_SeqVectorDestroy(norms[0]);
+        norms[0] = hypre_SeqVectorCreate(hypre_ParCSRMatrixNumRows(A));
+        hypre_VectorData(norms[0]) = values;
+        hypre_SeqVectorInitialize_v2(norms[0], hypre_ParCSRMatrixMemoryLocation(A));
     }
 
     //! FlexGMRES always calls the preconditioner's setup: no-op when the hierarchy is reused
@@ -503,6 +526,7 @@ void HypreIJ::GMRESSolver()
         if (reuse)
         {
             HYPREprecond = amg_cache.precond;
+            refreshSmootherNorms(HYPREprecond, bamg_smoother, reinterpret_cast<hypre_ParCSRMatrix *>(par_A));
             run_gmres(false, num_iterations, res);
             amg_cache.solves++;
             amg_cache.n_reused++;

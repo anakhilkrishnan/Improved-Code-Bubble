@@ -1141,3 +1141,17 @@ Each entry gives:
   - **CUDA:** the toolkit builds and links both cases with CUDA 13.0 and the strict checks (`gpu-omp prof`).
   - **Time on one core,** MPI only: unchanged (note, section 10.4).
 - **Not tested:** a real GPU, so neither the gain nor a crash that only a separate GPU memory can show.
+
+## 0067: A kept AMG hierarchy also works with other smoothers of hypre (2027-01-01)
+
+- **Commit:** "hypre: today's row norms for smoothers that store them, when the hierarchy is kept", on `main`
+- **Item:** preparation for the question which smoother suits a GPU; R3-15.
+- **Read first:** `docs/r3-gpu-port.md`, section 8.9.
+- **Files:** `Src/LinearSolver/HypreIJ.cpp`; `CHANGES.md`.
+- **Why:** the hierarchy of coarse grids is kept for up to 8 solves (`hypre.amg_reuse`). hypre's smoothers 7, 8, 11 to 14 and 18 divide each row by a number that is stored with the hierarchy, for instance the row's diagonal entry. A cell that the interface has uncovered since then had an identity row and now has a fluid row, so its stored number is far off and of the wrong sign. With smoother 18 (l1-Jacobi) such solves did not converge in 30 iterations, and the program had to make a new hierarchy and start again.
+- **What:** when a hierarchy is used again, these numbers are computed again for the finest level, from today's matrix (`refreshSmootherNorms`). The coarser levels keep their matrices, so their numbers stay right.
+- **Effect on results:** none with the smoother of the inputs files (6): it stores nothing, and the function returns at once.
+- **Checked by Claude:**
+  - Iterations with smoother 18, 3 steps, 2 ranks: `drop-small` 13 14 18 16 **41** 16 → 13 14 18 16 **19** 16; `wall-small` 11 12 11 **38 37 32** → 11 12 11 **17 17 15**.
+  - Smoother 6: the three test cases are bitwise identical to before (see 0066).
+  - Smoothers 11 and 12 use the stored numbers only on a GPU, so their gain shows there only. The numbers of iterations on the CPU are in the note.
