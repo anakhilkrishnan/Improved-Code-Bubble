@@ -1190,7 +1190,7 @@ Each entry gives:
 - **Commit:** "hypre on GPUs: keep the transposes of the interpolation; list gpu-3", on `main`
 - **Item:** your second GPU runs, 2027-01-02; R3-15.
 - **Read first:** `docs/r3-gpu-port.md`, sections 8.13 to 8.15, and 8.9 for the smoother.
-- **Files:** `Src/LinearSolver/HypreIJ.cpp`; new list `Tools/lists/gpu-3-after-0070.txt`; `docs/r3-gpu-port.md`, `docs/r3-gpu-scan.md`, `PROGRESS.md`, `CHANGES.md`.
+- **Files:** `Src/LinearSolver/HypreIJ.cpp`; new list `Tools/lists/gpu-3-after-0070.txt`; `docs/r3-gpu-port.md`, `PROGRESS.md`, `CHANGES.md`.
 - **What:**
   - In GPU builds hypre keeps the transposes of its interpolation matrices, as its manual advises (`hypre.bamg_keep_transpose`, default 1 there). CPU builds are as before.
   - **The third list of GPU runs:** the medium cases with this program and smoother 18, with boxes of up to 32³, 64³ and 128³, and two runs that switch 0069 and 0070 off.

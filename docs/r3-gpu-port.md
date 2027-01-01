@@ -485,7 +485,7 @@ Each rank reduces its rows, one per crossing, to a 101 × 101 triangle (`docs/r1
 
 With `sph_qr_block = 1024`, the rows are cut into blocks of about 1,024. The threads reduce the blocks, and the triangles are combined pairwise, as the ranks' triangles are. The blocks follow from the number of rows, so the result does not depend on the number of threads.
 
-- **It is another order of the same operations,** so the coefficients differ by round-off. In `drop-small` the largest difference in the files `Output/modes` was 4.5 × 10⁻²⁰, where the largest coefficient is 7. The modes are output only; nothing in the flow uses them.
+- **It is another order of the same operations,** so the coefficients differ by round-off. In `drop-small` the largest difference in the files `Output/modes` (7 digits per number) was 4.5 × 10⁻²⁰, where the largest coefficient is 7. The modes are output only; nothing in the flow uses them.
 - **Default: on in GPU builds, off (0) in CPU builds,** because there your rule is that results stay identical unless we agree otherwise.
 - **On the CPU it would help too:** on one core here the step takes 0.44 instead of 0.74 s, because a block fits into the cache. In your runs with 4 ranks and 24 threads it took 3.3 s.
 
