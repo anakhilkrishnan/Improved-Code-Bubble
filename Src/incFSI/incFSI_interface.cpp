@@ -21,6 +21,7 @@
 #include <cutFitPoly.H>
 #include <SphHarmonicRows.H>
 #include <KernelTools.H>
+#include <CutCellKernels.H>
 #include <LevelSetKernels.H>
 #include <sphModalFit.H>
 #include <set>
@@ -289,29 +290,17 @@ void incFSI::GhostCellIdentification(int lev)
             boxes.push_back(amrex::grow(mfi.validbox(), 1) & geom[lev].Domain());
             icpt_lists.push_back(&solid->getInterceptData()[mfi]);
         }
-        const auto &pmask_ma = PMask[lev].arrays();
-        const auto &pmask_temp_ma = PMaskTemp[lev].arrays();
-        const auto &psi_ma = solid->Psi().const_arrays();
+        std::vector<amrex::Array4<amrex::Real const>> psi_ma;   //! per box
+        std::vector<amrex::Array4<int>> pmask_ma, pmask_temp_ma;
+        for (int b = 0; b < static_cast<int>(boxes.size()); b++)
+        {
+            psi_ma.push_back(solid->Psi().atLocalIdx(b).const_array());
+            pmask_ma.push_back(PMask[lev].atLocalIdx(b).array());
+            pmask_temp_ma.push_back(PMaskTemp[lev].atLocalIdx(b).array());
+        }
 
         std::vector<std::vector<amrex::IntVect>> cut_cells;
-        cellLists(boxes, [&](int b)
-        {
-            const auto psi = psi_ma[b];
-            const auto pmask = pmask_ma[b];
-            const auto pmask_temp = pmask_temp_ma[b];
-            return [=](int i, int j, int k) -> bool
-            {
-                bool cut = false;
-                if (psi(i, j, k) >= 0.0)
-                {
-                    cut = psi(i - 1, j, k) < 0.0 || psi(i + 1, j, k) < 0.0 || psi(i, j - 1, k) < 0.0 ||
-                          psi(i, j + 1, k) < 0.0 || psi(i, j, k - 1) < 0.0 || psi(i, j, k + 1) < 0.0;
-                    pmask(i, j, k) = cut ? 2 : 0;
-                }
-                pmask_temp(i, j, k) = pmask(i, j, k);
-                return cut;
-            };
-        }, cut_cells);
+        cellLists(boxes, [&](int b) { return CutCellMark{psi_ma[b], pmask_ma[b], pmask_temp_ma[b]}; }, cut_cells);
 
         //! lists of the right length; every record is made empty below (renew), keeping the memory of its arrays
         threadEach(static_cast<int>(boxes.size()), [&](int b) { icpt_lists[b]->resize(cut_cells[b].size()); });
@@ -323,10 +312,16 @@ void incFSI::GhostCellIdentification(int lev)
         int &N_Intercept = solid->N_Intercept();
         N_Intercept = static_cast<int>(items.size());
 
+        //! the level set around each of them (in a GPU build gathered by a kernel: the loop below never reads the field)
+        std::vector<CellOfBox> item_cells(items.size());
+        for (std::size_t m = 0; m < items.size(); m++) item_cells[m] = {items[m].first, cut_cells[items[m].first][items[m].second]};
+        PsiBlocks psi_at;
+        psi_at.gather(solid->Psi(), item_cells);
+
         const bool clear_fit_values = ghost_U.singularCheck();
         cpuFor(static_cast<int>(items.size()), [&](int m)
         {
-            const auto &psi = psi_ma[items[m].first];
+            const auto psi = psi_at[m];
             const amrex::IntVect &cell = cut_cells[items[m].first][items[m].second];
             InterceptData &idata = (*icpt_lists[items[m].first])[items[m].second];
             idata.renew();
@@ -778,45 +773,17 @@ void incFSI::GhostCellIdentification(int lev)
     BL_PROFILE_VAR_NS("GCI_label_exchange", bl_gci_exch);
     std::vector<amrex::Box> layer_boxes;
     for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi) layer_boxes.push_back(mfi.validbox());
-    const auto &pmask_ma = PMask[lev].arrays();
-    const auto &pmask_temp_ma = PMaskTemp[lev].arrays();
     std::vector<std::vector<amrex::IntVect>> layer_cells;
     for (int outer = 0; outer < LAYERS; outer++)
     {
         BL_PROFILE_VAR_START(bl_gci_work);
         //! layer 0: the cells inside the interface (PMask 0) next to a cut cell; layer n: next to a cell of layer n - 1
-        int bad = 0;
-        int *const bad_p = &bad;
+        KernelFlag bad;
         cellLists(layer_boxes, [&](int b)
         {
-            const auto pmask = pmask_ma[b];
-            const auto pmask_temp = pmask_temp_ma[b];
-            return [=](int i, int j, int k) -> bool
-            {
-                if (pmask_temp(i, j, k) != 0) return false;
-                bool in_layer;
-                if (outer == 0)
-                {
-                    if (pmask_temp(i + 1, j, k) == 1 || pmask_temp(i - 1, j, k) == 1 || pmask_temp(i, j + 1, k) == 1 ||
-                        pmask_temp(i, j - 1, k) == 1 || pmask_temp(i, j, k + 1) == 1 || pmask_temp(i, j, k - 1) == 1)
-                    {
-                        amrex::HostDevice::Atomic::Add(bad_p, 1);
-                    }
-                    in_layer = pmask_temp(i + 1, j, k) > 1 || pmask_temp(i - 1, j, k) > 1 || pmask_temp(i, j + 1, k) > 1 ||
-                               pmask_temp(i, j - 1, k) > 1 || pmask_temp(i, j, k + 1) > 1 || pmask_temp(i, j, k - 1) > 1;
-                }
-                else
-                {
-                    const int prev = 99 + outer;
-                    in_layer = pmask_temp(i + 1, j, k) == prev || pmask_temp(i - 1, j, k) == prev ||
-                               pmask_temp(i, j + 1, k) == prev || pmask_temp(i, j - 1, k) == prev ||
-                               pmask_temp(i, j, k + 1) == prev || pmask_temp(i, j, k - 1) == prev;
-                }
-                if (in_layer) pmask(i, j, k) = 100 + outer;
-                return in_layer;
-            };
+            return LayerMark{PMask[lev].atLocalIdx(b).array(), PMaskTemp[lev].atLocalIdx(b).const_array(), outer, bad.ptr()};
         }, layer_cells);
-        if (bad > 0)
+        if (bad.raised())
         {
             amrex::PrintToFile("log") << "\n Detected a problem with PMask \n"
                            << "PMasks assigned one and zero are neighbors\n";
@@ -1732,17 +1699,17 @@ bool makeCutFit(CutFits &F, int q, const cutfit::Tables &T, amrex::Real dx, bool
     //! fewer cells than basis functions: the lower-order fits of fillGhostVelocity and fillGhostAndComputeWeights
     if (N < cutfit::NB || m > cutfit::MAXC) return false;
 
-    const std::uint16_t *cells = F.stencil.data() + c.c0;
+    const std::uint16_t *cells = F.stencil.host() + c.c0;
     double R[cutfit::NB * cutfit::NB], x[3 * cutfit::MAXC], n[3 * cutfit::MAXC];
     if (!cutFitGram(cells, N, T, R)) return false;
     cutFitCrossings(idt, x, n);
     double Xv[3 * cutfit::NB * cutfit::MAXK], Xp[cutfit::NB], wd[cutfit::MAXC];
     if (!cutfit::velocityFit(R, m, x, n, dx, Xv, dep_tol)) return false;
     if (want_p && !cutfit::pressureFit(R, m, x, Xp, wd, dep_tol)) return false;
-    std::copy(Xv, Xv + 3 * cutfit::NB * (3 + m), F.X.data() + c.x0);
+    std::copy(Xv, Xv + 3 * cutfit::NB * (3 + m), F.X.host() + c.x0);
     if (want_p)
     {
-        double *w = F.w.data() + c.w0;
+        double *w = F.w.host() + c.w0;
         for (int i = 0; i < m; i++) w[i] = wd[i];
         for (int i = 0; i < N; i++)
         {
@@ -1768,7 +1735,7 @@ void measureCutFit(const CutFits &F, int q, const cutfit::Tables &T)
     constexpr double inf = std::numeric_limits<double>::infinity();
     const int m = idt.n_intercepts;
     double R[NB * NB], x[3 * cutfit::MAXC], n[3 * cutfit::MAXC], C[3 * NB];
-    const bool ok = cutFitGram(F.stencil.data() + c.c0, c.N, T, R);
+    const bool ok = cutFitGram(F.stencil.host() + c.c0, c.N, T, R);
     cutFitCrossings(idt, x, n);
     auto dot = [](const double *f, const double *c, int len)
     {
@@ -1827,7 +1794,7 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
     F.with_p = want_p;
     F.seen = 0;
     F.rec.clear();
-    renewArray(F.cell, n);
+    F.cell.renew(n);
     for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
     {
         for (auto &idt : icpt[mfi])
@@ -1842,19 +1809,21 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
             F.rec.push_back(&idt);
         }
     }
+    F.cell.upload();
 
     const cutfit::Tables &T = cutFitTables(stencil_);
     if (fit_basis_.size() != T.f.size())
     {
-        renewArray(fit_basis_, T.f.size());
-        std::copy(T.f.begin(), T.f.end(), fit_basis_.data());
+        fit_basis_.renew(T.f.size());
+        std::copy(T.f.begin(), T.f.end(), fit_basis_.host());
+        fit_basis_.upload();
     }
 
     //! (1) which cells of the block belong to the stencil
     const int r = stencil_, NW = (T.W3 + 31) / 32;
     renewArray(F.bits, static_cast<std::size_t>(n) * NW);
     {
-        const CutFitCell *const cell = F.cell.data();
+        const CutFitCell *const cell = F.cell.device();
         std::uint32_t *const bits = F.bits.data();
         const auto pmask_all = PMask[lev].const_arrays();
         const auto cover_all = gridCover(lev, true)->const_arrays();
@@ -1896,9 +1865,9 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
         nx += 3 * cutfit::NB * (3 + c.m);
         nw += c.m + c.N;
     }
-    renewArray(F.stencil, nc);
-    renewArray(F.X, nx);
-    renewArray(F.w, want_p ? nw : 0);
+    F.stencil.renew(nc);
+    F.X.renew(nx);
+    F.w.renew(want_p ? nw : 0);
     renewArray(F.moments, static_cast<std::size_t>(CutFits::NM) * n);
     renewArray(F.stress, static_cast<std::size_t>(cutfit::MAXC) * n);
     renewArray(F.P, static_cast<std::size_t>(cutfit::MAXC) * n);
@@ -1909,7 +1878,7 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
     cpuForDynamic(n, 8, [&](int q)
     {
         CutFitCell &c = F.cell[q];
-        std::uint16_t *s = F.stencil.data() + c.c0;
+        std::uint16_t *s = F.stencil.host() + c.c0;
         const std::uint32_t *b = F.bits.data() + static_cast<std::size_t>(q) * NW;
         for (int t = 0; t < T.W3; t++)
             if (b[t / 32] & (1u << (t % 32))) *s++ = static_cast<std::uint16_t>(t);
@@ -1917,8 +1886,12 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
         for (int l = 0; l < cutfit::MAXC; l++) F.stress[static_cast<std::size_t>(cutfit::MAXC) * q + l] = 0.0;
         c.ok = makeCutFit(F, q, T, dx, want_p, singular_check) ? 1 : 0;
         F.rec[q]->poly = c.ok ? 1 : -1;
-        F.rec[q]->poly_w = (c.ok && want_p) ? F.w.data() + c.w0 : nullptr;
+        F.rec[q]->poly_w = (c.ok && want_p) ? F.w.host() + c.w0 : nullptr;
     });
+    F.cell.upload();
+    F.stencil.upload();
+    F.X.upload();
+    F.w.upload();
     F.direct.clear();
     for (int q = 0; q < n; q++)
         if (!F.cell[q].ok) F.direct.push_back(q);
@@ -2054,9 +2027,9 @@ void incFSI::FillInGhost(int lev)
             const amrex::Long *const tab = offsets_P_[lev].data();
             const int W3 = offsets_P_[lev].blockSize();
             const auto p_all = Pressure[lev].arrays();
-            const CutFitCell *const cell = F.cell.data();
-            const std::uint16_t *const stencil = F.stencil.data();
-            const double *const w = F.w.data(), *const Pi = F.P.data(), *const basis = fit_basis_.data();
+            const CutFitCell *const cell = F.cell.device();
+            const std::uint16_t *const stencil = F.stencil.device();
+            const double *const w = F.w.device(), *const Pi = F.P.data(), *const basis = fit_basis_.device();
             double *const moments = F.moments.data();
             threadForDynamic(n, 8, [=] AMREX_GPU_DEVICE(int q) noexcept
             {
@@ -2576,7 +2549,7 @@ void incFSI::assignOuterFitPatterns(int lev)
     const int nbox = static_cast<int>(pmask_of.size());
     std::vector<int> flat_begin(static_cast<size_t>(nbox) * LAYERS);
     L.begin.assign(LAYERS + 1, 0);
-    renewArray(L.cell, ncells);
+    L.cell.renew(ncells);
     {
         int at = 0;
         for (int outer = 0; outer < LAYERS; outer++)
@@ -2593,11 +2566,12 @@ void incFSI::assignOuterFitPatterns(int lev)
         }
         L.begin[LAYERS] = at;
     }
+    L.cell.upload();
     auto flat_of = [&](const CellRef &cr) -> long { return static_cast<long>(flat_begin[cr.ib * LAYERS + cr.outer]) + cr.n; };
     //! (1a) the stencils as bits, read off the masks by a kernel
     renewArray(L.bits, static_cast<size_t>(ncells) * NW);
     {
-        const LayerFitCell *const lcell = L.cell.data();
+        const LayerFitCell *const lcell = L.cell.device();
         std::uint32_t *const lbits = L.bits.data();
         const auto pmask_all = PMask[lev].const_arrays();
         threadForDynamic(static_cast<int>(ncells), 32, [=] AMREX_GPU_DEVICE(int q) noexcept
@@ -2684,8 +2658,7 @@ void incFSI::assignOuterFitPatterns(int lev)
             gU.outerLayerPatternWeights(cell, pcells, dx, prob_lo, wv);   //! this cell computes the fit
             pat.deficient = gU.outerFitDeficient();
             const int N = static_cast<int>(pcells.size());
-            pat.cells.resize(N);
-            std::copy(pcells.begin(), pcells.end(), pat.cells.data());
+            pat.cells.assign(pcells.begin(), pcells.end());
             pat.w9.resize(9 * static_cast<size_t>(N));
             for (int i = 0; i < N; i++)
             {
@@ -2710,8 +2683,10 @@ void incFSI::assignOuterFitPatterns(int lev)
         e.valid = true;
         LayerFitCell &c = L.cell[flat_of(cr)];
         c.N = static_cast<int>(pat->cells.size());
+#ifndef AMREX_USE_GPU
         c.stencil = pat->cells.data();
         c.w9 = pat->w9.data();
+#endif
         if (pat->deficient) outer_deficient_cells_++;
     }
     outer_fit_patterns_new_ = n_new;
@@ -2736,6 +2711,9 @@ void incFSI::assignOuterFitPatterns(int lev)
         {
             if (it->second.used <= gen - keep)
             {
+#ifdef AMREX_USE_GPU
+                pattern_store_.drop(it->second);
+#endif
                 it = outer_fit_patterns_.erase(it);
                 n_evicted++;
             }
@@ -2746,6 +2724,27 @@ void incFSI::assignOuterFitPatterns(int lev)
         }
     }
     outer_fit_patterns_evicted_ = n_evicted;
+
+#ifdef AMREX_USE_GPU
+    //! Round 3, GPU (docs/r3-gpu-port.md, section 8): the new patterns to GPU memory, then every cell the address of its own
+    std::vector<OuterFitPattern *> to_place;
+    if (pattern_store_.tidy(outer_fit_patterns_))
+    {
+        for (auto &kv : outer_fit_patterns_)
+            if (kv.second.chunk < 0) to_place.push_back(&kv.second);
+    }
+    else to_place = new_ptr;
+    pattern_store_.add(to_place);
+    cpuFor(static_cast<int>(ncells), [&](int q)
+    {
+        const CellRef &cr = refs[q];
+        const OuterFitPattern &pat = *outer_fit_cache_[li_of[cr.ib]][cr.outer][cr.n].pat;
+        LayerFitCell &c = L.cell[flat_of(cr)];
+        c.stencil = pattern_store_.cells(pat);
+        c.w9 = pattern_store_.w9(pat);
+    });
+    L.cell.upload();
+#endif
 }
 
 void incFSI::FillInVelocityComponents(int lev)
@@ -2798,9 +2797,9 @@ void incFSI::FillInVelocityComponents(int lev)
             const amrex::Long *const tab = offsets_U_[lev].data();
             const int W3 = offsets_U_[lev].blockSize();
             const auto vel_all = U[lev].arrays();
-            const CutFitCell *const cell = F.cell.data();
-            const std::uint16_t *const stencil = F.stencil.data();
-            const double *const X = F.X.data(), *const basis = fit_basis_.data();
+            const CutFitCell *const cell = F.cell.device();
+            const std::uint16_t *const stencil = F.stencil.device();
+            const double *const X = F.X.device(), *const basis = fit_basis_.device();
             double *const stress = F.stress.data(), *const moments = F.moments.data();
             const amrex::Real Mu = this->Mu;
             KernelFlag bad;   //! an infinite or undefined ghost velocity
@@ -3016,7 +3015,7 @@ void incFSI::FillInVelocityComponents(int lev)
             const int W3 = L.offsets.blockSize();
             const auto vel_all = U[lev].arrays();
             const int n = L.begin[outer + 1] - L.begin[outer];
-            const LayerFitCell *const cell = L.cell.data() + L.begin[outer];
+            const LayerFitCell *const cell = L.cell.device() + L.begin[outer];
             threadForDynamic(n, 32, [=] AMREX_GPU_DEVICE(int q) noexcept
             {
                 const LayerFitCell &c = cell[q];

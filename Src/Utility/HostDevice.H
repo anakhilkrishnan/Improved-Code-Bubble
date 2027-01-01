@@ -1,0 +1,148 @@
+#ifndef _HostDevice_H_
+#define _HostDevice_H_
+
+/************************************************************************
+
+	Round 3, GPU (docs/r3-gpu-port.md, section 8): arrays that both the CPU
+	and kernels need, without moving pages.
+
+	The fields lie in managed memory: GPU and CPU can both read them, and
+	a page of memory (64 KB to 2 MB) moves to the side that touches it.
+	That is convenient and, for data that the two sides touch in turn,
+	slow: on the first runs on a real GPU most of the time outside hypre
+	went into such moves. So data that changes sides is kept in one of two
+	forms instead:
+
+	Pinned<T>      an array in CPU memory that kernels can reach over the
+	               bus. It never moves. For arrays that one side writes
+	               once and the other reads once.
+	Mirrored<T>    an array in CPU memory with a copy in GPU memory;
+	               upload() copies it over, as one transfer. For arrays
+	               that the CPU writes and kernels read many times. The
+	               copy comes from AMReX's ordinary pool (DeviceVector):
+	               the CPU never touches it, so it stays on the GPU,
+	               unless hypre needs the room during a solve.
+
+	HostCopy<FAB>  a field for CPU loops that only read it: a copy in CPU
+	               memory, made by update().
+
+	In a CPU build the first two are an ordinary array and upload() does
+	nothing, and a HostCopy is the field itself.
+
+************************************************************************/
+
+#include <AMReX_Array4.H>
+#include <AMReX_FabArray.H>
+#include <AMReX_GpuContainers.H>
+#include <AMReX_GpuDevice.H>
+
+#include <cstddef>
+#include <vector>
+
+namespace mycode
+{
+
+//! written by one side and read by the other; the CPU waits for the kernels (streamSynchronize) before it reads or writes
+template <class T> using Pinned = amrex::Gpu::PinnedVector<T>;
+
+//! new length, contents not kept and not set: every element must be written (the arrays are filled by threads)
+template <class V> void renewArray(V &v, std::size_t n) { v.clear(); v.resize(n); }
+
+template <class T> class Mirrored
+{
+public:
+	//! new length; contents not kept and not set, on neither side
+	void renew(std::size_t n) { renewArray(host_, n); }
+	std::size_t size() const { return host_.size(); }
+
+	//! the CPU's array
+	T *host() { return host_.data(); }
+	const T *host() const { return host_.data(); }
+	T &operator[](std::size_t i) { return host_[i]; }
+	const T &operator[](std::size_t i) const { return host_[i]; }
+
+	//! the array for kernels, as it was at the last upload()
+#ifdef AMREX_USE_GPU
+	const T *device() const { return device_.data(); }
+#else
+	const T *device() const { return host_.data(); }
+#endif
+
+	//! hand the CPU's array to the kernels started after this call. The CPU may change it again after the next
+	//! streamSynchronize (the copy itself does not wait)
+	void upload()
+	{
+#ifdef AMREX_USE_GPU
+		if (device_.size() != host_.size()) renewArray(device_, host_.size());
+		if (!host_.empty()) amrex::Gpu::htod_memcpy_async(device_.data(), host_.data(), host_.size() * sizeof(T));
+#endif
+	}
+
+private:
+	Pinned<T> host_;
+#ifdef AMREX_USE_GPU
+	amrex::Gpu::DeviceVector<T> device_;
+#endif
+};
+
+template <class FAB> class HostCopy
+{
+public:
+	using T = typename FAB::value_type;
+
+	//! the field as it is now, ghost cells included. Waits for the kernels that write it
+	void update(const amrex::FabArray<FAB> &fa)
+	{
+#ifdef AMREX_USE_GPU
+		const int nb = fa.local_size();
+		std::size_t n = 0;
+		for (int b = 0; b < nb; b++) n += fa.atLocalIdx(b).size();
+		renewArray(data_, n);
+		arr_.resize(nb);
+		n = 0;
+		amrex::Gpu::streamSynchronizeAll();
+		for (int b = 0; b < nb; b++)
+		{
+			const FAB &f = fa.atLocalIdx(b);
+			arr_[b] = amrex::makeArray4<T const>(data_.data() + n, f.box(), f.nComp());
+			amrex::Gpu::dtoh_memcpy_async(data_.data() + n, f.dataPtr(), f.size() * sizeof(T));
+			n += f.size();
+		}
+		amrex::Gpu::streamSynchronize();
+#else
+		fa_ = &fa;
+#endif
+	}
+
+	//! the values of local box b, for CPU loops
+	amrex::Array4<T const> const_array(int b) const
+	{
+#ifdef AMREX_USE_GPU
+		return arr_[b];
+#else
+		return fa_->atLocalIdx(b).const_array();
+#endif
+	}
+
+private:
+#ifdef AMREX_USE_GPU
+	Pinned<T> data_;
+	std::vector<amrex::Array4<T const>> arr_;
+#else
+	const amrex::FabArray<FAB> *fa_ = nullptr;
+#endif
+};
+
+//! where FABs that only the CPU uses should lie (a GPU build's default is memory that moves between the two sides)
+inline amrex::Arena *cpuArena()
+{
+#ifdef AMREX_USE_GPU
+	return amrex::The_Cpu_Arena();
+#else
+	return amrex::The_Arena();
+#endif
+}
+
+} /*End namespace mycode */
+
+#endif

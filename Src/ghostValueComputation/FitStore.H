@@ -24,10 +24,11 @@
 	operation. The fits themselves are still computed on the CPU, from
 	stencils that a kernel has read off the masks.
 
-	Shared<T>: an array that the CPU writes and kernels read (or the other
-	way round). In a GPU build it lies in managed memory, which both can
-	reach; the CPU must wait for the kernels (streamSynchronize) before it
-	reads. In a CPU build it is an ordinary array.
+	Where the arrays lie in a GPU build (Utility/HostDevice.H): what the
+	CPU computes once per geometry and the kernels read in every pass is
+	Mirrored (a copy on each side); what one side writes and the other
+	reads once is Pinned (CPU memory that kernels can reach). In a CPU
+	build every one of them is an ordinary array.
 
 ************************************************************************/
 
@@ -35,21 +36,18 @@
 #include <AMReX_BoxArray.H>
 #include <AMReX_DistributionMapping.H>
 #include <AMReX_FabArray.H>
-#include <AMReX_GpuContainers.H>
 #include <AMReX_IntVect.H>
 
+#include "HostDevice.H"
+#include "ThreadFor.H"
 #include "cutFitPoly.H"
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
 namespace mycode
 {
-
-template <class T> using Shared = amrex::Gpu::ManagedVector<T>;
-
-//! new length, contents not kept and not set: every element must be written (the arrays are filled by threads)
-template <class T> void renewArray(Shared<T> &v, std::size_t n) { v.clear(); v.resize(n); }
 
 //! tab(b)[t]: where cell t of the (2r+1)^3 block around a cell lies in the array of local box b, counted from the cell
 //! itself (t = (i+r) + (j+r)(2r+1) + (k+r)(2r+1)^2). Made again when the field's boxes change
@@ -65,7 +63,7 @@ public:
 		ng_ = fa.nGrowVect();
 		const int w = 2 * r + 1;
 		W3_ = w * w * w;
-		tab_.resize(static_cast<std::size_t>(fa.local_size()) * W3_);
+		tab_.renew(static_cast<std::size_t>(fa.local_size()) * W3_);
 		for (int b = 0; b < fa.local_size(); b++)
 		{
 			//! strides from element addresses: Array4's stride members have different names in different AMReX versions
@@ -73,13 +71,14 @@ public:
 			const amrex::IntVect c = fa.atLocalIdx(b).box().smallEnd();
 			const auto *p0 = a.ptr(c[0], c[1], c[2]);
 			const amrex::Long js = a.ptr(c[0], c[1] + 1, c[2]) - p0, ks = a.ptr(c[0], c[1], c[2] + 1) - p0;
-			amrex::Long *t = tab_.data() + static_cast<std::size_t>(b) * W3_;
+			amrex::Long *t = tab_.host() + static_cast<std::size_t>(b) * W3_;
 			for (int k = -r; k <= r; k++)
 				for (int j = -r; j <= r; j++)
 					for (int i = -r; i <= r; i++) *t++ = i + j * js + k * ks;
 		}
+		tab_.upload();
 	}
-	const amrex::Long *data() const { return tab_.data(); }
+	const amrex::Long *data() const { return tab_.device(); }   //!< for kernels
 	int blockSize() const { return W3_; }
 
 private:
@@ -87,7 +86,7 @@ private:
 	amrex::BoxArray ba_;   //!< kept, so that its id stays its own
 	amrex::DistributionMapping dm_;
 	amrex::IntVect ng_;
-	Shared<amrex::Long> tab_;
+	Mirrored<amrex::Long> tab_;
 };
 
 //! ---- cut cells ----
@@ -112,14 +111,14 @@ struct CutFits
 	bool with_p = false;                  //!< the pressure weights are there
 	std::vector<InterceptData *> rec;     //!< the cells' records, on the CPU
 	std::vector<int> direct;              //!< the cells with ok = 0
-	Shared<CutFitCell> cell;
-	Shared<std::uint32_t> bits;           //!< while the fits are made: which block cells are in the stencil, NW words each
-	Shared<std::uint16_t> stencil;        //!< block numbers of the stencil cells, ascending
-	Shared<double> X;                     //!< velocity: 30 x (3 + m) numbers per cell (cutfit::velocityFit)
-	Shared<double> w;                     //!< pressure: m weights of the interface pressures, then N of the stencil cells
-	Shared<double> stress;                //!< velocity pass: normal stress per crossing (6 places per cell)
-	Shared<double> P;                     //!< pressure pass: interface pressure per crossing (6 places per cell)
-	Shared<double> moments;               //!< of u, v, w (30) and P (10) in the latest passes, and P per crossing (6)
+	Mirrored<CutFitCell> cell;
+	Pinned<std::uint32_t> bits;           //!< while the fits are made: which block cells are in the stencil, NW words each
+	Mirrored<std::uint16_t> stencil;      //!< block numbers of the stencil cells, ascending
+	Mirrored<double> X;                   //!< velocity: 30 x (3 + m) numbers per cell (cutfit::velocityFit)
+	Mirrored<double> w;                   //!< pressure: m weights of the interface pressures, then N of the stencil cells
+	Pinned<double> stress;                //!< velocity pass: normal stress per crossing (6 places per cell)
+	Pinned<double> P;                     //!< pressure pass: interface pressure per crossing (6 places per cell)
+	Pinned<double> moments;               //!< of u, v, w (30) and P (10) in the latest passes, and P per crossing (6)
 	int seen = 0;                         //!< which moments have not been measured yet: 1 velocity, 2 pressure
 };
 
@@ -176,20 +175,130 @@ void applyPressureFit(amrex::Real *p, const amrex::Long *tab, const double *ftab
 
 //! ---- outer layers ----
 
+//! R1-1 (ghost.outer_fit_patterns): the fit of an outer-layer cell depends only on its stencil pattern (which
+//! neighbours are used), when the offsets are exact (incFSI::outerFitOffsetsExact). One of these per pattern on each rank
+//! (docs/r1-1-outer-fit-pattern-reuse.md). R1-1c: one that was not used in the latest ghost.outer_fit_pattern_keep
+//! assignments is dropped (recomputed, identically, if its pattern returns)
+struct OuterFitPattern
+{
+	std::vector<std::uint16_t> cells; //!< R1-1b: stencil cells as indices t of the (2r+1)^3 block around the cell
+	                                  //!< (x fastest), in collection order (applyLayerFit)
+	std::vector<double> w9;           //!< R1-1b: the 9N weights point by point, w9[9 i + 3 a + comp]
+	long used = 0;                    //!< R1-1c: the latest assignment (outer_fit_patterns_gen_) that used it
+	bool deficient = false;           //!< its cells do not determine a quadratic (ghostVelocity::outerFitDeficient)
+#ifdef AMREX_USE_GPU
+	int chunk = -1;                   //!< its place in the GPU's copy (PatternStore): which piece of memory, and where in it
+	std::size_t at = 0;
+#endif
+};
+
+#ifdef AMREX_USE_GPU
+//! The patterns' stencils and weights in GPU memory. A moving interface brings new patterns with every geometry and leaves
+//! old ones behind: several 100,000 of them, 10 KB each. The new ones of a geometry are copied over together, into one piece
+//! of memory. A piece whose patterns have mostly been dropped is given back, and what is left of it moves to the newest
+//! piece. So at least half of the memory held is in use, and a geometry costs a transfer of its new patterns only
+class PatternStore
+{
+public:
+	//! pattern p leaves the dictionary
+	void drop(const OuterFitPattern &p)
+	{
+		if (p.chunk >= 0) chunks_[p.chunk].live -= p.cells.size();
+	}
+	//! give back the pieces that are less than half in use; true if patterns of `dict` lost their place by it
+	template <class DICT> bool tidy(DICT &dict)
+	{
+		bool any = false, moved = false;
+		for (Chunk &c : chunks_)
+		{
+			c.gone = c.room > 0 && 2 * c.live < c.room;
+			if (!c.gone) continue;
+			any = true;
+			moved = moved || c.live > 0;
+		}
+		if (!any) return false;
+		if (moved)
+			for (auto &kv : dict)
+				if (kv.second.chunk >= 0 && chunks_[kv.second.chunk].gone) kv.second.chunk = -1;
+		for (Chunk &c : chunks_)
+			if (c.gone) c = Chunk();
+		return moved;
+	}
+	//! copy the patterns of `list`, which have no place yet, to the GPU
+	void add(const std::vector<OuterFitPattern *> &list);
+	const std::uint16_t *cells(const OuterFitPattern &p) const { return chunks_[p.chunk].cells.data() + p.at; }
+	const double *w9(const OuterFitPattern &p) const { return chunks_[p.chunk].w9.data() + 9 * p.at; }
+
+private:
+	struct Chunk
+	{
+		amrex::Gpu::DeviceVector<std::uint16_t> cells;
+		amrex::Gpu::DeviceVector<double> w9;
+		std::size_t room = 0, live = 0;   //!< stencil cells it holds, and those of patterns still in the dictionary
+		bool gone = false;
+	};
+	std::vector<Chunk> chunks_;   //!< an empty one (room = 0) is used again
+};
+
+inline void PatternStore::add(const std::vector<OuterFitPattern *> &list)
+{
+	if (list.empty()) return;
+	int at = 0;
+	while (at < static_cast<int>(chunks_.size()) && chunks_[at].room > 0) at++;
+	if (at == static_cast<int>(chunks_.size())) chunks_.emplace_back();
+	Chunk &c = chunks_[at];
+	std::size_t n = 0;
+	for (OuterFitPattern *p : list)
+	{
+		p->chunk = at;
+		p->at = n;
+		n += p->cells.size();
+	}
+	c.room = c.live = n;
+	c.cells.resize(n);
+	c.w9.resize(9 * n);
+	//! through pinned memory, 64 MB at a time
+	constexpr std::size_t most = (std::size_t(64) << 20) / (9 * sizeof(double) + sizeof(std::uint16_t));
+	Pinned<std::uint16_t> hc;
+	Pinned<double> hw;
+	for (std::size_t b = 0, e; b < list.size(); b = e)
+	{
+		const std::size_t n0 = list[b]->at;
+		std::size_t n1 = n0;
+		for (e = b; e < list.size() && (e == b || list[e]->at + list[e]->cells.size() - n0 <= most); e++) n1 = list[e]->at + list[e]->cells.size();
+		if (n1 == n0) continue;
+		if (hc.size() < n1 - n0)
+		{
+			hc.resize(n1 - n0);
+			hw.resize(9 * (n1 - n0));
+		}
+		cpuFor(static_cast<int>(e - b), [&](int q)
+		{
+			const OuterFitPattern &p = *list[b + q];
+			std::copy(p.cells.begin(), p.cells.end(), hc.data() + (p.at - n0));
+			std::copy(p.w9.begin(), p.w9.end(), hw.data() + 9 * (p.at - n0));
+		});
+		amrex::Gpu::htod_memcpy_async(c.cells.data() + n0, hc.data(), (n1 - n0) * sizeof(std::uint16_t));
+		amrex::Gpu::htod_memcpy_async(c.w9.data() + 9 * n0, hw.data(), 9 * (n1 - n0) * sizeof(double));
+		amrex::Gpu::streamSynchronize();
+	}
+}
+#endif
+
 struct LayerFitCell
 {
 	amrex::IntVect iv;
 	int box, layer;
 	int N;                          //!< stencil cells of its pattern
-	const std::uint16_t *stencil;   //!< block numbers, ascending
-	const double *w9;               //!< 9 weights per stencil cell: w9[9 i + 3 a + c] of component c for output a
+	const std::uint16_t *stencil;   //!< block numbers, ascending; in a GPU build an address in GPU memory
+	const double *w9;               //!< 9 weights per stencil cell: w9[9 i + 3 a + c] of component c for output a; likewise
 };
 
 struct LayerFits
 {
 	std::vector<int> begin;         //!< the cells of layer l are begin[l] ... begin[l + 1] - 1, box after box
-	Shared<LayerFitCell> cell;
-	Shared<std::uint32_t> bits;     //!< while the patterns are assigned: which block cells are in the stencil
+	Mirrored<LayerFitCell> cell;
+	Pinned<std::uint32_t> bits;     //!< while the patterns are assigned: which block cells are in the stencil
 	BlockOffsets offsets;
 };
 

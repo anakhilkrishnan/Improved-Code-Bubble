@@ -381,25 +381,13 @@ private:
 	amrex::Vector<amrex::LayoutData< std::vector<std::vector<amrex::IntVect> > > > Index_Additional_Layers_LD;
 
 	//! A4 outer-layer fit cache (ghost.outer_fit_cache; docs/design_outer_fit_cache.md)
-	//! R1-1 (ghost.outer_fit_patterns): the fit of an outer-layer cell depends only on its stencil pattern (which
-	//! neighbours are used), when the offsets are exact (incFSI::outerFitOffsetsExact). One entry per pattern on
-	//! each rank (docs/r1-1-outer-fit-pattern-reuse.md). R1-1c: an entry not used in the latest
-	//! ghost.outer_fit_pattern_keep assignments is dropped (recomputed, identically, if its pattern returns)
-	struct OuterFitPattern
-	{
-		Shared<std::uint16_t> cells;      //! R1-1b: stencil cells as indices t of the (2r+1)^3 block around the cell
-		                                  //! (x fastest), in collection order (applyLayerFit in FitStore.H)
-		Shared<double> w9;                //! R1-1b: the 9N weights point by point, w9[9 i + 3 a + comp]
-		long used = 0;                    //! R1-1c: the latest assignment (outer_fit_patterns_gen_) that used it
-		bool deficient = false;           //! its cells do not determine a quadratic (ghostVelocity::outerFitDeficient)
-	};
 	struct OuterFitEntry
 	{
 		std::vector<amrex::IntVect> pts; //! stencil cells in collection order
 		std::vector<double> w;           //! 9N weights (see ghostVelocity::applyCachedFit)
 		bool valid = false;
 		bool remote = false;             //! ghost.outer_fit_remote: the weights stay on the helper rank
-		const OuterFitPattern *pat = nullptr; //! R1-1: weights and offsets of this cell's pattern (pts and w unused)
+		const OuterFitPattern *pat = nullptr; //! R1-1 (FitStore.H): weights and offsets of this cell's pattern (pts and w unused)
 	};
 	std::unordered_map<std::string, OuterFitPattern> outer_fit_patterns_; //! R1-1: pattern bits -> fit
 	long outer_fit_patterns_new_ = 0;  //! R1-1: patterns added in the latest geometry (summed over ranks)
@@ -411,9 +399,12 @@ private:
 	//! Round 3, GPU step 4 (FitStore.H; docs/r3-gpu-port.md, section 7): the same cells with their patterns as one flat list,
 	//! for the geometry of outer_fit_cache_; and the cut cells' fits in reduced form, per level and interface
 	LayerFits layer_fits_;
+#ifdef AMREX_USE_GPU
+	PatternStore pattern_store_;                        //! the patterns of outer_fit_patterns_ in GPU memory
+#endif
 	std::vector<std::vector<CutFits>> cut_fits_;
 	std::vector<BlockOffsets> offsets_U_, offsets_P_;   //! per level
-	Shared<double> fit_basis_;                          //! cutfit::Tables::f where kernels can read it
+	Mirrored<double> fit_basis_;                        //! cutfit::Tables::f where kernels can read it
 	amrex::Vector<long> geom_epoch_;   //! incremented by GhostCellIdentification(lev)
 	long outer_fit_cache_epoch_ = -1;
 	int outer_fit_cache_lev_ = -1;

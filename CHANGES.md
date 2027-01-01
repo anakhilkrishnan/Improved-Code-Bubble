@@ -1105,3 +1105,18 @@ Each entry gives:
   - **Old and new code side by side** in a small test program: random fields, boxes, ghost layers (1 to 3), boundary conditions and periodic directions, for all three velocity components and cell-centred fields. 4,000 cases, 42 million values: all bits equal, with 1 thread and with 3.
   - **The three test cases against the program before 0057** (`fae452a`): `drop-film`, `drop-small` and `wall-small` (3 steps), MPI only with 2 ranks and OpenMP with 2 × 2: checkpoints with ghost cells, plot files, `Data.dat` and modes identical.
 - **Not tested:** a real GPU (the GPU version ran here on a CPU, see 0066).
+
+## 0065: Cut cells, outer layers and fits: the fields stay on the GPU (2027-01-01)
+
+- **Commit:** "Cut cells and layers as kernels; the fits' arrays no longer move between CPU and GPU", on `main`
+- **Item:** your first GPU runs, 2027-01-01; R3-15, rest of step 4 except for computing the fits on the GPU.
+- **Read first:** `docs/r3-gpu-port.md`, sections 8.1 to 8.6.
+- **Files:** new `Src/Utility/HostDevice.H`, `Src/incFSI/CutCellKernels.H`; `Src/Utility/ThreadFor.H`, `Src/ghostValueComputation/FitStore.H`, `Src/incFSI/incFSI.H`, `Src/incFSI/incFSI_interface.cpp`; `Src/Utility/Utility.cpp` (a comment).
+- **Why:** in the first GPU runs of the medium cases, finding the cut cells and labelling the layers took 59 s (drop) and 52 s (wall), computing the fits 27 and 50 s; on 96 cores all of it takes 3 to 4 s. These loops ran on the CPU and read fields in managed memory, so the fields moved to the CPU and back every time.
+- **What:**
+  - **Finding the cut cells and labelling the 15 layers** are kernels in a GPU build. The tests are the old ones, now in two small structs that CPU and GPU builds share (`CutCellMark`, `LayerMark`). In a GPU build one kernel goes over all boxes and appends the marked cells to a list; the CPU sorts it into the order of the old loop (`cellLists`, `ThreadFor.H`).
+  - **The crossings in the cut cells** are still computed on the CPU, by the same code. In a GPU build a kernel first collects the level set around each cut cell (`PsiBlocks`), so the CPU never touches the field.
+  - **The arrays of the fits** (`FitStore.H`) no longer lie in managed memory. Each one is either kept twice, with one copy per geometry (`Mirrored`), or lies in CPU memory that kernels can reach (`Pinned`), depending on who reads it how often (`HostDevice.H`).
+  - **The patterns of the outer layers:** 440,000 patterns with two small managed arrays each in the medium drop. Now ordinary CPU arrays, and a GPU copy to which each geometry adds its new patterns in one piece (`PatternStore`).
+- **Effect on results:** bitwise identical on the CPU.
+- **Checked by Claude:** together with 0066, see there.

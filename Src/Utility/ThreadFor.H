@@ -43,8 +43,10 @@
 	loop order, and threadEach hands the slabs to the threads as they get
 	free. What a slab produces must not depend on which thread takes it.
 	cellLists uses both to collect cells: for each box the cells that its
-	mark function picks, in the order of the plain loop. On a GPU the same
-	mark function goes into a prefix sum over the cells of a box.
+	mark function picks, in the order of the plain loop. In a GPU build
+	the same mark function runs in one kernel over all boxes, which
+	appends the cells it finds to one list; the CPU then sorts them into
+	the order of the loop.
 
 ************************************************************************/
 
@@ -52,8 +54,13 @@
 #include <AMReX_OpenMP.H>
 #include <AMReX_Extension.H>
 #include <AMReX_Loop.H>
+#ifdef AMREX_USE_GPU
+#include <AMReX_TagParallelFor.H>
+#endif
+#include "HostDevice.H"
 #include <algorithm>
 #include <cstddef>
+#include <type_traits>
 #include <vector>
 
 namespace mycode
@@ -234,9 +241,84 @@ inline std::vector<Slab> makeSlabs(const std::vector<amrex::Box> &boxes)
 	return slabs;
 }
 
+//! a cell of box b
+struct CellOfBox
+{
+	int b;
+	amrex::IntVect iv;
+};
+
 //! lists[b] = the cells of boxes[b] that are marked, in loop order. markOf(b) returns the function (i, j, k) -> bool that
-//! marks the cells of box b, with copies of the array descriptors it needs ([=]): the compiler then keeps them in
-//! registers, and a GPU kernel needs them that way. It may also write data of its own cell (a mask, say)
+//! marks the cells of box b: a struct with a GPU_HOST_DEVICE operator() and copies of the array descriptors it needs (the
+//! compiler then keeps them in registers, and a kernel needs them that way). It may also write data of its own cell (a
+//! mask, say); in a GPU build it may run twice, so it must write the same values again
+#ifdef AMREX_USE_GPU
+template <typename MARK> struct CellListTag
+{
+	amrex::Box bx;
+	int b;
+	MARK mark;
+	AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Box const &box() const noexcept { return bx; }
+};
+
+//! one kernel over the cells of all tags: the marked ones go into list (length room), *count is how many there are
+template <typename MARK>
+void markCells(amrex::Vector<CellListTag<MARK>> const &tags, CellOfBox *list, int room, int *count)
+{
+	amrex::ParallelFor(tags, [=] AMREX_GPU_DEVICE(int i, int j, int k, CellListTag<MARK> const &tag) noexcept
+	{
+		if (!tag.mark(i, j, k)) return;
+		const int at = amrex::Gpu::Atomic::Add(count, 1);
+		if (at < room) list[at] = CellOfBox{tag.b, amrex::IntVect(AMREX_D_DECL(i, j, k))};
+	});
+	amrex::Gpu::streamSynchronize();
+}
+
+template <typename F>
+void cellLists(const std::vector<amrex::Box> &boxes, F const &markOf, std::vector<std::vector<amrex::IntVect>> &lists)
+{
+	using MARK = std::decay_t<decltype(markOf(0))>;
+	const int nb = static_cast<int>(boxes.size());
+	amrex::Vector<CellListTag<MARK>> tags;
+	for (int b = 0; b < nb; b++)
+		if (boxes[b].ok()) tags.push_back(CellListTag<MARK>{boxes[b], b, markOf(b)});
+
+	static int room = 4096;   //! the list's length, kept from call to call
+	Pinned<CellOfBox> found;
+	while (!tags.empty())
+	{
+		amrex::Gpu::DeviceVector<CellOfBox> list(room);
+		amrex::Gpu::Buffer<int> count({0});
+		markCells(tags, list.data(), room, count.data());
+		const int n = *count.copyToHost();
+		if (n > room)
+		{
+			room = n + n / 8;   //! too short: again, with the right length
+			continue;
+		}
+		found.resize(n);
+		if (n > 0) amrex::Gpu::dtoh_memcpy(found.data(), list.data(), n * sizeof(CellOfBox));
+		break;
+	}
+
+	std::vector<std::size_t> total(nb, 0);
+	for (const CellOfBox &c : found) total[c.b]++;
+	lists.resize(nb);
+	for (int b = 0; b < nb; b++)
+	{
+		lists[b].clear();
+		lists[b].reserve(total[b]);
+	}
+	for (const CellOfBox &c : found) lists[c.b].push_back(c.iv);
+	threadEach(nb, [&](int b)
+	{
+		std::sort(lists[b].begin(), lists[b].end(), [](const amrex::IntVect &p, const amrex::IntVect &q)
+		{
+			return p[2] != q[2] ? p[2] < q[2] : p[1] != q[1] ? p[1] < q[1] : p[0] < q[0];
+		});
+	});
+}
+#else
 template <typename F>
 void cellLists(const std::vector<amrex::Box> &boxes, F const &markOf, std::vector<std::vector<amrex::IntVect>> &lists)
 {
@@ -280,6 +362,7 @@ void cellLists(const std::vector<amrex::Box> &boxes, F const &markOf, std::vecto
 		          lists[slabs[s].b].begin() + static_cast<std::ptrdiff_t>(part[s].to));
 	});
 }
+#endif
 
 #if !defined(AMREX_USE_GPU)
 template <typename F>
