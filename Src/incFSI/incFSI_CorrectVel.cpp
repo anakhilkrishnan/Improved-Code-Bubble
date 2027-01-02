@@ -75,6 +75,7 @@ void incFSI::AMGPressurePoisson()
     PEqn.setMask(amrex::GetVecOfPtrs(PMask));
     PEqn.setRhs(amrex::GetVecOfPtrs(RHS));
     PEqn.setSoln(amrex::GetVecOfPtrs(Pressure));
+    PEqn.setCutFits(&cut_fits_);
     PEqn.solve(Time);
 
     poisson_iter = PEqn.getNIterations();

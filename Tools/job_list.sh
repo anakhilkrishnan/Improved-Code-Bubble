@@ -57,6 +57,7 @@ while read -r word a b c d e rest; do
                 [ -f "$run/$f" ] && cp "$run/$f" "$results/${f%.txt}-$short-${name#*-}$([[ $f == *.txt ]] && echo .txt)"
             done
             grep -h 'bound to\|binding' "$run/stdout.txt" 2>/dev/null | sort -t' ' -k4n | head -4 >> "$results/run_info-$short-${name#*-}.txt"
+            grep -h 'poisson.special_rows = 2' "$run/stdout.txt" 2>/dev/null >> "$results/run_info-$short-${name#*-}.txt"
             [ -f "$run/boxes.txt" ] || boxes_of "$run" > "$run/boxes.txt"
             rows+=("$dir/$run") caseruns+=("$dir/$run")
             summary ;;

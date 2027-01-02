@@ -1222,3 +1222,40 @@ Each entry gives:
   - OpenMP, 2 ranks with 1 and with 3 threads: the same modes files, byte for byte.
   - The table was tried on a run with and without a log.
 - **Not run again:** the wall, which has no modal analysis; the GPU build, for which nothing changes.
+
+## 0072: The fits near the interface are computed on the GPU; the outer layers need no dictionary of patterns there (2027-01-02)
+
+- **Commit:** "GPU: the fits and the special matrix rows as kernels", on `main` (one commit with 0073, which reads the arrays made here)
+- **Item:** your go-ahead of 2027-01-02 for items 1 and 2 of the pending list; R3-14.
+- **Read first:** `docs/r3-gpu-port.md`, section 8.18.
+- **Files:** `Src/ghostValueComputation/FitStore.H`, `Src/incFSI/incFSI_interface.cpp`, `Src/incFSI/incFSI.H`, `Src/Utility/HostDevice.H`; `SETTINGS.md`, `docs/r3-gpu-port.md`, `docs/r3-cut-cell-poly.md`.
+- **Why:** computing the fits took 4.3 s of the drop's 33 s and 9.6 s of the wall's 58 s in the third GPU runs, all on the CPU.
+- **What:**
+  - **Cut cells:** `cutFits` and `measureCutFits` are kernels: stencils, places in the arrays, fits, and the measured accuracy (`Max_P_Comp`, `Max_Vel_Comp`). The functions are the same as before, with the same operations. Cells whose stencil does not determine a quadratic keep the direct fit on the CPU.
+  - **Outer layers:** new input `ghost.outer_fit_reduced`. With 1, every cell computes its own fit in reduced form, 90 numbers, and the dictionary of stencil patterns is not used. The same least-squares problem as before (`docs/r3-cut-cell-poly.md`, section 8, had proposed it). **Default: 1 in GPU builds, 0 in CPU builds.**
+  - **`KernelArray`** (`HostDevice.H`): an array that only kernels use lies in GPU memory only. Before, each had a second copy in CPU memory.
+- **Effect on results:** none in CPU builds with the defaults. With `ghost.outer_fit_reduced = 1`, round-off (1.7e-13 of a field's largest value, `drop-small` and `wall-small`, 3 steps).
+- **On the CPU the new form pays in the wall:** whole run 71.4 → 66.3 s and peak memory 4,001 → 3,383 MB (1 core, MPI only); the drop 58.2 → 57.7 s and 2,839 → 2,602 MB. **Whether CPU builds use it is your decision.**
+- **Checked by Claude:** together with 0073, see there.
+
+## 0073: The special rows of the pressure matrix are made on the GPU (2027-01-02)
+
+- **Commit:** as 0072
+- **Item:** your go-ahead of 2027-01-02; R3-15.
+- **Read first:** `docs/r3-gpu-port.md`, sections 8.19 and 8.20.
+- **Files:** new `Src/MLPoisson/SpecialRows.H`; `Src/MLPoisson/MLPoisson_solve.cpp`, `MLPoisson.H`, `Src/LinearSolver/DeviceRows.H`, `Src/incFSI/incFSI_CorrectVel.cpp`; new list `Tools/lists/gpu-4-after-0073.txt`; `Tools/job_list.sh`; `docs/r3-gpu-port.md`, `PROGRESS.md`.
+- **Why:** the rows next to the interface, to another level or to the domain's edge are few, but they hold many entries. The CPU built them from the cut cells' records and sent them over. Together with handing the matrix to hypre this took 6.9 s (drop) and 12.2 s (wall).
+- **What, in GPU builds:**
+  - Kernels make these rows, face by face, and add up entries of the same column in the CPU's order.
+  - What a coarse/fine face adds follows from the grids alone. The CPU makes it once after each change of the grids, and it stays on the GPU.
+  - **New input `poisson.special_rows`:** 1 (default) kernels, 0 the CPU as before, 2 both, with the largest difference printed.
+  - The CPU still makes the rows if something that the kernels need is missing (`poisson.index_cache = 0`, `ghost.cut_fit_cache` not 3), and if a value is infinite or undefined: then it finds the cell and writes the usual message.
+  - In CPU builds nothing changes, except that the flux through a coarse/fine face is a function now that both use.
+- **Effect on results:** none in CPU builds; none expected beyond round-off on GPUs.
+- **Checked by Claude** (0072 and 0073 together):
+  - **CPU, against the program before 0057:** `drop-film`, `drop-small`, `wall-small` with MPI only (2 ranks) and OpenMP (2 x 2): checkpoints with ghost cells and `Data.dat` bitwise identical; modes files identical with MPI only (OpenMP builds differ there since 0071). `drop-film` with seven other settings of the fits, both builds: bitwise identical.
+  - **The GPU version, run on a CPU:** the special rows made by kernels are **the same, bit for bit**, as the CPU's, in every solve of `drop-film` (1 and 2 ranks), `drop-small` (1 and 2), `wall-small` (also with a change of the grids), a system with a pinned row (1 and 2), and with row numbers from 3,000,000,000 on.
+  - Its results agree with the CPU version as closely as before: `drop-film` 2.6e-9, `drop-small` 1.6e-12, `wall-small` 1.8e-12. hypre takes the same number of iterations.
+  - **CUDA:** the toolkit builds and links both cases with CUDA 13.0 and the strict checks (`gpu-omp prof`).
+  - **Time on one core,** MPI only: 77.2 → 77.6 s (drop) and 86.5 → 86.3 s (wall), which is noise.
+- **Not tested:** a real GPU, so the gain is still to be measured.

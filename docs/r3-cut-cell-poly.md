@@ -124,6 +124,7 @@ bash test_hypre_openmp_on_threadripper.sh --hypre-omp $H --runs "16x2b 8x4b" --s
 ## 8. What can follow
 
 - **The outer-layer fits** are the same kind of fit with only the 4 divergence conditions, and their dictionary of stored weights is the next large block of memory (616 MB in `wall-small` at 1 rank: `docs/original-code.md`, section 4). The same reduction applies: 90 numbers per pattern instead of 9N, or no dictionary at all. They are also the largest source of imbalance today (section 9.4).
+  *(Done in 0072, without a dictionary: `ghost.outer_fit_reduced`, `docs/r3-gpu-port.md`, section 8.18. Default in GPU builds only.)*
 - **On the GPU** the cut cells become one loop over a list, each with small arrays of fixed size. What is still missing for that is the storage: today the coefficients sit in a vector per cut cell, on the GPU they belong in one array for all.
 
 ## 9. Load balance over the ranks

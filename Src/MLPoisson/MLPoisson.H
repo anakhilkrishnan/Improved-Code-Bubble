@@ -29,6 +29,10 @@ Date: Fri Jan 22 10:58:21 2021
 namespace mycode
 {
 
+struct CutFits;        //! ghostValueComputation/FitStore.H
+struct FaceStencils;   //! SpecialRows.H
+class BoundaryTable;   //! PhysBCFill/BoundaryTable.H
+
 class MLPoisson
 {
 // public members
@@ -69,6 +73,21 @@ public:
 	void setMask(amrex::Vector<amrex::iMultiFab*> mask) { mask_ = mask; }
 
 	void solve(amrex::Real Time);
+
+	//! the cut cells' fits in flat arrays (incFSI::cut_fits_), for the kernels that make the matrix rows (GPU builds)
+	void setCutFits(std::vector<std::vector<CutFits>> *f) { cut_fits_ = f; }
+
+#ifdef AMREX_USE_GPU
+	//! the special rows as kernels (SpecialRows.H); public, as the CUDA compiler wants it
+	bool cutFitsForKernels(std::vector<std::vector<CutFits *>> &lists);
+	void weightsToHost();
+	bool specialRowsByKernels(DeviceRows &rb, std::vector<std::vector<RowKind>> const &kinds,
+	                          std::vector<amrex::GpuArray<amrex::Real, 7>> const &coeff, std::vector<FaceStencils> const &faces,
+	                          std::vector<BoundaryTable> &bvalues, std::vector<std::vector<CutFits *>> const &cuts,
+	                          amrex::Real Time, int &n_pinned);
+	void directWeights(CutFits &F);
+	void compareRows(DeviceRows &a, DeviceRows &b);
+#endif
 
 	void fillBoundaryFine();
 
@@ -197,6 +216,7 @@ private:
 	int maxIter_;
 
 	int stencil_ = 4;
+	std::vector<std::vector<CutFits>> *cut_fits_ = nullptr;
 	bool singular_ = false;
 
 	//! singular systems: pin P = 0 in the cell containing this point (LinearSolver.pin_point = x y z)

@@ -18,6 +18,9 @@
 	               copy comes from AMReX's ordinary pool (DeviceVector):
 	               the CPU never touches it, so it stays on the GPU,
 	               unless hypre needs the room during a solve.
+	KernelArray<T> an array that only kernels write and read: GPU memory in a
+	               GPU build. toHost() copies it for the rare case that the
+	               CPU needs it after all.
 	HostCopy<FAB>  a field for CPU loops that only read it: a copy in CPU
 	               memory, made by update().
 	Pinned<T>      an array in CPU memory for such transfers: its pages
@@ -29,8 +32,8 @@
 	million of them take longer than 100 MB in one piece (second GPU runs,
 	docs/r3-gpu-port.md, section 8.10).
 
-	In a CPU build a Mirrored or Pinned is an ordinary array, upload() and
-	download() do nothing, and a HostCopy is the field itself.
+	In a CPU build a Mirrored, KernelArray or Pinned is an ordinary array,
+	upload() and download() do nothing, and a HostCopy is the field itself.
 
 ************************************************************************/
 
@@ -106,6 +109,34 @@ private:
 	Pinned<T> host_;
 #ifdef AMREX_USE_GPU
 	amrex::Gpu::DeviceVector<T> device_;
+#endif
+};
+
+template <class T> class KernelArray
+{
+public:
+	//! new length; contents not kept and not set
+	void renew(std::size_t n) { renewArray(data_, n); }
+	std::size_t size() const { return data_.size(); }
+	const T *device() const { return data_.data(); }
+	T *deviceForWriting() { return data_.data(); }
+	//! a copy in CPU memory, as the kernels started before this call leave the array. Waits for them and for the copy
+	void toHost(Pinned<T> &to) const
+	{
+#ifdef AMREX_USE_GPU
+		renewArray(to, data_.size());
+		if (!data_.empty()) amrex::Gpu::dtoh_memcpy_async(to.data(), data_.data(), data_.size() * sizeof(T));
+		amrex::Gpu::streamSynchronize();
+#else
+		to = data_;
+#endif
+	}
+
+private:
+#ifdef AMREX_USE_GPU
+	amrex::Gpu::DeviceVector<T> data_;
+#else
+	Pinned<T> data_;
 #endif
 };
 

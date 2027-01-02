@@ -17,17 +17,21 @@
 	    CutFits      the cut cells of one interface on one level with their
 	                 fits in reduced form (ghost.cut_fit_cache = 3)
 	    LayerFits    the cells of the outer layers of one level with the fit
-	                 of their stencil pattern (ghost.outer_fit_patterns = 1)
+	                 of their stencil pattern (ghost.outer_fit_patterns = 1),
+	                 or each with its own in reduced form
+	                 (ghost.outer_fit_reduced = 1)
 	    BlockOffsets where the cells of a stencil block lie in memory
 
 	The arithmetic is that of the loops they replace, operation by
-	operation. The fits themselves are still computed on the CPU, from
-	stencils that a kernel has read off the masks.
+	operation. The fits are kernels too (makeCutFit, makeLayerFit), since
+	0072. The few cells whose stencil does not determine a quadratic get
+	the direct fit, which needs a matrix library: on the CPU.
 
-	In a GPU build each of these arrays exists twice, in CPU and in GPU
-	memory (Mirrored, Utility/HostDevice.H). Kernels use the GPU's copy
+	In a GPU build an array that both sides need exists twice, in CPU and in
+	GPU memory (Mirrored, Utility/HostDevice.H). Kernels use the GPU's copy
 	only; upload() and download() bring one side up to date where the other
-	has written. In a CPU build every one of them is an ordinary array.
+	has written. An array that only kernels need is a KernelArray: in GPU
+	memory only. In a CPU build every one of them is an ordinary array.
 
 ************************************************************************/
 
@@ -43,6 +47,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace mycode
@@ -88,6 +93,47 @@ private:
 	Mirrored<amrex::Long> tab_;
 };
 
+//! the values of the reduced fits that depend on the stencil size only (cutfit::Tables), where kernels can read them
+struct FitTables
+{
+	const double *f;    //!< f[NB t + a]: basis function a at block cell t
+	const int *mom;     //!< mom[NMOM t + q]: moment q of block cell t
+	const int *gram;    //!< entry (a, b) of V^T V is moment gram[NB a + b]
+};
+
+//! Cholesky factor R of V^T V, whose entries are the sums mom over the stencil. False: see cutfit::factorGram
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool factorFromMoments(const int *mom, const FitTables &T, double *R) noexcept
+{
+	double M[cutfit::NB * cutfit::NB];
+	for (int a = 0; a < cutfit::NB * cutfit::NB; a++) M[a] = mom[T.gram[a]];
+	return cutfit::factorGram(M, R);
+}
+
+//! the same for the stencil `cells`
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool cutFitGram(const std::uint16_t *cells, int N, const FitTables &T, double *R) noexcept
+{
+	int mom[cutfit::NMOM] = {};
+	for (int i = 0; i < N; i++)
+	{
+		const int *v = &T.mom[cutfit::NMOM * static_cast<std::size_t>(cells[i])];
+		for (int a = 0; a < cutfit::NMOM; a++) mom[a] += v[a];
+	}
+	return factorFromMoments(mom, T, R);
+}
+
+//! number of bits that are set, and the number of the lowest one (w not 0)
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+int bitCount(std::uint32_t w) noexcept
+{
+	w -= (w >> 1) & 0x55555555u;
+	w = (w & 0x33333333u) + ((w >> 2) & 0x33333333u);
+	return static_cast<int>((((w + (w >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24);
+}
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+int lowestBit(std::uint32_t w) noexcept { return bitCount((w & (0u - w)) - 1u); }
+
 //! ---- cut cells ----
 
 struct CutFitCell
@@ -110,16 +156,98 @@ struct CutFits
 	bool with_p = false;                  //!< the pressure weights are there
 	std::vector<InterceptData *> rec;     //!< the cells' records, on the CPU
 	std::vector<int> direct;              //!< the cells with ok = 0
-	Mirrored<CutFitCell> cell;
-	Mirrored<std::uint32_t> bits;         //!< while the fits are made: which block cells are in the stencil, NW words each
-	Mirrored<std::uint16_t> stencil;      //!< block numbers of the stencil cells, ascending
-	Mirrored<double> X;                   //!< velocity: 30 x (3 + m) numbers per cell (cutfit::velocityFit)
-	Mirrored<double> w;                   //!< pressure: m weights of the interface pressures, then N of the stencil cells
+	Mirrored<CutFitCell> cell;            //!< box after box, in the order of the loop over the box's cells
+	Mirrored<int> begin;                  //!< the cells of local box b are begin[b] ... begin[b + 1] - 1
+	Mirrored<double> cross;               //!< 36 per cell: offsets of the crossings (3 each, 6 places), then the level set's gradients there
+	KernelArray<std::uint32_t> bits;      //!< while the fits are made: which block cells are in the stencil, NW words each
+	KernelArray<std::uint16_t> stencil;   //!< block numbers of the stencil cells, ascending
+	KernelArray<double> X;                //!< velocity: 30 x (3 + m) numbers per cell (cutfit::velocityFit)
+	KernelArray<double> w;                //!< pressure: m weights of the interface pressures, then N of the stencil cells
 	Mirrored<double> stress;              //!< velocity pass: normal stress per crossing (6 places per cell)
 	Mirrored<double> P;                   //!< pressure pass: interface pressure per crossing (6 places per cell)
-	Mirrored<double> moments;             //!< of u, v, w (30) and P (10) in the latest passes, and P per crossing (6)
+	KernelArray<double> moments;          //!< of u, v, w (30) and P (10) in the latest passes, and P per crossing (6)
+	Mirrored<double> comp;                //!< measured at the crossings: pressure, two stresses, w (4 x 6 places; measureCutFit)
 	int seen = 0;                         //!< which moments have not been measured yet: 1 velocity, 2 pressure
+	Pinned<double> w_host;                //!< GPU builds: a copy of w for the CPU, if the CPU makes the matrix rows (weightsToHost)
+	bool w_on_host = false;
+
+	static constexpr int NX = 6 * cutfit::MAXC;   //!< numbers per cell in cross
 };
+
+//! the fits of a cut cell of a new geometry from its stencil: X and w (if want_p) of the cell c. False: this cell keeps the
+//! direct fits. x, n: offsets and gradients of the crossings.
+//! dep_tol: see cutfit::projectOut. With ghost.singular_check = 1 it is the direct fits' limit (fitLadder.H), so both routes
+//! call the same crossings dependent. (cutfit::factorGram's limit is stricter than the direct fits': a cell between the two
+//! limits is handed to the direct fit, which solves it)
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool makeCutFit(const CutFitCell &c, const std::uint16_t *cells, const double *x, const double *n, const FitTables &T,
+                amrex::Real dx, bool want_p, double dep_tol, double *X, double *w) noexcept
+{
+	const int m = c.m, N = c.N;
+	//! fewer cells than basis functions: the lower-order fits of fillGhostVelocity and fillGhostAndComputeWeights
+	if (N < cutfit::NB || m > cutfit::MAXC) return false;
+	double R[cutfit::NB * cutfit::NB];
+	if (!cutFitGram(cells, N, T, R)) return false;
+	if (!cutfit::velocityFit(R, m, x, n, dx, X, dep_tol)) return false;
+	if (!want_p) return true;
+	double Xp[cutfit::NB], wd[cutfit::MAXC];
+	if (!cutfit::pressureFit(R, m, x, Xp, wd, dep_tol)) return false;
+	for (int i = 0; i < m; i++) w[i] = wd[i];
+	for (int i = 0; i < N; i++)
+	{
+		const double *f = &T.f[cutfit::NB * static_cast<std::size_t>(cells[i])];
+		double s = 0.0;
+		for (int a = 0; a < cutfit::NB; a++) s += f[a] * Xp[a];
+		w[m + i] = s;
+	}
+	return true;
+}
+
+//! how well the latest fits of a cut cell meet their conditions, as the direct fits report it: the fitted polynomials
+//! evaluated at the crossings. comp: 6 places each for the pressure, the stress along the two tangents, and w. Infinite if
+//! a fit cannot be repeated (it was solved when it was built, so this would be an error to see). seen: CutFits::seen
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void measureCutFit(const CutFitCell &c, const std::uint16_t *cells, const double *x, const double *n, const double *mom,
+                   const FitTables &T, int seen, double *comp) noexcept
+{
+	constexpr int NB = cutfit::NB, MC = cutfit::MAXC;
+	constexpr double inf = std::numeric_limits<double>::infinity();
+	const int m = c.m;
+	double R[NB * NB], C[3 * NB];
+	const bool ok = cutFitGram(cells, c.N, T, R);
+	auto dot = [](const double *f, const double *c, int len)
+	{
+		double s = 0.0;
+		for (int a = 0; a < len; a++) s += f[a] * c[a];
+		return s;
+	};
+	if (seen & 1)
+	{
+		const bool good = ok && cutfit::velocityCoefficients(R, m, x, n, mom, C);
+		for (int i = 0; i < m; i++)
+		{
+			double t1[3], t2[3], f[3 * NB];
+			cutfit::tangents(n + 3 * i, t1, t2);
+			cutfit::stressFunctional(n + 3 * i, t1, x + 3 * i, f, 1);
+			comp[MC + i] = good ? dot(f, C, 3 * NB) : inf;
+			cutfit::stressFunctional(n + 3 * i, t2, x + 3 * i, f, 1);
+			comp[2 * MC + i] = good ? dot(f, C, 3 * NB) : inf;
+			cutfit::basis(x[3 * i], x[3 * i + 1], x[3 * i + 2], f);
+			comp[3 * MC + i] = good ? dot(f, C + 2 * NB, NB) : inf;
+		}
+	}
+	if (seen & 2)
+	{
+		const double *S = mom + 3 * NB;
+		const bool good = ok && cutfit::pressureCoefficients(R, m, x, S, S + NB, C);
+		for (int i = 0; i < m; i++)
+		{
+			double f[NB];
+			cutfit::basis(x[3 * i], x[3 * i + 1], x[3 * i + 2], f);
+			comp[i] = good ? dot(f, C, NB) : inf;
+		}
+	}
+}
 
 //! one pass of the velocity fit (docs/r3-cut-cell-poly.md): the moments of u, v, w over the stencil, then the outputs:
 //! the ghost velocity and the normal stress at each crossing. u: the cell's place in the first component, ns: distance to
@@ -288,18 +416,83 @@ struct LayerFitCell
 {
 	amrex::IntVect iv;
 	int box, layer;
-	int N;                          //!< stencil cells of its pattern
-	const std::uint16_t *stencil;   //!< block numbers, ascending; in a GPU build an address in GPU memory
+	int N;                          //!< stencil cells
+	const std::uint16_t *stencil;   //!< block numbers, ascending; in a GPU build an address in GPU memory. nullptr: a reduced fit
 	const double *w9;               //!< 9 weights per stencil cell: w9[9 i + 3 a + c] of component c for output a; likewise
 };
 
+//! Two forms (incFSI::assignOuterFitPatterns, incFSI::makeLayerFits):
+//!   weights   every cell points to the 9 N weights of its stencil pattern (stencil, w9)
+//!   reduced   (ghost.outer_fit_reduced, since 0072) no dictionary of patterns: 90 numbers per cell, as for a cut cell
+//!             without crossings, and the stencil as bits. A cell whose stencil does not determine a quadratic still has
+//!             stencil and w9, from the direct fit
 struct LayerFits
 {
 	std::vector<int> begin;         //!< the cells of layer l are begin[l] ... begin[l + 1] - 1, box after box
 	Mirrored<LayerFitCell> cell;
-	Mirrored<std::uint32_t> bits;   //!< while the patterns are assigned: which block cells are in the stencil
+	Mirrored<std::uint32_t> bits;   //!< which block cells are in the stencil, NW words per cell
 	BlockOffsets offsets;
+	bool reduced = false;
+	KernelArray<double> X;          //!< reduced: 30 x 3 numbers per cell (cutfit::velocityFit without crossings)
+	Mirrored<std::uint16_t> direct_stencil;   //!< reduced: of the cells with a direct fit
+	Mirrored<double> direct_w9;
+	static constexpr int NX = 9 * cutfit::NB;
 };
+
+//! reduced form: the fit of an outer-layer cell, from its stencil's bits; N: the number of its cells. False: direct fit
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool makeLayerFit(const std::uint32_t *bits, int NW, const FitTables &T, double *X, int &N) noexcept
+{
+	int mom[cutfit::NMOM] = {};
+	N = 0;
+	for (int l = 0; l < NW; l++)
+	{
+		for (std::uint32_t w = bits[l]; w != 0u; w &= w - 1u, N++)
+		{
+			const int *v = &T.mom[cutfit::NMOM * static_cast<std::size_t>(32 * l + lowestBit(w))];
+			for (int a = 0; a < cutfit::NMOM; a++) mom[a] += v[a];
+		}
+	}
+	if (N < cutfit::NB) return false;
+	double R[cutfit::NB * cutfit::NB];
+	return factorFromMoments(mom, T, R) && cutfit::velocityFit(R, 0, nullptr, nullptr, 1.0, X);
+}
+
+//! reduced form: the velocity at an outer-layer cell: the moments of u, v, w over the stencil, then the three outputs.
+//! u, ns, tab as above
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void applyReducedLayerFit(amrex::Real *u, amrex::Long ns, const amrex::Long *tab, const double *ftab, const std::uint32_t *bits,
+                          int NW, const double *X) noexcept
+{
+	constexpr int NB = cutfit::NB;
+	double S[3 * NB] = {};
+	for (int l = 0; l < NW; l++)
+	{
+		for (std::uint32_t w = bits[l]; w != 0u; w &= w - 1u)
+		{
+			const int t = 32 * l + lowestBit(w);
+			const amrex::Real *q = u + tab[t];
+			const double *f = &ftab[NB * static_cast<std::size_t>(t)];
+			const double q0 = q[0], q1 = q[ns], q2 = q[2 * ns];
+			for (int a = 0; a < NB; a++)
+			{
+				S[a] += f[a] * q0;
+				S[NB + a] += f[a] * q1;
+				S[2 * NB + a] += f[a] * q2;
+			}
+		}
+	}
+	double s0 = 0.0, s1 = 0.0, s2 = 0.0;
+	for (int a = 0; a < 3 * NB; a++)
+	{
+		s0 += X[3 * a] * S[a];
+		s1 += X[3 * a + 1] * S[a];
+		s2 += X[3 * a + 2] * S[a];
+	}
+	u[0] = s0;
+	u[ns] = s1;
+	u[2 * ns] = s2;
+}
 
 //! the velocity at an outer-layer cell: three weighted sums over its stencil. u, ns, tab as above. The cell is not in its
 //! own stencil, so writing the outputs at the end changes nothing

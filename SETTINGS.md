@@ -20,6 +20,7 @@ ghost.singular_check = 1        # a cut-cell fit that cannot be solved takes a l
 | **Fallback average of a cut-cell fit with too few points** (`docs/r3-openmp.md`, section 9.1) | `ghost.fallback_avg_fix = 0` | none in the test cases, which never reach it |
 | **Cut-cell fits that cannot be solved** (`docs/singular-fits.md`) | `ghost.singular_check = 0` | none for normal shapes. In films and tips one or two cells thick: with 0, NaN or meaningless values; with 1, a lower order, and every such cell is listed in `recursive_order_drop.dat` |
 | **Outer-layer fits shared between cells with the same stencil** | `ghost.outer_fit_patterns = 0` | identical; slower |
+| **Outer-layer fits in reduced form** (`docs/r3-gpu-port.md`, section 8.18), the default in GPU builds; CPU builds do not use it unless `ghost.outer_fit_reduced = 1` is set: faster and smaller in the wall | `ghost.outer_fit_reduced = 0` | round-off (2e-13) |
 | **Stored outer-layer fits** | `ghost.outer_fit_cache = 0` | round-off (2e-13); much slower |
 | **Smaller matrices in the direct velocity fits** | `ghost.reduce_uv = 0` | round-off (2e-13) |
 | **AMG set-up kept until the next regrid** | `hypre.amg_reuse = 0` | within the solver's tolerance: 1e-10 (drop), 9e-10 (wall); slower in the wall |

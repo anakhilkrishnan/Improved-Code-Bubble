@@ -1658,25 +1658,11 @@ const cutfit::Tables &cutFitTables(int r)
     return *T;
 }
 
-//! ghost.cut_fit_cache = 3: Cholesky factor R of V^T V for the stencil `cells`. False: see cutfit::factorGram
-bool cutFitGram(const std::uint16_t *cells, int N, const cutfit::Tables &T, double *R)
-{
-    int mom[cutfit::NMOM] = {};
-    for (int i = 0; i < N; i++)
-    {
-        const int *v = &T.mom[cutfit::NMOM * static_cast<std::size_t>(cells[i])];
-        for (int a = 0; a < cutfit::NMOM; a++) mom[a] += v[a];
-    }
-    double M[cutfit::NB * cutfit::NB];
-    for (int a = 0; a < cutfit::NB * cutfit::NB; a++) M[a] = mom[T.gram[a]];
-    return cutfit::factorGram(M, R);
-}
-
 //! offsets x and level-set gradients n of the crossings, 3 numbers each (3 * cutfit::MAXC)
 void cutFitCrossings(const InterceptData &idt, double *x, double *n)
 {
-    for (int i = 0; i < 3 * cutfit::MAXC; i++) x[i] = 0.0;
-    for (int i = 0; i < idt.n_intercepts; i++)
+    for (int i = 0; i < 3 * cutfit::MAXC; i++) x[i] = n[i] = 0.0;
+    for (int i = 0; i < std::min(idt.n_intercepts, cutfit::MAXC); i++)
     {
         x[3 * i + idt.type_[i]] = -idt.frac_[i];
         n[3 * i] = idt.psix_[i];
@@ -1684,99 +1670,30 @@ void cutFitCrossings(const InterceptData &idt, double *x, double *n)
         n[3 * i + 2] = idt.psiz_[i];
     }
 }
-
-//! ghost.cut_fit_cache = 3: the fits of cut cell q of a new geometry (cutFitPoly.H), from its stencil; writes only this
-//! cell's part of F, so the cut cells can be shared among threads in any way. False: this cell keeps the direct fits.
-//! dep_tol: see cutfit::projectOut. With ghost.singular_check = 1 it is the direct fits' limit (fitLadder.H), so both routes
-//! call the same crossings dependent. (cutfit::factorGram's limit is stricter than the direct fits': a cell between the two
-//! limits is handed to the direct fit, which solves it)
-bool makeCutFit(CutFits &F, int q, const cutfit::Tables &T, amrex::Real dx, bool want_p, bool singular_check)
-{
-    const double dep_tol = singular_check ? fitladder::pivot_tol * fitladder::pivot_tol : 1.0e-20;
-    const CutFitCell &c = F.cell[q];
-    const InterceptData &idt = *F.rec[q];
-    const int m = c.m, N = c.N;
-    //! fewer cells than basis functions: the lower-order fits of fillGhostVelocity and fillGhostAndComputeWeights
-    if (N < cutfit::NB || m > cutfit::MAXC) return false;
-
-    const std::uint16_t *cells = F.stencil.host() + c.c0;
-    double R[cutfit::NB * cutfit::NB], x[3 * cutfit::MAXC], n[3 * cutfit::MAXC];
-    if (!cutFitGram(cells, N, T, R)) return false;
-    cutFitCrossings(idt, x, n);
-    double Xv[3 * cutfit::NB * cutfit::MAXK], Xp[cutfit::NB], wd[cutfit::MAXC];
-    if (!cutfit::velocityFit(R, m, x, n, dx, Xv, dep_tol)) return false;
-    if (want_p && !cutfit::pressureFit(R, m, x, Xp, wd, dep_tol)) return false;
-    std::copy(Xv, Xv + 3 * cutfit::NB * (3 + m), F.X.host() + c.x0);
-    if (want_p)
-    {
-        double *w = F.w.host() + c.w0;
-        for (int i = 0; i < m; i++) w[i] = wd[i];
-        for (int i = 0; i < N; i++)
-        {
-            const double *f = &T.f[cutfit::NB * static_cast<std::size_t>(cells[i])];
-            double s = 0.0;
-            for (int a = 0; a < cutfit::NB; a++) s += f[a] * Xp[a];
-            w[m + i] = s;
-        }
-    }
-    return true;
-}
-
-//! ghost.cut_fit_cache = 3: how well the latest fits of a cut cell meet their conditions, as the direct fits report it:
-//! the fitted polynomials evaluated at the crossings. P_comp: pressure; U_comp, V_comp: stress along the two tangents;
-//! W_comp: w. Infinite if a fit cannot be repeated (it was solved when it was built, so this would be an error to see)
-void measureCutFit(const CutFits &F, int q, const cutfit::Tables &T)
-{
-    const CutFitCell &c = F.cell[q];
-    if (!c.ok) return;
-    InterceptData &idt = *F.rec[q];
-    const double *mom = F.moments.host() + static_cast<std::size_t>(CutFits::NM) * q;
-    constexpr int NB = cutfit::NB;
-    constexpr double inf = std::numeric_limits<double>::infinity();
-    const int m = idt.n_intercepts;
-    double R[NB * NB], x[3 * cutfit::MAXC], n[3 * cutfit::MAXC], C[3 * NB];
-    const bool ok = cutFitGram(F.stencil.host() + c.c0, c.N, T, R);
-    cutFitCrossings(idt, x, n);
-    auto dot = [](const double *f, const double *c, int len)
-    {
-        double s = 0.0;
-        for (int a = 0; a < len; a++) s += f[a] * c[a];
-        return s;
-    };
-    if (F.seen & 1)
-    {
-        const bool good = ok && cutfit::velocityCoefficients(R, m, x, n, mom, C);
-        for (int i = 0; i < m; i++)
-        {
-            double t1[3], t2[3], f[3 * NB];
-            cutfit::tangents(n + 3 * i, t1, t2);
-            cutfit::stressFunctional(n + 3 * i, t1, x + 3 * i, f, 1);
-            idt.U_comp[i] = good ? dot(f, C, 3 * NB) : inf;
-            cutfit::stressFunctional(n + 3 * i, t2, x + 3 * i, f, 1);
-            idt.V_comp[i] = good ? dot(f, C, 3 * NB) : inf;
-            cutfit::basis(x[3 * i], x[3 * i + 1], x[3 * i + 2], f);
-            idt.W_comp[i] = good ? dot(f, C + 2 * NB, NB) : inf;
-        }
-    }
-    if (F.seen & 2)
-    {
-        const double *S = &mom[3 * NB];
-        const bool good = ok && cutfit::pressureCoefficients(R, m, x, S, S + NB, C);
-        for (int i = 0; i < m; i++)
-        {
-            double f[NB];
-            cutfit::basis(x[3 * i], x[3 * i + 1], x[3 * i + 2], f);
-            idt.P_comp[i] = good ? dot(f, C, NB) : inf;
-        }
-    }
-}
 } // namespace
+
+//! the values of the reduced fits that depend on the stencil size only, for kernels; copied to the GPU at the first call
+FitTables incFSI::fitTables()
+{
+    const cutfit::Tables &T = cutFitTables(stencil_);
+    if (fit_basis_.size() != T.f.size())
+    {
+        fit_basis_.renew(T.f.size());
+        std::copy(T.f.begin(), T.f.end(), fit_basis_.host());
+        fit_basis_.upload();
+        fit_moments_.renew(T.mom.size() + T.gram.size());
+        std::copy(T.mom.begin(), T.mom.end(), fit_moments_.host());
+        std::copy(T.gram.begin(), T.gram.end(), fit_moments_.host() + T.mom.size());
+        fit_moments_.upload();
+    }
+    return FitTables{fit_basis_.device(), fit_moments_.device(), fit_moments_.device() + T.mom.size()};
+}
 
 //! Round 3, GPU step 4 (docs/r3-gpu-port.md, section 7): the cut cells of interface isolid with their fits in reduced form
 //! (ghost.cut_fit_cache = 3), made at the first call for a geometry. The stencil of a cut cell is the one of
 //! ghostVelocity::setInterfaceData: the cells with pmask 1 within +-stencil that the level's grids cover, in the same order.
-//! mark, count, fill: (1) a kernel reads every cell's stencil off the masks, one bit per block cell; (2) the bits are
-//! counted, which gives each cell's place in the arrays; (3) threads write the stencils and compute the fits.
+//! mark, count, fill, all kernels: (1) every cell's stencil is read off the masks, one bit per block cell, and counted;
+//! (2) a prefix sum gives each cell its place in the arrays; (3) the stencils are written and the fits computed.
 CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
 {
     if (static_cast<int>(cut_fits_.size()) <= lev) cut_fits_.resize(lev + 1);
@@ -1792,39 +1709,77 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
     BL_PROFILE("incFSI::cutFits()_build");
     F.epoch = epoch;
     F.with_p = want_p;
+    F.w_on_host = false;
     F.seen = 0;
     F.rec.clear();
-    F.cell.renew(n);
+    F.begin.renew(PMask[lev].local_size() + 1);
+    F.begin[0] = 0;
+    std::vector<int> box_of;
     for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
     {
-        for (auto &idt : icpt[mfi])
-        {
-            CutFitCell c;
-            c.iv = idt.cellid_;
-            c.box = mfi.LocalIndex();
-            c.m = idt.n_intercepts;
-            c.N = c.ok = 0;
-            c.c0 = c.x0 = c.w0 = 0;
-            F.cell[F.rec.size()] = c;
-            F.rec.push_back(&idt);
-        }
+        for (auto &idt : icpt[mfi]) F.rec.push_back(&idt);
+        box_of.resize(F.rec.size(), mfi.LocalIndex());
+        F.begin[mfi.LocalIndex() + 1] = static_cast<int>(F.rec.size());
+    }
+    F.begin.upload();
+    F.cell.renew(n);
+    F.cross.renew(static_cast<std::size_t>(CutFits::NX) * n);
+    cpuFor(n, [&](int q)
+    {
+        const InterceptData &idt = *F.rec[q];
+        CutFitCell &c = F.cell[q];
+        c.iv = idt.cellid_;
+        c.box = box_of[q];
+        c.m = idt.n_intercepts;
+        c.N = c.ok = 0;
+        c.c0 = c.x0 = c.w0 = 0;
+        double *const x = F.cross.host() + static_cast<std::size_t>(CutFits::NX) * q;
+        cutFitCrossings(idt, x, x + 3 * cutfit::MAXC);
+    });
+    //! the places that follow from the numbers of crossings (w0 lacks the stencils' sizes still)
+    amrex::Long nx = 0, nw = 0;
+    for (int q = 0; q < n; q++)
+    {
+        CutFitCell &c = F.cell[q];
+        c.x0 = nx;
+        c.w0 = nw;
+        nx += 3 * cutfit::NB * (3 + c.m);
+        nw += c.m;
     }
     F.cell.upload();
+    F.cross.upload();
+    makeCutFits(F, lev, nx, nw);
 
-    const cutfit::Tables &T = cutFitTables(stencil_);
-    if (fit_basis_.size() != T.f.size())
+    //! what the CPU needs to know: the sizes, and which cells keep the direct fits
+    F.cell.download();
+    cpuFor(n, [&](int q)
     {
-        fit_basis_.renew(T.f.size());
-        std::copy(T.f.begin(), T.f.end(), fit_basis_.host());
-        fit_basis_.upload();
-    }
+        const CutFitCell &c = F.cell[q];
+        F.rec[q]->poly = c.ok ? 1 : -1;
+#ifdef AMREX_USE_GPU
+        F.rec[q]->poly_w = nullptr;   //! (weightsToHost sets it if the CPU needs the weights)
+#else
+        F.rec[q]->poly_w = (c.ok && want_p) ? F.w.device() + c.w0 : nullptr;
+#endif
+    });
+    F.direct.clear();
+    for (int q = 0; q < n; q++)
+        if (!F.cell[q].ok) F.direct.push_back(q);
+    return F;
+}
 
-    //! (1) which cells of the block belong to the stencil
-    const int r = stencil_, NW = (T.W3 + 31) / 32;
+//! the kernels of cutFits. nx, nm: numbers in F.X, and the sum of the cells' crossings
+void incFSI::makeCutFits(CutFits &F, int lev, amrex::Long nx, amrex::Long nm)
+{
+    const int n = static_cast<int>(F.cell.size());
+    const int r = stencil_, W3 = (2 * r + 1) * (2 * r + 1) * (2 * r + 1), NW = (W3 + 31) / 32;
+    const FitTables T = fitTables();
+    CutFitCell *const cell = F.cell.deviceForWriting();
+
+    //! (1) which cells of the block belong to the stencil, and how many
     F.bits.renew(static_cast<std::size_t>(n) * NW);
+    std::uint32_t *const bits = F.bits.deviceForWriting();
     {
-        const CutFitCell *const cell = F.cell.device();
-        std::uint32_t *const bits = F.bits.deviceForWriting();
         const auto pmask_all = PMask[lev].const_arrays();
         const auto cover_all = gridCover(lev, true)->const_arrays();
         threadForDynamic(n, 8, [=] AMREX_GPU_DEVICE(int q) noexcept
@@ -1833,71 +1788,57 @@ CutFits &incFSI::cutFits(int lev, int isolid, bool want_p)
             const amrex::Array4<int const> pmask = pmask_all[cell[q].box], cover = cover_all[cell[q].box];
             std::uint32_t *b = bits + static_cast<std::size_t>(q) * NW;
             std::uint32_t word = 0u;   //! a word is written when it is full
-            int t = 0;
+            int t = 0, N = 0;
             for (int k = c[2] - r; k <= c[2] + r; k++)
                 for (int j = c[1] - r; j <= c[1] + r; j++)
                     for (int i = c[0] - r; i <= c[0] + r; i++, t++)
                     {
-                        if (pmask(i, j, k) == 1 && cover(i, j, k) != 0) word |= 1u << (t & 31);
+                        if (pmask(i, j, k) == 1 && cover(i, j, k) != 0)
+                        {
+                            word |= 1u << (t & 31);
+                            N++;
+                        }
                         if ((t & 31) == 31) { b[t >> 5] = word; word = 0u; }
                     }
             if ((t & 31) != 0) b[t >> 5] = word;
+            cell[q].N = N;
         });
-        F.bits.download();
     }
 
-    //! (2) stencil sizes, and where each cell's numbers go
-    cpuFor(n, [&](int q)
-    {
-        int N = 0;
-        for (int l = 0; l < NW; l++)
-            for (std::uint32_t w = F.bits[static_cast<std::size_t>(q) * NW + l]; w != 0; w &= w - 1) N++;
-        F.cell[q].N = N;
-    });
-    amrex::Long nc = 0, nx = 0, nw = 0;
-    for (int q = 0; q < n; q++)
-    {
-        CutFitCell &c = F.cell[q];
-        c.c0 = nc;
-        c.x0 = nx;
-        c.w0 = nw;
-        nc += c.N;
-        nx += 3 * cutfit::NB * (3 + c.m);
-        nw += c.m + c.N;
-    }
+    //! (2) where each cell's numbers go
+    const amrex::Long nc = amrex::Scan::PrefixSum<amrex::Long>(n,
+        [=] AMREX_GPU_DEVICE(int q) -> amrex::Long { return cell[q].N; },
+        [=] AMREX_GPU_DEVICE(int q, amrex::Long const &s) { cell[q].c0 = s; cell[q].w0 += s; },
+        amrex::Scan::Type::exclusive);
+    const bool want_p = F.with_p;
     F.stencil.renew(nc);
     F.X.renew(nx);
-    F.w.renew(want_p ? nw : 0);
+    F.w.renew(want_p ? nm + nc : 0);
     F.moments.renew(static_cast<std::size_t>(CutFits::NM) * n);
     F.stress.renew(static_cast<std::size_t>(cutfit::MAXC) * n);
     F.P.renew(static_cast<std::size_t>(cutfit::MAXC) * n);
 
     //! (3) the stencils and the fits
+    std::uint16_t *const stencil = F.stencil.deviceForWriting();
+    double *const X = F.X.deviceForWriting(), *const w = F.w.deviceForWriting();
+    double *const moments = F.moments.deviceForWriting(), *const stress = F.stress.deviceForWriting();
+    const double *const cross = F.cross.device();
     const amrex::Real dx = geom[lev].CellSize()[0];
-    const bool singular_check = ghost_U.singularCheck();
-    cpuForDynamic(n, 8, [&](int q)
+    const double dep_tol = ghost_U.singularCheck() ? fitladder::pivot_tol * fitladder::pivot_tol : 1.0e-20;
+    threadForDynamic(n, 8, [=] AMREX_GPU_DEVICE(int q) noexcept
     {
-        CutFitCell &c = F.cell[q];
-        std::uint16_t *s = F.stencil.host() + c.c0;
-        const std::uint32_t *b = F.bits.host() + static_cast<std::size_t>(q) * NW;
-        for (int t = 0; t < T.W3; t++)
-            if (b[t / 32] & (1u << (t % 32))) *s++ = static_cast<std::uint16_t>(t);
-        for (int l = 0; l < CutFits::NM; l++) F.moments[static_cast<std::size_t>(CutFits::NM) * q + l] = 0.0;
-        for (int l = 0; l < cutfit::MAXC; l++) F.stress[static_cast<std::size_t>(cutfit::MAXC) * q + l] = 0.0;
-        c.ok = makeCutFit(F, q, T, dx, want_p, singular_check) ? 1 : 0;
-        F.rec[q]->poly = c.ok ? 1 : -1;
-        F.rec[q]->poly_w = (c.ok && want_p) ? F.w.host() + c.w0 : nullptr;
+        CutFitCell &c = cell[q];
+        std::uint16_t *const cells = stencil + c.c0;
+        const std::uint32_t *const b = bits + static_cast<std::size_t>(q) * NW;
+        int i = 0;
+        for (int l = 0; l < NW; l++)
+            for (std::uint32_t word = b[l]; word != 0u; word &= word - 1u) cells[i++] = static_cast<std::uint16_t>(32 * l + lowestBit(word));
+        for (int l = 0; l < CutFits::NM; l++) moments[static_cast<std::size_t>(CutFits::NM) * q + l] = 0.0;
+        for (int l = 0; l < cutfit::MAXC; l++) stress[static_cast<std::size_t>(cutfit::MAXC) * q + l] = 0.0;
+        const double *const x = cross + static_cast<std::size_t>(CutFits::NX) * q;
+        c.ok = makeCutFit(c, cells, x, x + 3 * cutfit::MAXC, T, dx, want_p, dep_tol, X + c.x0, want_p ? w + c.w0 : nullptr) ? 1 : 0;
     });
-    F.cell.upload();
-    F.stencil.upload();
-    F.X.upload();
-    F.w.upload();
-    F.moments.upload();
-    F.stress.upload();
-    F.direct.clear();
-    for (int q = 0; q < n; q++)
-        if (!F.cell[q].ok) F.direct.push_back(q);
-    return F;
+    amrex::Gpu::streamSynchronize();
 }
 
 int incFSI::prepareFitThreads()
@@ -2032,7 +1973,7 @@ void incFSI::FillInGhost(int lev)
             const auto p_all = Pressure[lev].arrays();
             const CutFitCell *const cell = F.cell.device();
             const std::uint16_t *const stencil = F.stencil.device();
-            const double *const w = F.w.device(), *const Pi = F.P.device(), *const basis = fit_basis_.device();
+            const double *const w = F.w.device(), *const Pi = F.P.device(), *const basis = fitTables().f;
             double *const moments = F.moments.deviceForWriting();
             threadForDynamic(n, 8, [=] AMREX_GPU_DEVICE(int q) noexcept
             {
@@ -2498,6 +2439,150 @@ bool incFSI::outerFitOffsetsExact(int lev) const
     return true;
 }
 
+//! the stencils of all outer-layer cells of L (L.cell, uploaded) as bits, read off the masks: bit t = t-th cell of the
+//! block +- stencil_ around the cell (x fastest). The kernel's output stays where kernels read it
+void incFSI::layerStencilBits(LayerFits &L, int lev)
+{
+    const int r = stencil_, w = 2 * r + 1, NW = (w * w * w + 31) / 32;
+    const long ncells = static_cast<long>(L.cell.size());
+    L.bits.renew(static_cast<size_t>(ncells) * NW);
+    const LayerFitCell *const lcell = L.cell.device();
+    std::uint32_t *const lbits = L.bits.deviceForWriting();
+    const auto pmask_all = PMask[lev].const_arrays();
+    threadForDynamic(static_cast<int>(ncells), 32, [=] AMREX_GPU_DEVICE(int q) noexcept
+    {
+        const int layer = lcell[q].layer;
+        const amrex::IntVect c = lcell[q].iv;
+        const amrex::Array4<int const> pmask = pmask_all[lcell[q].box];
+        std::uint32_t *bits = lbits + static_cast<std::size_t>(q) * NW;
+        //! R1-1b: read row by row (x contiguous in pmask) without a branch per cell; a word is written when it is full
+        std::uint32_t word = 0u;
+        int t = 0;
+        for (int k = -r; k <= r; k++)
+        {
+            for (int j = -r; j <= r; j++)
+            {
+                const int *row = pmask.ptr(c[0] - r, c[1] + j, c[2] + k);
+                for (int i = 0; i < w; i++, t++)
+                {
+                    const std::uint32_t in = ghostVelocity::inOuterLayerStencil(layer, row[i]) ? 1u : 0u;
+                    word |= in << (t & 31);
+                    if ((t & 31) == 31) { bits[t >> 5] = word; word = 0u; }
+                }
+            }
+        }
+        if ((t & 31) != 0) bits[t >> 5] = word;
+        const int tc = r + r * w + r * w * w;   //! the cell itself is not in its stencil
+        bits[tc / 32] &= ~(1u << (tc % 32));
+    });
+}
+
+//! ghost.outer_fit_reduced = 1 (default in GPU builds): the fits of the outer layers of a new geometry in reduced form, as
+//! kernels (docs/r3-gpu-port.md, section 8.18). Every cell gets its own fit, 90 numbers; there is no dictionary of patterns.
+//! It is the fit of ghostVelocity::LS_Third_Order: one quadratic each for u, v and w with zero divergence, over the same
+//! cells with the same weights (1), so the results differ from the other forms at round-off. A cell whose stencil does not
+//! determine a quadratic keeps that function's own answer, computed on the CPU (reportOuterDeficient counts them)
+void incFSI::makeLayerFits(int lev)
+{
+    BL_PROFILE("incFSI::makeLayerFits()");
+    const int r = stencil_, w = 2 * r + 1, W3 = w * w * w, NW = (W3 + 31) / 32;
+    LayerFits &L = layer_fits_;
+    L.reduced = true;
+
+    //! the cells, layer after layer, box after box
+    struct Part { const std::vector<amrex::IntVect> *cells; int box, layer, at; };
+    std::vector<Part> parts;
+    L.begin.assign(LAYERS + 1, 0);
+    int ncells = 0;
+    for (int layer = 0; layer < LAYERS; layer++)
+    {
+        L.begin[layer] = ncells;
+        for (amrex::MFIter mfi(PMask[lev]); mfi.isValid(); ++mfi)
+        {
+            const auto &cells = Index_Additional_Layers_LD[lev][mfi][layer];
+            if (!cells.empty()) parts.push_back({&cells, mfi.LocalIndex(), layer, ncells});
+            ncells += static_cast<int>(cells.size());
+        }
+    }
+    L.begin[LAYERS] = ncells;
+    L.cell.renew(ncells);
+    threadEach(static_cast<int>(parts.size()), [&](int n)
+    {
+        const Part &p = parts[n];
+        for (std::size_t m = 0; m < p.cells->size(); m++) L.cell[p.at + m] = LayerFitCell{(*p.cells)[m], p.box, p.layer, 0, nullptr, nullptr};
+    });
+    L.cell.upload();
+    layerStencilBits(L, lev);
+
+    L.X.renew(static_cast<std::size_t>(LayerFits::NX) * ncells);
+    KernelFlag some;   //! cells without a reduced fit
+    layerFitKernel(L, NW, some.ptr());
+    if (!some.raised()) return;
+
+    //! these few on the CPU, as assignOuterFitPatterns computes the fit of a pattern
+    BL_PROFILE("incFSI::makeLayerFits()_direct");
+    L.cell.download();
+    L.bits.download();
+    std::vector<int> direct;
+    std::vector<std::size_t> at{0};
+    for (int q = 0; q < ncells; q++)
+    {
+        if (L.cell[q].N >= 0) continue;
+        L.cell[q].N = -1 - L.cell[q].N;
+        direct.push_back(q);
+        at.push_back(at.back() + L.cell[q].N);
+    }
+    L.direct_stencil.renew(at.back());
+    L.direct_w9.renew(9 * at.back());
+    const amrex::Real *prob_lo = geom[lev].ProbLo();
+    const amrex::Real *dx = geom[lev].CellSize();
+    prepareFitThreads();
+    std::vector<char> deficient(direct.size(), 0);
+    cpuForDynamic(static_cast<int>(direct.size()), 4, [&](int m)
+    {
+        ghostVelocity &gU = ghostUOf(amrex::OpenMP::get_thread_num());
+        const int q = direct[m], N = L.cell[q].N;
+        const std::uint32_t *const bits = L.bits.host() + static_cast<std::size_t>(q) * NW;
+        std::vector<std::uint16_t> cells;
+        for (int t = 0; t < W3; t++)
+            if (bits[t / 32] & (1u << (t % 32))) cells.push_back(static_cast<std::uint16_t>(t));
+        std::vector<double> wv;
+        gU.outerLayerPatternWeights(L.cell[q].iv, cells, dx, prob_lo, wv);
+        deficient[m] = gU.outerFitDeficient() ? 1 : 0;
+        std::copy(cells.begin(), cells.end(), L.direct_stencil.host() + at[m]);
+        double *const w9 = L.direct_w9.host() + 9 * at[m];
+        for (int i = 0; i < N; i++)
+            for (int a = 0; a < 9; a++) w9[9 * i + a] = wv[a * N + i];
+    });
+    L.direct_stencil.upload();
+    L.direct_w9.upload();
+    for (std::size_t m = 0; m < direct.size(); m++)
+    {
+        outer_deficient_cells_ += deficient[m];
+        LayerFitCell &c = L.cell[direct[m]];
+        c.stencil = L.direct_stencil.device() + at[m];
+        c.w9 = L.direct_w9.device() + 9 * at[m];
+    }
+    L.cell.upload();
+}
+
+//! the fits themselves. A cell that needs the direct fit gets N = -1 - (its number of stencil cells), and *some is raised
+void incFSI::layerFitKernel(LayerFits &L, int NW, int *some)
+{
+    const FitTables T = fitTables();
+    LayerFitCell *const cell = L.cell.deviceForWriting();
+    const std::uint32_t *const bits = L.bits.device();
+    double *const X = L.X.deviceForWriting();
+    threadForDynamic(static_cast<int>(L.cell.size()), 32, [=] AMREX_GPU_DEVICE(int q) noexcept
+    {
+        int N = 0;
+        const bool ok = makeLayerFit(bits + static_cast<std::size_t>(q) * NW, NW, T, X + static_cast<std::size_t>(LayerFits::NX) * q, N);
+        cell[q].N = ok ? N : -1 - N;
+        if (!ok) KernelFlag::raise(some);
+    });
+    amrex::Gpu::streamSynchronize();
+}
+
 //! R1-1 (ghost.outer_fit_patterns = 1, default, where outerFitOffsetsExact holds). Gives every outer-layer cell of
 //! the new geometry the fit of its stencil pattern. The pattern comes from the masks with the rule of
 //! setOuterLayerData (bit t = t-th cell of the BoxIterator order over cell +- stencil_, as in
@@ -2552,6 +2637,7 @@ void incFSI::assignOuterFitPatterns(int lev)
     //! Round 3, GPU step 4 (docs/r3-gpu-port.md, section 7): the same cells as one flat list for the kernels, layer after
     //! layer (refs goes box after box); flat_of(cr): the place of refs' cell cr in it
     LayerFits &L = layer_fits_;
+    L.reduced = false;
     const int nbox = static_cast<int>(pmask_of.size());
     std::vector<int> flat_begin(static_cast<size_t>(nbox) * LAYERS);
     L.begin.assign(LAYERS + 1, 0);
@@ -2575,39 +2661,8 @@ void incFSI::assignOuterFitPatterns(int lev)
     L.cell.upload();
     auto flat_of = [&](const CellRef &cr) -> long { return static_cast<long>(flat_begin[cr.ib * LAYERS + cr.outer]) + cr.n; };
     //! (1a) the stencils as bits, read off the masks by a kernel
-    L.bits.renew(static_cast<size_t>(ncells) * NW);
-    {
-        const LayerFitCell *const lcell = L.cell.device();
-        std::uint32_t *const lbits = L.bits.deviceForWriting();
-        const auto pmask_all = PMask[lev].const_arrays();
-        threadForDynamic(static_cast<int>(ncells), 32, [=] AMREX_GPU_DEVICE(int q) noexcept
-        {
-            const int layer = lcell[q].layer;
-            const amrex::IntVect c = lcell[q].iv;
-            const amrex::Array4<int const> pmask = pmask_all[lcell[q].box];
-            std::uint32_t *bits = lbits + static_cast<std::size_t>(q) * NW;
-            //! R1-1b: read row by row (x contiguous in pmask) without a branch per cell; a word is written when it is full
-            std::uint32_t word = 0u;
-            int t = 0;
-            for (int k = -r; k <= r; k++)
-            {
-                for (int j = -r; j <= r; j++)
-                {
-                    const int *row = pmask.ptr(c[0] - r, c[1] + j, c[2] + k);
-                    for (int i = 0; i < w; i++, t++)
-                    {
-                        const std::uint32_t in = ghostVelocity::inOuterLayerStencil(layer, row[i]) ? 1u : 0u;
-                        word |= in << (t & 31);
-                        if ((t & 31) == 31) { bits[t >> 5] = word; word = 0u; }
-                    }
-                }
-            }
-            if ((t & 31) != 0) bits[t >> 5] = word;
-            const int tc = r + r * w + r * w * w;   //! the cell itself is not in its stencil
-            bits[tc / 32] &= ~(1u << (tc % 32));
-        });
-        L.bits.download();
-    }
+    layerStencilBits(L, lev);
+    L.bits.download();
     auto bits_of = [&](long q) -> const std::uint32_t * { return L.bits.host() + static_cast<size_t>(flat_of(refs[q])) * NW; };
     auto set_key = [&](std::string &key, long q) { key.assign(reinterpret_cast<const char *>(bits_of(q)), klen); };
     std::vector<OuterFitPattern *> found(ncells, nullptr);
@@ -2826,7 +2881,7 @@ void incFSI::FillInVelocityComponents(int lev)
             const auto vel_all = U[lev].arrays();
             const CutFitCell *const cell = F.cell.device();
             const std::uint16_t *const stencil = F.stencil.device();
-            const double *const X = F.X.device(), *const basis = fit_basis_.device();
+            const double *const X = F.X.device(), *const basis = fitTables().f;
             double *const stress = F.stress.deviceForWriting(), *const moments = F.moments.deviceForWriting();
             const amrex::Real Mu = this->Mu;
             KernelFlag bad;   //! an infinite or undefined ghost velocity
@@ -2970,7 +3025,21 @@ void incFSI::FillInVelocityComponents(int lev)
         amrex::ParmParse ppg("ghost");
         ppg.query("outer_fit_patterns", fit_patterns);
     }
-    const bool use_patterns = use_cache && fit_patterns == 1 && outerFitOffsetsExact(lev);
+    //! ghost.outer_fit_reduced (default 1 in GPU builds, 0 in CPU builds): the fits in reduced form, without the dictionary
+    //! (makeLayerFits). Round-off against the other forms; exact offsets are not needed
+    static int fit_reduced = -1;
+    if (fit_reduced == -1)
+    {
+#ifdef AMREX_USE_GPU
+        fit_reduced = 1;
+#else
+        fit_reduced = 0;
+#endif
+        amrex::ParmParse ppg("ghost");
+        ppg.query("outer_fit_reduced", fit_reduced);
+    }
+    const bool use_reduced = use_cache && fit_patterns == 1 && fit_reduced == 1 && !fit_verify;
+    const bool use_patterns = use_cache && fit_patterns == 1 && !use_reduced && outerFitOffsetsExact(lev);
     if (use_cache)
     {
         const long epoch = (static_cast<int>(geom_epoch_.size()) > lev) ? geom_epoch_[lev] : 0;
@@ -2982,6 +3051,7 @@ void incFSI::FillInVelocityComponents(int lev)
             outer_fit_cache_lev_ = lev;
             outer_deficient_cells_ = 0;
             or_epoch_ = -1;   //! the remote plan belonged to the entries just discarded
+            if (use_reduced) makeLayerFits(lev);
             if (use_patterns) assignOuterFitPatterns(lev);
 
             static int pattern_stats = -1;
@@ -2991,7 +3061,7 @@ void incFSI::FillInVelocityComponents(int lev)
                 amrex::ParmParse ppg("ghost");
                 ppg.query("outer_fit_pattern_stats", pattern_stats);
             }
-            if (pattern_stats == 1) OuterFitPatternStats(lev);
+            if (pattern_stats == 1 && !use_reduced) OuterFitPatternStats(lev);
         }
     }
     //! ghost.outer_fit_distribute = 1: weights of a new geometry computed on all ranks (distributeOuterFitWeights);
@@ -3017,8 +3087,8 @@ void incFSI::FillInVelocityComponents(int lev)
     }
     long n_dist = 0;
     //! with R1-1 every entry already has its pattern's weights: nothing to distribute
-    if (use_cache && fit_dist == 1 && !use_patterns) n_dist = distributeOuterFitWeights(lev, fit_dist_verify == 1, fit_remote == 1);
-    const bool outer_remote = use_cache && !use_patterns && fit_dist == 1 && fit_remote == 1 && fit_dist_verify != 1
+    if (use_cache && fit_dist == 1 && !use_patterns && !use_reduced) n_dist = distributeOuterFitWeights(lev, fit_dist_verify == 1, fit_remote == 1);
+    const bool outer_remote = use_cache && !use_patterns && !use_reduced && fit_dist == 1 && fit_remote == 1 && fit_dist_verify != 1
                               && or_epoch_ == outer_fit_cache_epoch_ && or_lev_ == lev;
     amrex::Real verify_maxdiff = 0.0;
     long n_cached = 0, n_computed = 0, n_deficient = 0;
@@ -3031,7 +3101,7 @@ void incFSI::FillInVelocityComponents(int lev)
     {
         BL_PROFILE_VAR_START(bl_fivc_work);
         if (outer_remote) remoteEvalOuterLayer(lev, outer);
-        if (use_patterns && !fit_verify)
+        if (use_reduced || (use_patterns && !fit_verify))
         {
             //! Round 3, GPU step 4 (docs/r3-gpu-port.md, section 7): the layer's cells as one kernel over a flat list. A cell
             //! of layer `outer` reads U only in cells that pass ghostVelocity::inOuterLayerStencil(outer, pmask): fluid, cut
@@ -3043,13 +3113,18 @@ void incFSI::FillInVelocityComponents(int lev)
             const auto vel_all = U[lev].arrays();
             const int n = L.begin[outer + 1] - L.begin[outer];
             const LayerFitCell *const cell = L.cell.device() + L.begin[outer];
+            const bool reduced = L.reduced;
+            const int NW = (W3 + 31) / 32;
+            const std::uint32_t *const bits = reduced ? L.bits.device() + static_cast<std::size_t>(NW) * L.begin[outer] : nullptr;
+            const double *const X = reduced ? L.X.device() + static_cast<std::size_t>(LayerFits::NX) * L.begin[outer] : nullptr;
+            const double *const basis = reduced ? fitTables().f : nullptr;
             threadForDynamic(n, 32, [=] AMREX_GPU_DEVICE(int q) noexcept
             {
                 const LayerFitCell &c = cell[q];
 #if defined(__GNUC__) && !defined(AMREX_USE_GPU)
                 //! R1-1b: start loading the next cell's weights while this cell is summed (about 10 KB per cell, from a
                 //! dictionary far larger than the caches). A hint to the processor only: no effect on any value
-                if (q + 1 < n && cell[q + 1].N > 0)
+                if (!reduced && q + 1 < n && cell[q + 1].N > 0)
                 {
                     const char *a = reinterpret_cast<const char *>(cell[q + 1].w9);
                     for (int l = 0; l < 8; l++) __builtin_prefetch(a + 64 * l);
@@ -3058,7 +3133,11 @@ void incFSI::FillInVelocityComponents(int lev)
 #endif
                 amrex::Real *const u = vel_all[c.box].ptr(c.iv[0], c.iv[1], c.iv[2], 0);
                 const amrex::Long ns = vel_all[c.box].ptr(c.iv[0], c.iv[1], c.iv[2], 1) - u;
-                applyLayerFit(u, ns, tab + static_cast<std::size_t>(c.box) * W3, c.stencil, c.w9, c.N);
+                const amrex::Long *const t = tab + static_cast<std::size_t>(c.box) * W3;
+                if (reduced && !c.w9)
+                    applyReducedLayerFit(u, ns, t, basis, bits + static_cast<std::size_t>(q) * NW, NW, X + static_cast<std::size_t>(LayerFits::NX) * q);
+                else
+                    applyLayerFit(u, ns, t, c.stencil, c.w9, c.N);
             });
             amrex::Gpu::streamSynchronize();
             n_cached += n;
@@ -4222,14 +4301,44 @@ void incFSI::measureCutFits(int lev)
 {
     BL_PROFILE("incFSI::measureCutFits()");
     if (static_cast<int>(cut_fits_.size()) <= lev) return;
-    const cutfit::Tables &T = cutFitTables(stencil_);
     const long epoch = (static_cast<int>(geom_epoch_.size()) > lev) ? geom_epoch_[lev] : 0;
+    const FitTables T = fitTables();
     for (CutFits &F : cut_fits_[lev])
     {
         if (F.epoch != epoch || F.seen == 0) continue;
-        F.moments.download();
         //! each cut cell reads and writes only its own data: every thread count gives the same bits
-        cpuForDynamic(static_cast<int>(F.rec.size()), 8, [&](int q) { measureCutFit(F, q, T); });
+        const int n = static_cast<int>(F.rec.size()), seen = F.seen;
+        constexpr int MC = cutfit::MAXC;
+        F.comp.renew(static_cast<std::size_t>(4 * MC) * n);
+        const CutFitCell *const cell = F.cell.device();
+        const std::uint16_t *const stencil = F.stencil.device();
+        const double *const cross = F.cross.device(), *const moments = F.moments.device();
+        double *const comp = F.comp.deviceForWriting();
+        threadForDynamic(n, 8, [=] AMREX_GPU_DEVICE(int q) noexcept
+        {
+            const CutFitCell &c = cell[q];
+            if (!c.ok) return;
+            const double *const x = cross + static_cast<std::size_t>(CutFits::NX) * q;
+            measureCutFit(c, stencil + c.c0, x, x + 3 * MC, moments + static_cast<std::size_t>(CutFits::NM) * q, T, seen,
+                          comp + static_cast<std::size_t>(4 * MC) * q);
+        });
+        F.comp.download();
+        cpuFor(n, [&](int q)
+        {
+            if (!F.cell[q].ok) return;
+            InterceptData &idt = *F.rec[q];
+            const double *const v = F.comp.host() + static_cast<std::size_t>(4 * MC) * q;
+            for (int i = 0; i < F.cell[q].m; i++)
+            {
+                if (seen & 1)
+                {
+                    idt.U_comp[i] = v[MC + i];
+                    idt.V_comp[i] = v[2 * MC + i];
+                    idt.W_comp[i] = v[3 * MC + i];
+                }
+                if (seen & 2) idt.P_comp[i] = v[i];
+            }
+        });
         F.seen = 0;
     }
 }

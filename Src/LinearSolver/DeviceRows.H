@@ -14,10 +14,12 @@
 	             (MLPoisson::solve, "mark, count, fill").
 	DeviceRows   GPU builds only. The matrix, the right-hand side and the
 	             first guess in GPU memory, in the layout of
-	             HYPRE_IJMatrixSetValues. Regular and identity rows are
-	             written by kernels. Special rows need the interface's
-	             records, which are on the CPU: mark() returns their cells,
-	             the CPU builds the rows, finish() puts them in place.
+	             HYPRE_IJMatrixSetValues. mark() notes the sizes of the
+	             regular and identity rows and lists the special cells.
+	             place() gives every row its place, from the sizes of the
+	             special rows, and writes the others. The special rows are
+	             made by kernels too (MLPoisson/SpecialRows.H), or by the
+	             CPU, from which finish() takes them.
 
 	A row's place follows from its number: row number P of this rank is
 	row P - ilower of the arrays. So no order of the cells matters, and
@@ -117,14 +119,13 @@ struct SpecialRows
 	Mirrored<HYPRE_Int> n;
 	Mirrored<amrex::Long> at;
 	Mirrored<HYPRE_BigInt> row, cols;
-	Mirrored<amrex::Real> x, b, vals;
+	Mirrored<amrex::Real> b, vals;
 
 	void renew(std::size_t nrows, std::size_t nentries)
 	{
 		n.renew(nrows);
 		at.renew(nrows);
 		row.renew(nrows);
-		x.renew(nrows);
 		b.renew(nrows);
 		cols.renew(nentries);
 		vals.renew(nentries);
@@ -134,7 +135,6 @@ struct SpecialRows
 		n.upload();
 		at.upload();
 		row.upload();
-		x.upload();
 		b.upload();
 		cols.upload();
 		vals.upload();
@@ -166,9 +166,9 @@ public:
 		L.kinds.upload();
 	}
 
-	//! after the last addLevel: notes the size of every regular and identity row with its values of x and b, and returns
-	//! the cells with special rows in the order of their rows: level after level, box after box, cell after cell
-	void mark(Pinned<SpecialCell> &cells)
+	//! after the last addLevel: notes the size of every regular and identity row with its values of x and b, and lists the
+	//! cells with special rows in the order of their rows: level after level, box after box, cell after cell
+	void mark()
 	{
 		ncols_.resize(n_);
 		x_.resize(n_);
@@ -179,27 +179,58 @@ public:
 		amrex::Gpu::DeviceVector<int> place(n_);
 		const int n = countSpecial(place.data());
 		if (bad.raised()) amrex::Abort("MLPoisson: a fluid cell has no row number");
-		amrex::Gpu::DeviceVector<SpecialCell> list(n);
-		for (std::size_t l = 0; l < levels_.size(); l++) listLevel(levels_[l], static_cast<int>(l), place.data(), list.data());
-		cells.resize(n);
-		if (n > 0) amrex::Gpu::dtoh_memcpy_async(cells.data(), list.data(), n * sizeof(SpecialCell));
+		special_.resize(n);
+		for (std::size_t l = 0; l < levels_.size(); l++) listLevel(levels_[l], static_cast<int>(l), place.data(), special_.data());
 		amrex::Gpu::streamSynchronize();
 	}
 
-	//! after the last level: every row's place from a prefix sum over the sizes, then the entries. sp: uploaded
-	void finish(SpecialRows const &sp)
+	//! the cells with special rows, for kernels and for the CPU
+	int nSpecial() const { return static_cast<int>(special_.size()); }
+	const SpecialCell *special() const { return special_.data(); }
+	void specialToHost(Pinned<SpecialCell> &cells) const
 	{
-		const int ns = static_cast<int>(sp.n.size());
-		amrex::Gpu::DeviceVector<amrex::Long> begin(n_);
+		cells.resize(special_.size());
+		if (!special_.empty()) amrex::Gpu::dtoh_memcpy_async(cells.data(), special_.data(), special_.size() * sizeof(SpecialCell));
+		amrex::Gpu::streamSynchronize();
+	}
+
+	//! every row's place from a prefix sum over the sizes, n[q] being that of special row q; then the regular and identity
+	//! rows. The special rows are to be written from begin()[row - firstRow()] on, and their right-hand sides; then ready()
+	void place(HYPRE_Int const *n)
+	{
+		begin_.resize(n_);
 		rows_.resize(n_);
-		sizes(sp, ns, begin.data());
+		setSpecialSizes(n);
+		sizes(begin_.data());
 		cols_.resize(nentries_);
 		vals_.resize(nentries_);
-		for (const Level &L : levels_) fillLevel(L, begin.data());
-		fillSpecial(sp, ns, begin.data());
+		for (const Level &L : levels_) fillLevel(L, begin_.data());
+	}
+	const amrex::Long *begin() const { return begin_.data(); }
+	HYPRE_BigInt firstRow() const { return ilower_; }
+
+	//! the special rows are written too
+	void ready()
+	{
 		amrex::Gpu::streamSynchronize();
-		levels_.clear();
 		filled_ = true;
+	}
+
+	//! the special rows that the CPU has made, uploaded, in the order of the list
+	void finish(SpecialRows const &sp)
+	{
+		AMREX_ALWAYS_ASSERT(sp.n.size() == special_.size());
+		place(sp.n.device());
+		fillSpecial(sp, static_cast<int>(sp.n.size()), begin_.data());
+		ready();
+	}
+
+	//! what only the assembly needs, after the last call of these
+	void releaseScratch()
+	{
+		levels_.clear();
+		special_ = amrex::Gpu::DeviceVector<SpecialCell>();
+		begin_ = amrex::Gpu::DeviceVector<amrex::Long>();
 	}
 
 	bool filled() const { return filled_; }
@@ -324,22 +355,25 @@ public:
 		});
 	}
 
-	void sizes(SpecialRows const &sp, int ns, amrex::Long *begin)
+	void setSpecialSizes(HYPRE_Int const *n)
 	{
 		HYPRE_Int *const nc = ncols_.data();
-		HYPRE_BigInt *const rows = rows_.data();
-		amrex::Real *const x = x_.data(), *const b = b_.data();
+		amrex::Real *const x = x_.data();
+		const SpecialCell *const cell = special_.data();
 		const HYPRE_BigInt ilower = ilower_;
-		const HYPRE_Int *const sn = sp.n.device();
-		const HYPRE_BigInt *const srow = sp.row.device();
-		const amrex::Real *const sx = sp.x.device(), *const sb = sp.b.device();
-		amrex::ParallelFor(ns, [=] AMREX_GPU_DEVICE(int q) noexcept
+		amrex::ParallelFor(nSpecial(), [=] AMREX_GPU_DEVICE(int q) noexcept
 		{
-			const amrex::Long r = static_cast<amrex::Long>(srow[q] - ilower);
-			nc[r] = sn[q];
-			x[r] = sx[q];
-			b[r] = sb[q];
+			const amrex::Long r = static_cast<amrex::Long>(cell[q].row - ilower);
+			nc[r] = n[q];
+			x[r] = cell[q].x;
 		});
+	}
+
+	void sizes(amrex::Long *begin)
+	{
+		const HYPRE_Int *const nc = ncols_.data();
+		HYPRE_BigInt *const rows = rows_.data();
+		const HYPRE_BigInt ilower = ilower_;
 		amrex::ParallelFor(n_, [=] AMREX_GPU_DEVICE(int r) noexcept { rows[r] = ilower + r; });
 		nentries_ = static_cast<std::size_t>(amrex::Scan::PrefixSum<amrex::Long>(n_,
 			[=] AMREX_GPU_DEVICE(int r) -> amrex::Long { return nc[r]; },
@@ -387,10 +421,12 @@ public:
 		const HYPRE_Int *const sn = sp.n.device();
 		const amrex::Long *const sat = sp.at.device();
 		const HYPRE_BigInt *const srow = sp.row.device(), *const scols = sp.cols.device();
-		const amrex::Real *const svals = sp.vals.device();
+		const amrex::Real *const svals = sp.vals.device(), *const sb = sp.b.device();
+		amrex::Real *const b = b_.data();
 		amrex::ParallelFor(ns, [=] AMREX_GPU_DEVICE(int q) noexcept
 		{
 			const amrex::Long e = begin[srow[q] - ilower], from = sat[q];
+			b[srow[q] - ilower] = sb[q];
 			for (HYPRE_Int a = 0; a < sn[q]; a++)
 			{
 				cols[e + a] = scols[from + a];
@@ -408,6 +444,8 @@ private:
 	amrex::Gpu::DeviceVector<HYPRE_Int> ncols_;
 	amrex::Gpu::DeviceVector<HYPRE_BigInt> rows_, cols_;
 	amrex::Gpu::DeviceVector<amrex::Real> vals_, x_, b_;
+	amrex::Gpu::DeviceVector<SpecialCell> special_;   //!< in the order of their rows
+	amrex::Gpu::DeviceVector<amrex::Long> begin_;     //!< where each row's entries begin
 };
 
 #endif

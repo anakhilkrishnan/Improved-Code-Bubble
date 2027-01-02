@@ -1,0 +1,29 @@
+# Fourth runs on GPUs: the fits and the special matrix rows as kernels (0072, 0073; docs/r3-gpu-port.md, sections 8.18 to 8.20).
+# On one GPU node with 2 GPUs, all with hypre's smoother 18 and boxes of up to 64^3. Compared with the CPU runs of
+# gpu-0-reference.txt, which must still be there.
+# Needs:  Tools/build.sh gpu-omp prof
+# About 15 minutes, 25 GB while it runs; the checkpoints of the medium runs are deleted after the comparison.
+# g4: the program as it is. g4pat: the outer layers' fits with the dictionary of patterns, as before (on the CPU).
+# g4r3e9: the rows numbered from 3,000,000,000 on, beyond 32 bits. g4b128: boxes of up to 128^3 (why was hypre's solve slow?)
+# g4rows: 4 steps in which both the kernels and the CPU make the special rows; the largest difference is in its run_info file.
+nodes 1
+
+case Bubble-Drop tests/inputs.drop-medium PlotInt=-100000 hypre.bamg_smoother=18 amr.max_grid_size=64
+run        gpu-omp-prof   2 x 16   g4
+run        gpu-omp-prof   2 x 16   g4pat    ghost.outer_fit_reduced=0
+run        gpu-omp-prof   2 x 16   g4r3e9   hypre.first_row=3000000000
+run        gpu-omp-prof   2 x 16   g4b128   amr.max_grid_size=128
+run        gpu-omp-prof   2 x 16   g4rows   poisson.special_rows=2 MaxIter=4 ChkInt=-100000
+roundoff   np2-t16-g4       np96-ref
+roundoff   np2-t16-g4pat    np96-ref
+roundoff   np2-t16-g4r3e9   np96-ref
+roundoff   np2-t16-g4b128   np96-ref
+delete-fields
+
+case Bubble-wall tests/inputs.wall-medium PlotInt=-100000 hypre.bamg_smoother=18 amr.max_grid_size=64
+run        gpu-omp-prof   2 x 16   g4
+run        gpu-omp-prof   2 x 16   g4pat    ghost.outer_fit_reduced=0
+run        gpu-omp-prof   2 x 16   g4rows   poisson.special_rows=2 MaxIter=4 ChkInt=-100000
+roundoff   np2-t16-g4       np96-ref
+roundoff   np2-t16-g4pat    np96-ref
+delete-fields

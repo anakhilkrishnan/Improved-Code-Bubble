@@ -259,8 +259,14 @@ public:
 	const amrex::iMultiFab *gridCover(int lev, bool always = false);
 	//! R1-1: give every outer-layer cell of the new geometry its pattern's fit, computing the fits of new patterns
 	void assignOuterFitPatterns(int lev);
+	//! the same in reduced form, without patterns (ghost.outer_fit_reduced), and its kernels
+	void makeLayerFits(int lev);
+	void layerStencilBits(LayerFits &L, int lev);
+	void layerFitKernel(LayerFits &L, int NW, int *some);
 	//! ghost.cut_fit_cache = 3: the cut cells of an interface with their fits, made at the first call for a geometry
 	CutFits &cutFits(int lev, int isolid, bool want_p);
+	void makeCutFits(CutFits &F, int lev, amrex::Long nx, amrex::Long nm);
+	FitTables fitTables();
 
 private:
 	/****************************   data    *********************************/
@@ -404,7 +410,8 @@ private:
 #endif
 	std::vector<std::vector<CutFits>> cut_fits_;
 	std::vector<BlockOffsets> offsets_U_, offsets_P_;   //! per level
-	Mirrored<double> fit_basis_;                        //! cutfit::Tables::f where kernels can read it
+	Mirrored<double> fit_basis_;                        //! cutfit::Tables where kernels can read it (fitTables)
+	Mirrored<int> fit_moments_;
 	amrex::Vector<long> geom_epoch_;   //! incremented by GhostCellIdentification(lev)
 	long outer_fit_cache_epoch_ = -1;
 	int outer_fit_cache_lev_ = -1;

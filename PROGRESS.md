@@ -10,17 +10,16 @@ Measured values stay (your rule, 2026-12-25): no change removes, zeroes or skips
 
 The open boxes further down, sorted by who acts. The details are at the items.
 
-**Next in the GPU port (Claude),** by weight in the third runs, seconds for drop | wall out of 33 | 58:
-1. The special matrix rows, next to the interface or another level, on the GPU: 6.9 | 12.2 with the hand-over to hypre
-2. Computing the fits on the GPU: 4.3 | 9.6
-3. hypre's own messages from GPU to GPU: part of its solve, 12.2 | 18.4
-4. Runs on 2 and 4 GPU nodes, with larger grids, GPU memory and 64-bit cell numbers
-5. The level-set rebuild by Algoim (`LS_Reinit.use_FMM = true`, as in the authors' failed runs) in a GPU build: on the CPU, not measured
-6. Smaller: writing in the background, the slow solve with boxes of 128³
+**Next in the GPU port (Claude),** seconds for drop | wall in the third runs, out of 33 | 58. Done since: the special matrix rows and the fits (0072, 0073), together 9 | 17 s before:
+1. Handing the matrix to hypre, which sorts all entries again: 1.6 | 3.9
+2. hypre's own messages from GPU to GPU: part of its solve, 12.2 | 18.4
+3. Runs on 2 and 4 GPU nodes, with larger grids, and GPU memory
+4. The level-set rebuild by Algoim (`LS_Reinit.use_FMM = true`, as in the authors' failed runs) in a GPU build: on the CPU, not measured
+5. Smaller: writing in the background, the slow solve with boxes of 128³
 
-**Runs for you, none urgent:** `Tools/lists/profile-after-0061.txt` (Pravega, 2 nodes, 10 minutes); the toolkit on the Threadripper; `hypre.first_row = 3000000000` with and without on a cluster; `ghost.cut_fit_cache` 2 against 3 at 96 ranks (load balance); optional: `openmp-3-more-nodes.txt` on 8 nodes.
+**Runs for you:** `Tools/lists/gpu-4-after-0073.txt` on Rudra (one node, 15 minutes). None of the others is urgent: `Tools/lists/profile-after-0061.txt` (Pravega, 2 nodes, 10 minutes); the toolkit on the Threadripper; `hypre.first_row = 3000000000` with and without on a cluster; `ghost.cut_fit_cache` 2 against 3 at 96 ranks (load balance); optional: `openmp-3-more-nodes.txt` on 8 nodes.
 
-**Decisions for you:** the code's own defaults for `ghost.cut_fit_cache = 3`, `ghost.bc_fill_beside_box = 1`, `ghost.fallback_avg_fix = 1` and `ghost.singular_check = 1` (the inputs files set all four); `ghost.outer_fit_pattern_keep` 2 or 8; a limit for `tag_region_max_level`; hypre with OpenMP for production.
+**Decisions for you:** the reduced fits of the outer layers in CPU builds too (`ghost.outer_fit_reduced = 1`: the wall 7 % faster with 15 % less memory on one core, round-off); the code's own defaults for `ghost.cut_fit_cache = 3`, `ghost.bc_fill_beside_box = 1`, `ghost.fallback_avg_fix = 1` and `ghost.singular_check = 1` (the inputs files set all four); `ghost.outer_fit_pattern_keep` 2 or 8; a limit for `tag_region_max_level`; hypre with OpenMP for production.
 
 **With the authors:** hypre's smoother 18 for GPUs; the level-set rebuild that roughens the surfaces; what the spherical modes are used for; the suspected bugs B1 to B5 and B10 to B12; the failed writes of checkpoints.
 
@@ -216,8 +215,11 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~Step 4, second part: finding the cut cells, labelling the layers; the fits' arrays no longer move~~ (0065, note, sections 8.5 and 8.6)
     - [x] ~~Step 5: the matrix on the GPU~~ (0066, note, section 8.7): all but the rows next to the interface or another level
     - [x] ~~hypre's kept hierarchy works with smoothers that store row norms~~ (0067, note, section 8.9): 41 → 19 and 38 → 17 iterations with smoother 18; no effect with 6
-    - [ ] The special matrix rows on the GPU: matrix and hand-over 6.9 s (drop) and 12.2 s (wall) in the third runs (note, section 8.17)
-    - [ ] Computing the fits on the GPU: 4.3 and 9.6 s (note, section 7.4)
+    - [x] ~~The special matrix rows on the GPU~~ (0073, note, section 8.19): the same rows, bit for bit, in the tests here
+    - [x] ~~Computing the fits on the GPU~~ (0072, note, section 8.18): cut cells and outer layers; the latter without the dictionary of patterns
+    - [ ] **Your fourth GPU runs,** `Tools/lists/gpu-4-after-0073.txt`: one job on one node of Rudra, about 15 minutes (note, section 8.20)
+    - [ ] **Your decision: `ghost.outer_fit_reduced = 1` in CPU builds too?** Round-off; faster and smaller in the wall (note, section 8.18)
+    - [ ] Handing the matrix to hypre: 1.6 s (drop) and 3.9 s (wall); hypre sorts entries that are sorted by row already
     - [ ] hypre's own messages from GPU to GPU (`--enable-gpu-aware-mpi` when it is built); AMReX's are already
     - [ ] hypre's solve with boxes of 128³ in the drop: 22 s instead of 12 s, not explained, one run
     - [ ] More than one GPU node, larger grids, GPU memory; `hypre.first_row = 3000000000` on a GPU
@@ -261,8 +263,8 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 - [x] ~~**Your call:** the working rule for results with threads~~ (your decision, 2026-12-22; note, section 4): results stay identical, except in commits discussed beforehand where a change is expected
 
 - [x] ~~**R3-13** Kernel hygiene in every `ParallelFor`~~ (0058, `docs/r3-gpu-port.md`, sections 3 and 5)
-- [ ] **R3-14** GPU-friendly interface data: flat arrays, lists and the passes are done (0026, 0045, 0059, 0065); computing the fits on the GPU is left
-- [ ] **R3-15** Poisson on GPU: hypre's CUDA build, the regular rows and the smoothers are done (0060, 0066, 0067, 0070); the special rows are left
+- [x] ~~**R3-14** GPU-friendly interface data: flat arrays, scan-built lists, the fits and their passes as kernels~~ (0026, 0045, 0059, 0065, 0072)
+- [x] ~~**R3-15** Poisson on GPU: hypre's CUDA build, all matrix rows, the smoothers~~ (0060, 0066, 0067, 0070, 0073)
 - [x] ~~OpenMP AMReX build~~ (0031, 0052: the toolkit)
 - [x] ~~CUDA AMReX build~~ (0060: the toolkit)
 - [x] ~~Decide the Round 3 reproducibility bar~~: agreement to round-off with the CPU code where threads or GPUs change the order of operations (your decision, 2026-12-22, above)
