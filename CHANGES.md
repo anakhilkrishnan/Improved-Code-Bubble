@@ -1202,3 +1202,23 @@ Each entry gives:
   - **CUDA:** the toolkit builds and links both cases with CUDA 13.0 and the strict checks (`gpu-omp prof`).
   - **Time on one core,** MPI only: no slower (note, section 10.4).
 - **Not tested:** a real GPU, so the gain is still to be measured.
+
+## 0071: The modal analysis in blocks is the default in OpenMP builds too; hypre's iterations in the results table (2027-01-02)
+
+- **Commit:** "Modal analysis in blocks: default in OpenMP builds too; results table with hypre's iterations", on `main`
+- **Item:** your decisions of 2027-01-02 on the questions of 0067 and 0069; your third GPU runs (`Exec/results-gpu-3-after-0070-rudra-2027-01-02`).
+- **Read first:** `docs/r3-gpu-port.md`, sections 8.9, 8.12, 8.16 and 8.17.
+- **Files:** `Src/incFSI/incFSI.H`; `Tools/run_table.sh`, `Tools/lists/openmp-1-check.txt`, `Tools/lists/openmp-1b-cells.txt`; `SETTINGS.md`, `docs/r3-gpu-port.md`, `docs/r1-10-modal-analysis.md`, `PROGRESS.md`.
+- **What:**
+  - **`sph_qr_block` is 1024 by default in OpenMP builds,** as it already was in GPU builds. MPI-only builds keep 0, the old way. The default goes by the build, not by the number of threads, so the result does not depend on the threads.
+  - **hypre's smoother: no change in the code.** `hypre.bamg_smoother` stays an input with 6 as the default, in the code and in all inputs files, as received. The note says so now.
+  - **Two lists compare an OpenMP build with an MPI-only build byte by byte.** They set `sph_qr_block = 0` for the OpenMP run now, or the modes files would differ.
+  - **The results table has a new column `iters`:** hypre's iterations in all solves together, from the log. A long solve can then be told from a solve with many iterations.
+  - **`PROGRESS.md` begins with a short list of what is pending.** Items that later work had settled are ticked.
+- **Effect on results:** none in MPI-only builds. In OpenMP builds the modes files change by round-off; the flow does not use them.
+- **Checked by Claude:**
+  - MPI only, 2 ranks, against the program before 0057: `drop-film` and `drop-small` bitwise identical, modes files included.
+  - OpenMP, 2 ranks x 2 threads: checkpoints with ghost cells and `Data.dat` bitwise identical; the modes differ by at most 6e-20 (largest coefficient 7). With `sph_qr_block = 0` they are identical too.
+  - OpenMP, 2 ranks with 1 and with 3 threads: the same modes files, byte for byte.
+  - The table was tried on a run with and without a log.
+- **Not run again:** the wall, which has no modal analysis; the GPU build, for which nothing changes.

@@ -23,6 +23,7 @@ ghost.singular_check = 1        # a cut-cell fit that cannot be solved takes a l
 | **Stored outer-layer fits** | `ghost.outer_fit_cache = 0` | round-off (2e-13); much slower |
 | **Smaller matrices in the direct velocity fits** | `ghost.reduce_uv = 0` | round-off (2e-13) |
 | **AMG set-up kept until the next regrid** | `hypre.amg_reuse = 0` | within the solver's tolerance: 1e-10 (drop), 9e-10 (wall); slower in the wall |
+| **Modal analysis in blocks of rows** (`docs/r3-gpu-port.md`, section 8.12), the default in OpenMP and GPU builds; MPI-only builds do not use it | `sph_qr_block = 0` | the flow is identical; the printed modes differ at round-off (6e-20) |
 | **Modal analysis on all ranks** | `sph_method = serial` | the flow is identical; the printed modes differ at round-off (1e-14) |
 
 The differences are the largest ones relative to a field's largest value, after 4 steps of a small drop and a small wall case on 2 ranks, each line rolled back alone.

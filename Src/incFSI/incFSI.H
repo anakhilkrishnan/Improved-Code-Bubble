@@ -529,8 +529,9 @@ private:
 	int write_modes_i = 10;               // write modes to file after every 'write_modes_i' iterations
 	bool sph_serial = false;              // R1-10: sph_method = serial (gather all points on one rank, pivoted QR there)
 	//! sph_qr_block: 0: each rank factors its rows at once, on one thread. > 0: in blocks of that many rows, shared among the
-	//! threads (sphModalFit.H); the coefficients then differ from those of 0 by round-off
-#ifdef AMREX_USE_GPU
+	//! threads (sphModalFit.H); the coefficients then differ from those of 0 by round-off. Default: blocks in OpenMP and GPU
+	//! builds, whatever the number of threads, so that the result does not depend on it; 0 in MPI-only builds
+#if defined(AMREX_USE_OMP) || defined(AMREX_USE_GPU)
 	int sph_qr_block = 1024;
 #else
 	int sph_qr_block = 0;

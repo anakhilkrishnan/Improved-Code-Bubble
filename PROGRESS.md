@@ -6,9 +6,29 @@ Reproducibility bar for Rounds 1 and 2: bitwise identical to the baseline at the
 
 Measured values stay (your rule, 2026-12-25): no change removes, zeroes or skips a value that the solver measures and reports (`Data.dat`, the log, its output files) to save time, unless you ask for it explicitly.
 
+## What is pending, at a glance (2027-01-02)
+
+The open boxes further down, sorted by who acts. The details are at the items.
+
+**Next in the GPU port (Claude),** by weight in the third runs, seconds for drop | wall out of 33 | 58:
+1. The special matrix rows, next to the interface or another level, on the GPU: 6.9 | 12.2 with the hand-over to hypre
+2. Computing the fits on the GPU: 4.3 | 9.6
+3. hypre's own messages from GPU to GPU: part of its solve, 12.2 | 18.4
+4. Runs on 2 and 4 GPU nodes, with larger grids, GPU memory and 64-bit cell numbers
+5. The level-set rebuild by Algoim (`LS_Reinit.use_FMM = true`, as in the authors' failed runs) in a GPU build: on the CPU, not measured
+6. Smaller: writing in the background, the slow solve with boxes of 128³
+
+**Runs for you, none urgent:** `Tools/lists/profile-after-0061.txt` (Pravega, 2 nodes, 10 minutes); the toolkit on the Threadripper; `hypre.first_row = 3000000000` with and without on a cluster; `ghost.cut_fit_cache` 2 against 3 at 96 ranks (load balance); optional: `openmp-3-more-nodes.txt` on 8 nodes.
+
+**Decisions for you:** the code's own defaults for `ghost.cut_fit_cache = 3`, `ghost.bc_fill_beside_box = 1`, `ghost.fallback_avg_fix = 1` and `ghost.singular_check = 1` (the inputs files set all four); `ghost.outer_fit_pattern_keep` 2 or 8; a limit for `tag_region_max_level`; hypre with OpenMP for production.
+
+**With the authors:** hypre's smoother 18 for GPUs; the level-set rebuild that roughens the surfaces; what the spherical modes are used for; the suspected bugs B1 to B5 and B10 to B12; the failed writes of checkpoints.
+
+**Parked:** the small Round 1 items (R1-2, R1-4 to R1-7), Round 2 (R2-10 to R2-12: halo exchange, load balance, batched sums), which matter for runs with MPI only.
+
 ## The authors' failed runs, and scratch branches (since 2026-12-29)
 
-Code changes on `main` are on hold while the failures are diagnosed, except the two fixes you asked for on 2026-12-29 (0050 and 0051). Tests that need changed code live on branches `scratch/<test_name>`, each with a `README.md` in `Exec/<case>/scratch/<test_name>/`. They are never merged and get no `CHANGES.md` number.
+Code changes on `main` were on hold from 2026-12-29 to 2026-12-31 while the failures were diagnosed, except the two fixes you asked for (0050 and 0051). Tests that need changed code live on branches `scratch/<test_name>`, each with a `README.md` in `Exec/<case>/scratch/<test_name>/`. They are never merged and get no `CHANGES.md` number.
 
 | branch | question | state |
 |---|---|---|
@@ -17,7 +37,7 @@ Code changes on `main` are on hold while the failures are diagnosed, except the 
 - [ ] **Surfaces roughen where they are parallel to a grid plane, until the run fails** (two of the three cases). The rebuild (`solid->Reinit()`, once per step) adds an error at every step, so a smaller time step makes it worse. A fix changes the numerical method: for you and the authors to decide
 - [x] ~~**More than 2^31 cells:** the global cell numbers (`MLTraverseIndex::cell_id_` and the sums behind it) are 32-bit, as is hypre by default. The run stops with "negative column index"~~ (0051, `docs/64-bit-cell-numbers.md`): they have hypre's own type now, and a run that does not fit stops with a clear message
   - [x] ~~The usual test script on the Threadripper~~ (2026-12-30, `Exec/results-p0051/`): checkpoints identical to 0045 at 8 ranks, same run times
-  - [ ] **On Rudra:** a hypre built with 64-bit global numbers, and this code built against it (note, section 3; the commands were tried here with hypre 3.1.0)
+  - [x] ~~**On Rudra:** a hypre built with 64-bit global numbers, and this code built against it~~ (2027-01-01): the toolkit builds every hypre that way, for CPU and GPU
   - [ ] **Your test with that build:** a small or medium case with and without `hypre.first_row = 3000000000` (note, section 4)
 - [ ] **`VisMF::Write failed`** while writing checkpoints: the file system; four of the five failed jobs had no other job in their folder
 - [x] ~~**`bool Sing_;` without a value** in `ghostVelocity::fillOuterLayerVelocity`, in the original too. The default settings do not go through it~~ (0050)
@@ -49,7 +69,7 @@ Code changes on `main` are on hold while the failures are diagnosed, except the 
     - Times: 206.4 → 121.0 s (np = 1) and 45.5 → 34.9 s (np = 8).
     - Cluster, `wall-medium`, np = 96: 182.4 → 121.0 s. Different from 0008 at round-off level, the agreed R1-3b exception: pressure up to 2.4e-7, velocities up to 4.8e-10.
     - The next Round 1 items follow below, taking first the code that both cases spend time in (your rule, 2026-12-15).
-  - [ ] Optional: the bitwise check at np = 96, `ghost.cut_fit_cache=1` against `wall-medium-np96-p0008-a`
+  - [x] ~~Optional: the bitwise check at np = 96, `ghost.cut_fit_cache=1` against `wall-medium-np96-p0008-a`~~ (dropped 2027-01-02: the setting is no longer used)
   - [ ] `tag_region_max_level` (in your regular inputs) is not read by the code: at the initialisation of a fresh start the region is refined to every level. A limit is a small addition to the tagging and changes fresh starts only; your call (`docs/bubble-wall.md`, section 2)
 - [x] ~~Local AMReX 26.04 (your version), built like yours with `./configure` and the same flags~~ (2026-12-22, after 0026 changed results on your machine only): since 0027 every patch is run, not only compiled, against AMReX 24.11 and 26.04
 - [x] ~~One command for the Threadripper check after each patch~~ (your request, 2026-12-22; 0028): `Exec/test_this_patch_on_threadripper.sh` builds both cases, runs np = 1 and 8 one after the other, renames the profiles and memory logs, and compares each run with the newest earlier one (`Exec/Bubble-Drop/tests/README.md`, section 5)
@@ -95,7 +115,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~Precompute the stencil offsets as plain array offsets per box; same products in the same order~~ (a per-box table of block offsets, one pass for the three outputs, weights stored point by point, a prefetch hint): locally −33 % of the weighted sums in both cases
   - [x] ~~Two trims to the new-pattern fits: skip the velocity solve whose result is not used, and the two scratch boxes per pattern~~ (also the right-hand side and its reduction; patterns read row by row): the pattern step −15 % locally
   - [x] ~~Your runs, after the patch: Threadripper `wall-small` and `drop-small` at np = 1 and 8, against your 0022 runs, with profiles and memlogs~~ (2026-12-22, recorded in 0026; section 9.7 of the note): all identical. np = 1: −8.5 s (−4.8 %, drop) and −5.4 s (−4.6 %, wall), more than my guess; np = 8: −1.6 % and −3.9 %. The weighted sums −45 to −48 % at np = 1. Peaks −50 MB (drop) and −76 MB (wall) at np = 1
-  - [ ] Cluster runs at np = 96, with the current `main`, together with R1-9's
+  - [x] ~~Cluster runs at np = 96, with the current `main`, together with R1-9's~~ (covered by the 96-rank runs of 2026-12-31 and 2027-01-01; no comparison with the 0022 runs themselves was made)
 - [x] **R1-9** Level-set tube and reinitialisation housekeeping (5.5 % in the Round 0 study; in your 0025 runs 15.5 % of `drop-small` and 3.8 % of `wall-small` at np = 1). Done in 0026, in the form Round 3 needs; bitwise identical. Design note and record: `docs/r1-9-level-set.md`.
   - [x] ~~Per-cell arithmetic in one header of forced-inline kernels (`LevelSetKernels.H`): WENO5, HOUC5/3, first order, the right-hand side, the start values, the transport source~~: no out-of-line call per cell
   - [x] ~~Right-hand side in one pass over the tube cells, with `LSCIdentification` and `LSSum` folded in~~
@@ -107,9 +127,9 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - Locally (np = 1, alternating pairs): the level-set step −32 % (drop) and −56 % (wall); tube identification −85 to −89 %; right-hand side −18 to −26 %; peaks −39 and −50 MB. Identical output in all checks, also with `LS_Reinit.split_box` and `HOUC = true`.
   - [x] ~~Your first runs of 0026~~ (2026-12-22): different from 0025 at round-off on your AMReX 26.04. 0026's volume sums used `ReduceOps`, whose CPU box form adds in a different order in 26.04 than in 24.11; the bubble's pressure follows from its volume. Fixed in 0027 (plain loops on the CPU); identical on 24.11 and 26.04 here (note, section 9)
   - [x] ~~Your runs: Threadripper `drop-small` and `wall-small` at np = 1 and 8, against your 0025 runs~~ (2026-12-22, recorded in 0029; note, section 10): 0027 identical to 0025 at np = 8 in both cases. With 0026, at np = 1: the level-set step −41 % (drop) and −44 % (wall); the drop's run −6.2 %, the wall's run noise; peaks −364 MB (drop) and −112 MB (wall), AMReX's arrays −378 MB in the drop
-  - [ ] Cluster runs at np = 96, both cases, with the current `main`, against your 0022 runs
+  - [x] ~~Cluster runs at np = 96, both cases, with the current `main`, against your 0022 runs~~ (as for R1-1b)
   - [ ] Your call, not proposed: every reinitialisation runs all `LS_Reinit.maxIter` iterations (20 in the drop, 10 in the wall); its tolerance of 1e-6 is never reached, so this setting fixes the cost of the step (note, section 1)
-  - [ ] Maybe: the two sides of WENO5 in the two lanes of an SSE2 register, −20 % of the right-hand side with the same bits, but a second, CPU-only copy of the WENO5 code (note, section 7)
+  - [x] ~~Maybe: the two sides of WENO5 in the two lanes of an SSE2 register~~ (dropped 2027-01-02: a second, CPU-only copy of the WENO5 code, against one source for CPU and GPU)
 - [ ] **R1-2** FillPatch: persistent temporaries, no redundant exchanges, in-place fill on level 0 (1 % at test size; larger at production size; needs a verify run)
 - [ ] **R1-4** Mask sweeps: label the layers from the band only; recompute coarse-level masks only where needed (list order kept)
 - [ ] **R1-7** Remove halo exchanges whose result is never used (exchanges 1.3 % at test size)
@@ -158,7 +178,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
 **The OpenMP build** (`docs/r3-openmp.md`, section 3):
 - [x] ~~**Step 1, ground work**~~ (0031; note, section 7): the code compiles with OpenMP (the tagging loops' directive lacked `amrex::`); Eigen's own threading is off (`Src/Header/EigenConfig.H`); the 5 existing OpenMP regions checked; `run_test.sh` and the test script take a thread count. Locally the OpenMP build gives results identical to 0027's at 1 and 2 threads per rank, on AMReX 24.11 and 26.04
   - [x] ~~Your AMReX 26.04 with OpenMP on the Threadripper~~ (p0033, 2026-12-23): built with the updated `build_deps.sh` (variant `build3d-memprof-omp`); both cases at 1 and 8 ranks × 1, 2, 4 threads all identical (to p0025, and to the 1-thread runs); 1.5–5 % faster at 4 threads from AMReX's own loops. The cluster's build later
-- [ ] **Step 2, the heavy loops, in profile order:** cut-cell fits; outer-layer fits; level set; our Poisson code; fills, boundary conditions and masks. One commit each, each run at 1 and several threads (note, section 9)
+- [x] ~~**Step 2, the heavy loops, in profile order:** cut-cell fits; outer-layer fits; level set; our Poisson code; fills, boundary conditions and masks~~ (0037 to 0042, 0057, 0058)
   - [x] ~~The ghost-fluid fits~~ (0037; note, section 9.1): cut-cell fits of velocity and pressure, outer-layer fits, new stencil patterns. 45 % of `drop-small` and 30 % of `wall-small` at 1 rank in p0033. Identical at any thread count locally (1–4 threads, 2 ranks × 2 threads, AMReX 24.11 and 26.04, other fit settings, without OpenMP)
   - [x] ~~The level set~~ (0038; note, section 9.2): the tube-cell loops of the reinitialisation and the advection, threaded over each box's list of tube cells (`Src/Utility/ThreadFor.H`). 9 % of `drop-small` at 1 rank in p0033. Identical at any thread count locally
   - [x] ~~Our Poisson code: the assembly~~ (0039; note, section 9.3): rows built plane by plane in per-thread chunks, appended in order; the coarse/fine stencil cache read without a lock once complete. 3 % of `drop-small` and 6 % of `wall-small` at 1 rank in p0033. Identical at any thread count locally. The coarse/fine fill of the solution (`fillBoundaryFine`, 0.5 % of the wall) is still on one thread
@@ -167,7 +187,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [x] ~~The cut-cell fits at more than one rank~~ (0042; note, section 9.6): `distributeCutFitWeights` and `remoteEvalCutFits`, missed in 0037, 13.9 of the drop's 39.4 s at 8 ranks. Identical at any thread count locally
   - [x] ~~Your Threadripper run of 0042 at 8 ranks~~ (p0042, 2026-12-23; note, section 10): all identical. 8 × 1 → 8 × 4: drop 38.3 → 22.5 s, wall 32.8 → 26.1 s; hypre is 9–10 and 17.6 s of what is left
   - [ ] **Your cluster runs, the last ones before the GPU port** (your plan, 2026-12-31; note, section 13; lists in `Tools/lists/`):
-    - [ ] The first batch: `drop-medium` with `omp-hypre prof` at 96 × 1, 48 × 2 and 24 × 4 on 2 nodes
+    - [x] ~~The first batch: `drop-medium` with `omp-hypre prof` at 96 × 1, 48 × 2 and 24 × 4 on 2 nodes~~ (part of `openmp-2-mixes.txt`)
     - [x] ~~`openmp-1-check.txt`: results independent of the threads, both cases~~ (2026-12-31, note, section 13): `Data.dat` and modes identical in all pairs; our code 1.67 times faster with 4 threads; the checkpoints could not be compared (no numpy)
     - [x] ~~`openmp-1b-cells.txt`: the checkpoints, cell by cell~~ (2026-12-31): all identical, 4 threads against 1 and OpenMP build against MPI only
     - [x] ~~`openmp-2-mixes.txt`: what OpenMP gains, 96 × 1 to 4 × 24~~ (2026-12-31): with boxes of 64, 6 % in the drop (16 × 6), nothing in the wall
@@ -187,16 +207,23 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~GPU partitions and GPU types of the clusters~~ (your messages, 2027-01-01; 0062, 0063): Rudra `gpu-debug` with up to 8 GPUs, 2 A100 and 48 cores per node; Pravega V100. Pravega's partition name and cores per node are still my guess
     - [x] ~~**Your first runs on GPUs, on Rudra first**~~ (2027-01-01, note, sections 8.1 and 8.2): all 8 runs right, to round-off; 3 to 5 times slower than 96 cores, because loops on the CPU made the fields travel back and forth
     - [x] ~~**Your second GPU runs**~~ (2027-01-02, note, section 8.8): all 10 runs right; 2 GPUs take 56 s (drop, as 96 cores) and 77 s (wall, 96 cores: 91 s) with hypre's smoother 18, 90 and 126 s with 6
-    - [ ] **Your decision: hypre's smoother on GPUs** (note, section 8.9): measured, 18 (l1-Jacobi) solves 4 times as fast as 6. Same equations and tolerance. My recommendation for GPU runs: 18
+    - [x] ~~**Your decision: hypre's smoother on GPUs**~~ (2027-01-02, note, section 8.9): it stays an input, `hypre.bamg_smoother`, with 6 as the default, as received. You will discuss 18 with the authors: it solves 4 times as fast on GPUs, with the same equations and tolerance. The lists of GPU runs set 18 themselves
     - [x] ~~Arrays that change sides go over in one piece; special rows in order; less work for one thread~~ (0068, note, sections 8.10 and 8.11): identical on the CPU
     - [x] ~~Modal analysis: the QR in blocks, shared among threads~~ (0069, note, section 8.12): on in GPU builds, off in CPU builds
-    - [ ] **Your decision: the same in CPU builds?** (`sph_qr_block = 1024`): faster with few ranks; changes the mode coefficients by round-off
-    - [ ] **Your third GPU runs,** `Tools/lists/gpu-3-after-0070.txt`: one job on one node of Rudra, about 20 minutes; what 0068 to 0070 bring, and boxes of 64³ and 128³ (note, sections 8.14 and 8.15)
+    - [x] ~~**Your decision: the same in CPU builds?**~~ (2027-01-02; 0071): yes in OpenMP builds, no in MPI-only builds
+    - [x] ~~**Your third GPU runs**~~ (2027-01-02, note, section 8.16): all 8 runs right; with boxes of 64³ and smoother 18, 2 GPUs take 33 s (drop, 96 cores: 56 s) and 58 s (wall, 96 cores: 91 s)
     - [x] ~~Step 4, first part: the passes of the cut-cell fits and of the outer layers, and their stencils~~ (0059, `docs/r3-gpu-port.md`, section 7): flat arrays and kernels; identical on the CPU
     - [x] ~~Step 4, second part: finding the cut cells, labelling the layers; the fits' arrays no longer move~~ (0065, note, sections 8.5 and 8.6)
     - [x] ~~Step 5: the matrix on the GPU~~ (0066, note, section 8.7): all but the rows next to the interface or another level
     - [x] ~~hypre's kept hierarchy works with smoothers that store row norms~~ (0067, note, section 8.9): 41 → 19 and 38 → 17 iterations with smoother 18; no effect with 6
-    - [ ] Computing the fits on the GPU (note, section 7.4). Step 6: modal analysis, `Data.dat` sums, box sizes, memory, GPU-aware MPI
+    - [ ] The special matrix rows on the GPU: matrix and hand-over 6.9 s (drop) and 12.2 s (wall) in the third runs (note, section 8.17)
+    - [ ] Computing the fits on the GPU: 4.3 and 9.6 s (note, section 7.4)
+    - [ ] hypre's own messages from GPU to GPU (`--enable-gpu-aware-mpi` when it is built); AMReX's are already
+    - [ ] hypre's solve with boxes of 128³ in the drop: 22 s instead of 12 s, not explained, one run
+    - [ ] More than one GPU node, larger grids, GPU memory; `hypre.first_row = 3000000000` on a GPU
+    - [ ] Level-set rebuild with Algoim (`LS_Reinit.use_FMM = true`, as in the authors' three failed runs) in a GPU build: it runs on the CPU, so the level set travels there and back in every step; not measured
+    - [ ] Writing files: 3 to 23 s for the same files; `amrex.async_out = 1` to be tried
+    - [ ] Param Pravega's GPU nodes: partition name and cores per node are my guess; no run yet
   - [x] ~~**A question for the original authors** (2026-12-25; note, section 9.1): the cut-cell fits test a flag `Sing_` to step down to a lower order when a fit is singular, but nothing ever sets it~~ (your decisions, 2026-12-29; 0050, `docs/singular-fits.md`): `ghost.singular_check = 1` steps down and lists every such cell in `recursive_order_drop.dat`; on in the inputs files, off in the code
     - [x] ~~**Your runs of 0050 on the Threadripper**~~ (2026-12-30): `inputs.drop-film` at 8 ranks runs with the check at 1 (336 of 6,720 cells drop, as here) and stops at 0; the usual test script is clean
     - [x] ~~**Case 1** from a checkpoint before the NaN, with the check at 1~~ (2026-12-30, `Exec/results-case1/`): 210 steps without a NaN; the dropped cells lie beside the cells where the old runs stopped; the needles come back on the finer grid
@@ -204,18 +231,18 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [ ] `ghost.singular_check = 1` as the code's default: not yet (your decision, 2026-12-31). The code keeps 0; our tests run with 1. To be changed once other tests have shown repeatedly that it behaves
 - [x] ~~**`ErrorFile` solves the bubble equation from t = 0 in every step** (3 % of case 1, growing with time)~~ (your decision, 2026-12-31; 0056): a run solves from t = 0 once, then continues; same numbers. Left as they are, your decision: the solve stops at its first own step at or after the solver's time, and `Data.dat` shows the previous step's values
 - [x] ~~**Build toolkit**~~ (0052, `Tools/README.md`): one command per machine, plain `make` unchanged
-  - [ ] **Your first builds** with `Tools/build.sh` on Param Pravega, Rudra and the Threadripper, and one test job on each (`Tools/submit_test.sh`)
+  - [ ] **Your first build** with `Tools/build.sh` on the Threadripper, and one test job (`Tools/submit_test.sh`). Param Pravega (2026-12-31) and Rudra (2027-01-01) are done
   - [x] ~~An OpenMP hypre as a further flavour~~ (your decision, 2026-12-31; 0053): `Tools/build.sh omp-hypre`, with 64-bit cell numbers like the others. `omp` stays the one for testing changes of the code
   - [x] ~~The flavours `gpu` and `gpu-omp`~~ (0060)
   - [ ] **Your decision: `ghost.fallback_avg_fix = 1` as the default** (after the tests; on in the small test inputs since 0041) (0037; note, section 9.1). The fallback average of a cut-cell fit with too few points ran over the whole scratch vectors, stale entries and uninitialised memory included; with threads its value would depend on the schedule. No test case uses it; a threaded run now says when it happens
-- [ ] **Step 3, the rest of the per-step work,** until the share left on one thread is small
-- [ ] **Step 4, ranks × threads per node and larger boxes** (`max_grid_size` 32 and 64): memory and halo traffic measured. Changes results at round-off (box layout), within the Round 3 bar
+- [x] ~~**Step 3, the rest of the per-step work**~~ (taken up by the GPU port, 2026-12-31: 0057 to 0069)
+- [x] ~~**Step 4, ranks × threads per node and larger boxes**~~ (2026-12-31, `docs/r3-openmp.md`, section 13): boxes of 64 are best with several threads; OpenMP gains 6 % in the drop, nothing in the wall. On GPUs also 64 (`docs/r3-gpu-port.md`, section 8.16)
   - [x] ~~What a larger `max_grid_size` does~~ (your question, 2026-12-23; 0033, `docs/r3-max-grid-size.md`): one value per level, a multiple of the level's blocking factor; AMReX cuts boxes smaller again when ranks outnumber them, so at 48–96 ranks the value hardly matters, and it pays off with few ranks × threads. Locally at 1 rank, 32 → 64: AMReX's arrays −20 % (wall) and −22 % (drop), ghost-cell fills halved, the wall 15 % faster, the drop no faster; at 2 ranks no gain. The wall's results change only at round-off
   - [x] ~~Before step 4: the drop's results depend on how boxes are cut~~ (0033, note section 5): found and fixed in 0036 behind `ghost.bc_fill_beside_box` (note, section 11). `PMaskBC` and `CollocatedVelBoundaryConditions` filled the ghost cells outside a wall only straight beyond the box's own face; the outer-layer fits near a wall read the cells beside the box, left unfilled. With the switch on every layout gives the one-box results; round-off between box sizes; wall and one-box runs unchanged
   - [x] ~~When the unfilled ghost cells matter, for the message to the original authors~~ (2026-12-23; note, section 12): in the code as received; only where an interface is within 9 finest cells (drop) or about 2 (bubble) of a boundary cut into several boxes. The production inputs start far outside that.
   - [ ] **Your decision: make `ghost.bc_fill_beside_box = 1` the default** (after the tests; on in the small test inputs since 0041) (changes the drop's results near the walls and slightly in the liquid; the wall's not at all)
   - [x] ~~Your runs at 8 ranks with `amr.max_grid_size=64`~~ (2026-12-23, note section 10): the drop 8 % faster and its arrays 18–25 % lower; the wall 7 % slower and its busiest rank's memory up, from balance with MPI only; results at round-off in both (the drop's box dependence does not show at this layout)
-- [ ] **Step 5, hypre with OpenMP,** against hypre on one thread per rank, measured with step 4 (note, section 8). Until then the solver links your current hypre: its threads change results with the thread count (its smoother splits each rank's rows by thread), so taking them is a change to discuss beforehand. Eigen, Boost.Math and Algoim are header-only and need no OpenMP build; MPI needs no rebuild
+- [x] ~~**Step 5, hypre with OpenMP**~~ (0043, 0053, the flavour `omp-hypre`; runs of 2026-12-31)
   - [x] ~~Local test~~ (2026-12-24; 0043; note, section 12): hypre 2.30.0 with OpenMP is identical at 1 thread; 2 threads do as well as 2 ranks; iterations grow with threads as with ranks. From 3 threads on, two runs of the same executable differ in the last bits, so patches keep being tested with today's hypre. `-fopenmp` must be given in `CFLAGS` by hand
   - [x] ~~Your Threadripper runs~~ (2026-12-24; note, section 12.4): identical at 1 thread. With the OpenMP hypre and each rank bound to its cores, 8 × 4 takes 14.1 s (drop) and 11.8 s (wall), against 22.5 and 25.7 s with today's hypre and 13.0 and 12.3 s at 32 × 1
   - [x] ~~Your next Threadripper runs~~ (2026-12-24; note, section 12.5): the best mix is 16 × 2 bound with 64³ boxes, 12.20 s (drop) and 11.16 s (wall), 6 and 10 % faster than 32 × 1 on the same cores; memory a little lower in the drop, no provable change in the wall
@@ -225,7 +252,7 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
     - [x] ~~Your decision~~ (2026-12-24): 3 in all inputs files (0047); the code's own default stays 2 until the cluster runs
     - [x] ~~Balance on the Threadripper~~ (2026-12-24; note, section 9.5): with MPI only on 32 ranks `drop-medium` is 19 % faster (repeated, both orders), the imbalance costs 0.6 % of the run
     - [x] ~~The accuracy of the fits at the interface measured again~~ (your request, 2026-12-25; 0048): 0045 had replaced `Max_P_Comp`, `Max_Vel_Comp` and the interface errors in the log and in `Output/Interface-*.dat` by zeros. Everything else that the first version printed or wrote is still there
-    - [ ] `wall-medium` on the Threadripper again: the machine was disturbed during its pair
+    - [x] ~~`wall-medium` on the Threadripper again: the machine was disturbed during its pair~~ (dropped 2027-01-02: the cluster runs answer it better)
     - [ ] **Balance on the cluster** (note, section 9.5): the `-medium` pairs at 96 ranks, `wall-medium` on 8 nodes
     - [ ] **Your decision, after those runs:** `ghost.cut_fit_cache = 3` as the code's default
     - [ ] Next with the same idea (note, section 8): the outer-layer fits and their stored patterns; they are also the largest imbalance at 96 ranks (section 9.4)
@@ -233,11 +260,11 @@ In the order set by the baseline profiles (`docs/baseline-profiles.md`, section 
   - [ ] **Your decision, after the cluster runs:** the OpenMP hypre for production. Results then agree to round-off, and from 3 threads on two runs differ in the last bits; patches keep being tested with today's hypre
 - [x] ~~**Your call:** the working rule for results with threads~~ (your decision, 2026-12-22; note, section 4): results stay identical, except in commits discussed beforehand where a change is expected
 
-- [ ] **R3-13** Kernel hygiene in every `ParallelFor`. Mostly bitwise on CPU, so it can go in during Rounds 1–2.
-- [ ] **R3-14** GPU-friendly interface data: structure-of-arrays storage, scan-built lists, batched fits. The level set's tube lists and reinitialisation values are done (R1-9, 0026); the arithmetic of the cut-cell fits is ready behind a switch (0045), their storage is still one vector per cell
-- [ ] **R3-15** Poisson on GPU: hypre CUDA build, device-side assembly, check the smoother choice. The cluster's hypre 2.32.0 is built for CPU only: no OpenMP, no GPU, 32-bit integers, optimised and without FMA or fast-math (2026-12-16; `docs/poisson-hypre.md`, section 7). Threaded or GPU smoothing does not give the same arithmetic.
-- [ ] OpenMP AMReX build (`USE_OMP = TRUE`, `./configure` route): Threadripper first (step 1 above), the cluster later
-- [ ] CUDA AMReX build (`USE_CUDA = TRUE`, `CUDA_ARCH` set for the card, `./configure` route)
+- [x] ~~**R3-13** Kernel hygiene in every `ParallelFor`~~ (0058, `docs/r3-gpu-port.md`, sections 3 and 5)
+- [ ] **R3-14** GPU-friendly interface data: flat arrays, lists and the passes are done (0026, 0045, 0059, 0065); computing the fits on the GPU is left
+- [ ] **R3-15** Poisson on GPU: hypre's CUDA build, the regular rows and the smoothers are done (0060, 0066, 0067, 0070); the special rows are left
+- [x] ~~OpenMP AMReX build~~ (0031, 0052: the toolkit)
+- [x] ~~CUDA AMReX build~~ (0060: the toolkit)
 - [x] ~~Decide the Round 3 reproducibility bar~~: agreement to round-off with the CPU code where threads or GPUs change the order of operations (your decision, 2026-12-22, above)
 
 ## Possible bugs found (not touched)
@@ -250,7 +277,7 @@ Numbers as in the Round 0 study. Each needs your decision. Some fixes would chan
 - [ ] **B4** `WENO3_LS` uses `rp` where `rm` is meant in y and z (`AdvectLS_helper.cpp:48, 68`); not used by default
 - [ ] **B5** `queryMinMax` takes the max from `minmax.first` (`Utility.cpp:34`); unused
 - [x] ~~**B6** README and makefile disagree on versions (AMReX 24.05 vs 24.11, hypre 2.30 vs 2.32.0)~~ (0047: the README rewritten; AMReX before 24.08 has an error in the interpolation between levels)
-- [ ] **B7** `last_plt` and `last_chk` are never initialized (`incFSI.H:267`) but are read after the loop
+- [x] ~~**B7** `last_plt` and `last_chk` are never initialized but are read after the loop~~ (0051: they start at -1)
 - [x] ~~**B8** `lb.verbose = 1` prints nothing unless `lb.weighted = 1` (`incFSI_AMR.cpp:400`)~~ (0047: the README says so)
 - [x] ~~**B9** The ErrorCheck columns of `Data.dat` (36–46) printed uninitialized memory in the first row~~: they now start at zero (0008, your choice, 2026-12-10). The columns are still written before `ErrorFile` computes them, so each row shows the previous step's values; that stays as it is.
 - [ ] **B10** `dist_TOL = dx[0]` (a length) is compared with intercept fractions (in cells) when a second intercept in a cell is dropped as too close (`incFSI_interface.cpp`, intercept search). "Too close" is 1/8 of a cell in `drop-small`, 1/4 in the 32³ tests, 1/16 in `drop-medium`. Decides which intercepts the ghost-fluid fits use, so a fix changes results (found 2026-12-15, `docs/r1-10-modal-analysis.md` section 13.3)
@@ -259,8 +286,8 @@ Numbers as in the Round 0 study. Each needs your decision. Some fixes would chan
 
 ## Documentation
 
-- [ ] README: list every input of the earlier optimization pass, or point to `docs/baseline-optimizations.md`
-- [ ] README: remove or restore the folders it mentions that are not in the repository (`1bubble/`, `8bubble/`, the case subfolders, `docs/` design notes)
+- [x] ~~README: list every input of the earlier optimization pass, or point to `docs/baseline-optimizations.md`~~ (0047: the README was rewritten; `SETTINGS.md` lists the settings and how to go back)
+- [x] ~~README: remove or restore the folders it mentions that are not in the repository~~ (0047)
 - [ ] Add the notes that code comments of the earlier pass cite, if you still have them. Nine are not in the repository:
   - `docs/design_outer_fit_cache.md` (`incFSI.H`, `ghostVelocity.H`), `docs/design_fit_distribute.md` (`incFSI.H`, `incFSI_interface.cpp`), `docs/design_outer_fit_remote.md` (`incFSI.H`);
   - `docs/design_cut_fit_distribute.md` (`incFSI.H`, `incFSI_interface.cpp`), `docs/design_cut_fit_remote.md` (`incFSI.H`);

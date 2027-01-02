@@ -11,13 +11,13 @@ This note goes with entries 0058 and later of `CHANGES.md`. The plan behind it i
 | 3 | `gpu` flavours in the toolkit, hypre on the GPU, first runs (section 6) | done: first runs on Rudra on 2027-01-01 (section 8.1) |
 | 4 | the fits near the interface as flat arrays; their passes as kernels (section 7); finding the cut cells (section 8.5) | done, except that the fits themselves are still computed on the CPU |
 | 5 | the matrix rows on the GPU (section 8.7) | done; the rows next to the interface or to another level are made by the CPU |
-| 6 | the rest: modal analysis, box sizes, memory, GPU-aware MPI | open |
+| 6 | the rest: modal analysis (done, section 8.12), box sizes (measured, section 8.16), messages from GPU to GPU (AMReX's are, hypre's not yet, section 8.17), more nodes, memory | partly done |
 
 **On the CPU nothing changes in the results:** bit for bit the same as before, with and without threads (section 10).
 
 **On a GPU the results agree with the CPU's to round-off.** The runs on real GPUs have confirmed it, for both cases and both sizes (sections 8.1 and 8.8).
 
-**Speed** (Rudra, one node): the first version was 3 to 5 times slower than 96 CPU cores, because loops on the CPU made the fields travel back and forth. Since then (second runs, 2027-01-02) two A100 take 56 s for `drop-medium`, as long as 96 cores, and 77 s for `wall-medium`, where 96 cores take 91 s, both with hypre's smoother 18 (section 8.9). Entries 0068 to 0070 are not in these numbers.
+**Speed** (Rudra, one node with 2 A100, against 96 CPU cores): the third runs (2027-01-02, entries up to 0070) take 33 s for `drop-medium`, where 96 cores take 56 s, and 58 s for `wall-medium`, where they take 91 s. That is 1.7 and 1.6 times as fast, with hypre's smoother 18 and boxes of up to 64³ (section 8.16). The first version, one day earlier, was 3 to 5 times slower than the 96 cores. With smoother 6, the default, hypre's solve takes about 4 times as long (section 8.9).
 
 ## 2. One source for CPU, threads and GPU
 
@@ -426,7 +426,7 @@ By kind of work, as in section 8.2:
 - **What the CPU still does took too long for its work.** With 32 threads, building the matrix rows and computing the fits should take about 3 times what 96 cores take: together 6 s (drop) and 13 s (wall). They took 12 and 25 s. Sections 8.10 and 8.11 say why, and what has changed since.
 - **Writing files** varies from run to run (7 to 18 s for the same files), so it is the file system. Two ranks write two files; 96 ranks write many at once.
 
-### 8.9 hypre's solve: a question for you
+### 8.9 hypre's solve and its smoother
 
 The smoother of the inputs files, `hypre.bamg_smoother = 6`, is a symmetric Gauss–Seidel sweep: forward, then backward. In such a sweep each unknown uses the new values of the ones before it. A CPU core does this at full speed. On a GPU hypre solves two triangular systems for it (`hypre_BoomerAMGRelaxHybridGaussSeidelDevice` in its source): the unknowns are sorted into groups that do not depend on each other, and the groups are taken one after the other. That is many small steps per sweep, and a GPU is good at few large ones.
 
@@ -463,7 +463,9 @@ So 16 is out for our matrix. With 18, a solve needs about 1.6 times as many iter
 
 **One thing had to be corrected first (0067).** We keep hypre's hierarchy of coarse grids for up to 8 solves (`hypre.amg_reuse`). Smoothers 7, 8, 11 to 14 and 18 divide each row by a number that is computed with the hierarchy. When the interface has uncovered a cell since then, its row was an identity row and is a fluid row now, and the old number is far off and of the wrong sign. With 18, such solves did not converge within 30 iterations, and the program then made a new hierarchy and started again: 41 iterations instead of 19 in the drop, 38 instead of 17 in the wall. Now these numbers are computed again, for the finest level, whenever a hierarchy is used again (`refreshSmootherNorms` in `HypreIJ.cpp`). Smoother 6 stores nothing, so nothing changes for it.
 
-**This changes the way to the solution, not the equations:** the same matrix, the same right-hand side, the same tolerance. The results differ as they do between two runs with different numbers of ranks. It is one line in the inputs file. But it is a choice of the numerical method, so **the default stays at 6 until you decide.**
+**This changes the way to the solution, not the equations:** the same matrix, the same right-hand side, the same tolerance. The results differ as they do between two runs with different numbers of ranks.
+
+**Your decision (2027-01-02): the smoother stays an input, with 6 as the default,** as the code was received, in GPU builds too. You will discuss 18 with the authors. For a single run, one line is enough: `hypre.bamg_smoother = 18`. The lists of GPU runs in `Tools/lists/` set it themselves, so their times are those of 18.
 
 ### 8.10 Kernels that reach into CPU memory (0068)
 
@@ -486,8 +488,9 @@ Each rank reduces its rows, one per crossing, to a 101 × 101 triangle (`docs/r1
 With `sph_qr_block = 1024`, the rows are cut into blocks of about 1,024. The threads reduce the blocks, and the triangles are combined pairwise, as the ranks' triangles are. The blocks follow from the number of rows, so the result does not depend on the number of threads.
 
 - **It is another order of the same operations,** so the coefficients differ by round-off. In `drop-small` the largest difference in the files `Output/modes` (7 digits per number) was 4.5 × 10⁻²⁰, where the largest coefficient is 7. The modes are output only; nothing in the flow uses them.
-- **Default: on in GPU builds, off (0) in CPU builds,** because there your rule is that results stay identical unless we agree otherwise.
-- **On the CPU it would help too:** on one core here the step takes 0.44 instead of 0.74 s, because a block fits into the cache. In your runs with 4 ranks and 24 threads it took 3.3 s.
+- **Default (your decision, 2027-01-02; 0071): on in GPU builds and in OpenMP builds, off (0) in MPI-only builds.** It goes by the build and not by the number of threads, so an OpenMP build writes the same files with 1 thread and with 24. An MPI-only build writes the same files as before. `sph_qr_block` overrides the default in any build.
+- **On the CPU it helps too:** on one core here the step takes 0.44 instead of 0.74 s, because a block fits into the cache. In your runs with 4 ranks and 24 threads it took 3.3 s.
+- **Consequence for tests:** an OpenMP build and an MPI-only build now differ in the modes files, by round-off. For a comparison byte by byte, set `sph_qr_block = 0` in the OpenMP run, as the lists `openmp-1-check.txt` and `openmp-1b-cells.txt` now do.
 
 ### 8.13 hypre keeps its transposes (0070)
 
@@ -505,19 +508,67 @@ Each loop over the boxes starts one kernel per box, and starting one takes some 
 | level set at the domain's faces (`PhaseFieldBC`) | 0.9 s | 0.3 s |
 | ghost cells between boxes (`FB::...`) | 9.4 s | 6.0 s |
 
-It was lost among the large items then; now it matters. It is a setting, not a change in the code, and results change by round-off only (`docs/r3-max-grid-size.md`). The next runs try 64 and 128 in both cases.
+It was lost among the large items then; now it matters. It is a setting, not a change in the code, and results change by round-off only (`docs/r3-max-grid-size.md`). Section 8.16 has the sizes 32, 64 and 128 for both cases.
 
-### 8.15 The next runs, and what is left
+### 8.15 The list of the third runs
 
-One job on one node of Rudra, about half an hour. The CPU runs of `gpu-0-reference.txt` must still be there, for the comparison:
+`Tools/lists/gpu-3-after-0070.txt`: one job on one node, 8 runs. The CPU runs of `gpu-0-reference.txt` must still be there, for the comparison.
 
-```
-git pull
-Tools/build.sh gpu-omp prof
-Tools/submit_list.sh Tools/lists/gpu-3-after-0070.txt
-```
+### 8.16 The third runs (2027-01-02)
 
-Left over, in the order of their weight: hypre's solve; computing the fits on the GPU (section 7.4); the exchange of ghost cells between the two GPUs, which goes through CPU memory (GPU-aware MPI, step 6); writing files.
+Program `0b12228` (entry 0070), one node of Rudra with 2 A100, hypre's smoother 18 in all runs. Files: `Exec/results-gpu-3-after-0070-rudra-2027-01-02`. All eight runs ended normally and agree with the CPU as before: the drop to 7.9 × 10⁻¹¹ or better, the wall to 2.0 × 10⁻⁸ or better, with every box size.
+
+Seconds for the steps, without writing files:
+
+| case | 96 CPU cores | second runs | third runs, boxes up to 32³ | up to 64³ | up to 128³ |
+|---|---|---|---|---|---|
+| `drop-medium` | 56.3 | 56.3 | 39.5 | **33.2** | 32.3 |
+| `wall-medium` | 90.7 | 77.3 | 65.5 | **57.9** | 57.6 |
+
+By kind of work (mean of the two ranks):
+
+| kind of work | drop: second runs | 32³ | 64³ | 128³ | wall: second runs | 32³ | 64³ | 128³ |
+|---|---|---|---|---|---|---|---|---|
+| hypre, solve | 11.3 | 11.3 | 12.2 | 22.1 | 18.7 | 18.5 | 18.4 | 16.6 |
+| hypre, setup | 1.1 | 0.9 | 1.1 | 1.1 | 1.9 | 1.6 | 2.0 | 2.1 |
+| matrix rows, and handing them to hypre | 7.8 | 5.1 | 6.9 | 6.0 | 16.8 | 12.7 | 12.2 | 12.9 |
+| fits: computing them | 6.0 | 4.5 | 4.3 | 4.2 | 12.1 | 9.9 | 9.6 | 9.6 |
+| copies between boxes and ranks | 5.1 | 5.0 | 2.8 | 2.3 | 9.3 | 9.1 | 6.6 | 6.9 |
+| cut cells: finding, labels of the layers | 2.3 | 0.7 | 0.6 | 0.7 | 3.1 | 0.8 | 0.8 | 0.8 |
+| modal analysis | 9.6 | 1.2 | 1.2 | 1.2 | – | – | – | – |
+| ghost cells outside the domain | 0.6 | 0.6 | 0.2 | 0.1 | 0.3 | 0.3 | 0.2 | 0.2 |
+| everything else | 12.5 | 10.3 | 4.1 | 3.2 | 15.2 | 12.6 | 8.1 | 8.7 |
+| writing files (not in the sums above) | 13.3 | 9.1 | 3.4 | 14.5 | 18.4 | 7.9 | 6.2 | 21.8 |
+
+**What each change brought:**
+- **Data in one piece, less for one thread (0068):** the matrix, the fits and the cut cells together took 16.1 s in the drop and 32.0 s in the wall; now 10.3 and 23.4 s.
+- **The modal analysis in blocks (0069):** its factorisation 7.9 → 0.6 s, measured in this list with and without (`g3qr0`). Without it every value of both checkpoints and `Data.dat` is the same; only the modes files differ.
+- **hypre's stored transposes (0070):** its solve 12.7 → 11.3 s in the drop (`g3kt0`, one run each).
+- **Larger boxes:** 32³ → 64³ saves another 6.3 s (drop) and 7.6 s (wall), almost all of it in the loops that start one kernel per box, and in the exchange of ghost cells.
+
+**Use boxes of up to 64³ on GPUs** (`amr.max_grid_size = 64`). 128³ gains next to nothing more here, and has two open points:
+- **hypre's solve in the drop took 22 s with 128³ instead of 12 s.** I do not know why. It is not the number of iterations if the GPU behaves like the CPU: here, `drop-small` needs the same number with boxes of 32³, 64³ and 128³, within 1 per solve. In the wall 128³ had the fastest solve. It is one run, so it may have been a disturbance. The results table shows hypre's iterations from now on (`iters`, 0071), which will help to tell.
+- **With more GPUs, 128³ leaves fewer boxes than are needed** to share the work evenly.
+
+The times of the CPU's parts vary between runs: building the special rows took 1.6, 2.5 and 3.1 s in the three drop runs with 32³, which do the same work there. So differences of about a second mean nothing.
+
+### 8.17 What is left, by weight
+
+Seconds in the third runs with boxes of 64³, drop and wall:
+
+| what | drop | wall | what can be done |
+|---|---|---|---|
+| hypre's solve | 12.2 | 18.4 | its settings are the method's; the smoother is for you and the authors |
+| matrix: the rows next to the interface or another level, and handing all rows to hypre | 6.9 | 12.2 | make the special rows on the GPU too |
+| computing the fits | 4.3 | 9.6 | on the GPU (section 7.4); in the wall 6.3 s of it are new patterns of the outer layers |
+| copies between boxes and ranks | 2.8 | 6.6 | AMReX's messages already go from GPU to GPU on Rudra (below). hypre's own do not: it has an option for that, `--enable-gpu-aware-mpi`, which the toolkit does not set yet |
+| writing files | 3.4 | 6.2 | the file system decides; AMReX can write in the background (`amrex.async_out = 1`) |
+
+**GPU-aware MPI, a correction.** Until now this note said that the exchange of ghost cells between the two GPUs goes through CPU memory. It does not: AMReX asks the MPI library at the start and then keeps its message buffers in GPU memory. The memory tables of these runs show it (`FillBoundary_nowait` and `ParallelCopy_nowait` under *Device Memory Usage*). Nothing has to be switched on.
+
+**Not measured yet:** more than one node, larger grids, and how much GPU memory a run needs in all. AMReX's fields take at most 7 GB per GPU in `wall-medium`, of 80; hypre's share is not in the files.
+
+**For production runs with `LS_Reinit.use_FMM = true`:** that rebuild of the level set is Algoim's, which runs on the CPU only. In a GPU build the level set would travel to the CPU and back once per step. The medium test cases use `false`, so these times do not include it.
 
 ## 9. Noticed on the way, left as it is
 
